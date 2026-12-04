@@ -1,0 +1,44 @@
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c
+@@ -774,6 +774,7 @@
+ 	int err;
+ 	u8 clkctl, clkreq, devctl;
+ 	unsigned long timeout;
++	int retry;
+ 
+ 	brcmf_dbg(SDIO, "Enter\n");
+ 
+@@ -846,6 +847,33 @@
+ 			brcmf_err("HT Avail request error: %d\n", err);
+ 			return -EBADE;
+ 		}
++		/*
++		 * RK3576 + AP6256: the very first HT clock request right after SDIO
++		 * enumeration fails reliably (clkctl 0x50); reloading the driver a
++		 * few seconds later succeeds.  Re-request and wait again, up to 5
++		 * times, instead of failing the first probe.
++		 */
++		for (retry = 0;
++		     retry < 5 && !SBSDIO_CLKAV(clkctl, bus->alp_only);
++		     retry++) {
++			usleep_range(20000, 30000);
++			brcmf_sdiod_writeb(bus->sdiodev, SBSDIO_FUNC1_CHIPCLKCSR,
++					   clkreq, &err);
++			if (err)
++				break;
++			timeout = jiffies +
++				  msecs_to_jiffies(PMU_MAX_TRANSITION_DLY / 1000);
++			while (!SBSDIO_CLKAV(clkctl, bus->alp_only)) {
++				clkctl = brcmf_sdiod_readb(bus->sdiodev,
++							   SBSDIO_FUNC1_CHIPCLKCSR,
++							   &err);
++				if (time_after(jiffies, timeout))
++					break;
++				usleep_range(5000, 10000);
++			}
++			if (SBSDIO_CLKAV(clkctl, bus->alp_only))
++				break;
++		}
+ 		if (!SBSDIO_CLKAV(clkctl, bus->alp_only)) {
+ 			brcmf_err("HT Avail timeout (%d): clkctl 0x%02x\n",
+ 				  PMU_MAX_TRANSITION_DLY, clkctl);
