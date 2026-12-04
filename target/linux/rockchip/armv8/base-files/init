@@ -1,0 +1,9 @@
+#!/bin/sh
+# initramfs 的 /init
+#
+# 原来照抄 airoha 的写法：把整个 rootfs 拷到 tmpfs 再 switch_root。
+# 在这块板子上 switch_root 之后 procd 的 console 收不到输入（输出正常、
+# echo 不回显，按回车进不了 shell），所以这里不做 switch_root，
+# 直接让 initramfs 当根跑 /sbin/init —— 根文件系统本来就是 ramfs，可写。
+export INITRAMFS=1
+exec /sbin/init

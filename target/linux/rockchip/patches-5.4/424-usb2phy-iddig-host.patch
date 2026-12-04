@@ -1,0 +1,45 @@
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -135,6 +135,8 @@
+ 	struct usb2phy_reg	utmi_avalid;
+ 	struct usb2phy_reg	utmi_bvalid;
+ 	struct usb2phy_reg	utmi_ls;
++	struct usb2phy_reg	iddig_output;
++	struct usb2phy_reg	iddig_en;
+ 	struct usb2phy_reg	utmi_hstdet;
+ };
+ 
+@@ -1107,6 +1109,14 @@
+ 	mutex_init(&rport->mutex);
+ 
+ 	rport->mode = of_usb_get_dr_mode_by_phy(child_np, -1);
++
++	/* host 模式：强制 OTG 的 ID 为 host（vendor port_init 同样处理），
++	 * 否则 PHY 停在 device/未知状态，端口永远 CCS=0。 */
++	if (rport->mode == USB_DR_MODE_HOST ||
++	    rport->mode == USB_DR_MODE_UNKNOWN) {
++		property_enable(rphy->grf, &rport->port_cfg->iddig_output, false);
++		property_enable(rphy->grf, &rport->port_cfg->iddig_en, true);
++	}
+ 	/*
+ 	 * 原代码在 HOST 模式下直接 goto out，等于完全不配置 OTG 口
+ 	 * （vbus 检测 / iddig / 状态机全跳过），PHY 就停在 U-Boot 留下的状态，
+@@ -1714,6 +1724,9 @@
+ 				.utmi_avalid	= { 0x0080, 1, 1, 0, 1 },
+ 				.utmi_bvalid	= { 0x0080, 0, 0, 0, 1 },
+ 				.utmi_ls	= { 0x0080, 5, 4, 0, 1 },
++				/* host 模式要强制 OTG ID，否则 PHY 不进 host */
++				.iddig_en	= { 0x0000, 9, 9, 0, 1 },
++				.iddig_output	= { 0x0000, 10, 10, 0, 1 },
+ 			}
+ 		},
+ 	},
+@@ -1733,6 +1746,8 @@
+ 				.utmi_avalid	= { 0x2080, 1, 1, 0, 1 },
+ 				.utmi_bvalid	= { 0x2080, 0, 0, 0, 1 },
+ 				.utmi_ls	= { 0x2080, 5, 4, 0, 1 },
++				.iddig_en	= { 0x2000, 9, 9, 0, 1 },
++				.iddig_output	= { 0x2000, 10, 10, 0, 1 },
+ 			}
+ 		},
+ 	},

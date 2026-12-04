@@ -1,0 +1,10 @@
+--- a/drivers/usb/host/xhci.h
++++ b/drivers/usb/host/xhci.h
+@@ -1887,6 +1887,7 @@
+ 	unsigned int		num_active_eps;
+ 	unsigned int		limit_active_eps;
+ 	struct xhci_port	*hw_ports;
++	bool			rk_no_usb3;
+ 	struct xhci_hub		usb2_rhub;
+ 	struct xhci_hub		usb3_rhub;
+ 	/* support xHCI 1.0 spec USB2 hardware LPM */

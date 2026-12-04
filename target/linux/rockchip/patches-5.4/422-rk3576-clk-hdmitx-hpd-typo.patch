@@ -1,0 +1,11 @@
+--- a/drivers/clk/rockchip/clk-rk3576.c
++++ b/drivers/clk/rockchip/clk-rk3576.c
+@@ -1620,7 +1620,7 @@
+ 			RK3576_PMU_CLKGATE_CON(0), 13, GFLAGS),
+ 	GATE(CLK_USBDP_COMBO_PHY_IMMORTAL, "clk_usbdp_combo_phy_immortal", "xin24m", 0,
+ 			RK3576_PMU_CLKGATE_CON(0), 15, GFLAGS),
+-	GATE(CLK_HDMITXHDP, "clk_hdmitxhdp", "xin24m", 0,
++	GATE(CLK_HDMITXHPD, "clk_hdmitxhdp", "xin24m", 0,
+ 			RK3576_PMU_CLKGATE_CON(1), 13, GFLAGS),
+ 	GATE(PCLK_MPHY, "pclk_mphy", "pclk_pmuphy_root", 0,
+ 			RK3576_PMU_CLKGATE_CON(2), 0, GFLAGS),

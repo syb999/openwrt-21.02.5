@@ -1,0 +1,48 @@
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -1002,6 +1002,11 @@
+ 		if (dwc->parkmode_disable_ss_quirk)
+ 			reg |= DWC3_GUCTL1_PARKMODE_DISABLE_SS;
+ 
++		if (dwc->revision >= DWC3_REVISION_290A &&
++		    (dwc->maximum_speed == USB_SPEED_HIGH ||
++		     dwc->maximum_speed == USB_SPEED_FULL))
++			reg |= DWC3_GUCTL1_DEV_FORCE_20_CLK_FOR_30_CLK;
++
+ 		dwc3_writel(dwc->regs, DWC3_GUCTL1, reg);
+ 	}
+ 
+@@ -1324,6 +1329,33 @@
+ 				&tx_de_emphasis);
+ 	device_property_read_string(dev, "snps,hsphy_interface",
+ 				    &dwc->hsphy_interface);
++	/*
++	 * RK3576 的 DT 用 vendor 的 "phy_type = "utmi_wide"" 描述 16 位 UTMI，
++	 * 而 5.4 这里只读了 snps,hsphy_interface，从没把字符串转成
++	 * dwc->hsphy_mode —— dwc3_phy_setup() 里 switch (dwc->hsphy_mode) 永远
++	 * 走 default，PHYIF/USBTRDTIM 一个都不设，8 位时序对着 16 位 PHY，
++	 * 结果就是 PHY 有 VBUS、端口却永远 CCS=0。
++	 *
++	 * 只对 rk3576 生效：rk3328/rk3399/rk3568 的 dtsi 也写 phy_type =
++	 * "utmi_wide"，但它们现网是好的，不要动它们的行为。
++	 */
++	if (of_device_is_compatible(dev->of_node, "rockchip,rk3576-dwc3")) {
++		const char *ptype = NULL;
++
++		if (!device_property_read_string(dev, "phy_type", &ptype) && ptype) {
++			if (!strncmp(ptype, "utmi_wide", 9))
++				dwc->hsphy_mode = USBPHY_INTERFACE_MODE_UTMIW;
++			else if (!strncmp(ptype, "utmi", 4))
++				dwc->hsphy_mode = USBPHY_INTERFACE_MODE_UTMI;
++		}
++		if (dwc->hsphy_mode == USBPHY_INTERFACE_MODE_UNKNOWN &&
++		    dwc->hsphy_interface) {
++			if (!strncmp(dwc->hsphy_interface, "utmi_wide", 9))
++				dwc->hsphy_mode = USBPHY_INTERFACE_MODE_UTMIW;
++			else if (!strncmp(dwc->hsphy_interface, "utmi", 4))
++				dwc->hsphy_mode = USBPHY_INTERFACE_MODE_UTMI;
++		}
++	}
+ 	device_property_read_u32(dev, "snps,quirk-frame-length-adjustment",
+ 				 &dwc->fladj);
+ 

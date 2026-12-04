@@ -1,0 +1,34 @@
+#!/bin/sh
+# 只对本板生效：这些 base-files 是 armv8 subtarget 共享的（rk3328/rk3399/rk3566/rk3568 也在）
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "rockchip,rk3576-test1-v10" ] || exit 0
+# 每块板从 SoC 唯一 ID 派生 WiFi MAC。
+#
+# 背景：brcmfmac 的 nvram 文件里原本写着 macaddr=00:90:4c:c5:12:38（Broadcom 的
+# 示例地址）。如果照抄进固件，所有板子的 wlan0 MAC 都一样，同网段必然冲突。
+# 这里改成首启时按板的 eFuse serial 派生一个本地管理地址（02:xx:xx:...），
+# 每块板不同且稳定。
+#
+# 触发：uci-defaults，只在"配置重建"时跑一次（首次刷机 / sysupgrade 保留配置时不跑）。
+[ -s /proc/device-tree/serial-number ] || exit 0
+SN=$(tr -d '\000' < /proc/device-tree/serial-number | tr -d ' \n')
+[ -n "$SN" ] || exit 0
+
+H=$(printf '%s' "$SN" | md5sum | cut -d' ' -f1 | cut -c1-12)
+A=$(printf '%s' "$H" | cut -c1-2)
+B=$(printf '%s' "$H" | cut -c3-4)
+C=$(printf '%s' "$H" | cut -c5-6)
+D=$(printf '%s' "$H" | cut -c7-8)
+E=$(printf '%s' "$H" | cut -c9-10)
+F=$(printf '%s' "$H" | cut -c11-12)
+# 第一个字节：置本地管理位(0x02)、清组播位(0x01) → 一定是合法的单播私有 MAC
+A=$(printf '%02x' $(( (0x$A | 0x02) & 0xfe )))
+MAC="$A:$B:$C:$D:$E:$F"
+
+if uci -q get wireless.radio0 >/dev/null 2>&1; then
+	uci set wireless.radio0.macaddr="$MAC"
+	uci commit wireless
+fi
+
+# 记一份，方便排查"这台板派生出了什么 MAC"
+echo "$MAC" > /etc/rk3576-wifi-mac
+exit 0

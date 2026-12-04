@@ -1,0 +1,16 @@
+--- a/drivers/clk/rockchip/Makefile
++++ b/drivers/clk/rockchip/Makefile
+@@ -11,6 +11,7 @@
+ obj-y	+= clk-mmc-phase.o
+ obj-y	+= clk-muxgrf.o
+ obj-y	+= clk-ddr.o
++obj-y	+= clk-gate-grf.o
+ obj-$(CONFIG_RESET_CONTROLLER)	+= softrst.o
+ 
+ obj-y	+= clk-px30.o
+@@ -26,3 +27,5 @@
+ obj-y	+= clk-rk3399.o
+ obj-y	+= clk-rk3528.o
+ obj-y	+= clk-rk3568.o
++obj-y	+= clk-rk3576.o
++obj-y	+= rst-rk3576.o

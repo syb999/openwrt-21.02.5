@@ -159,3 +159,74 @@ define KernelPackage/openvfd/description
 endef
 
 $(eval $(call KernelPackage,openvfd))
+
+define KernelPackage/ata-ahci-dwc
+  SUBMENU:=Other modules
+  TITLE:=Synopsys DWC AHCI SATA controller (RK3576)
+  DEPENDS:=@TARGET_rockchip +kmod-scsi-core +kmod-ata-core
+  KCONFIG:=CONFIG_AHCI_DWC
+ifneq ($(wildcard $(LINUX_DIR)/drivers/ata/ahci_dwc.ko),)
+  FILES:= \
+	$(LINUX_DIR)/drivers/ata/ahci_dwc.ko \
+	$(LINUX_DIR)/drivers/ata/libahci_platform.ko
+  AUTOLOAD:=$(call AutoLoad,41,libahci libahci_platform ahci_dwc)
+endif
+endef
+
+define KernelPackage/ata-ahci-dwc/description
+ Synopsys DWC AHCI SATA controller used by the RK3576 mSATA slot.
+ libahci/libata come from kmod-ata-core, libahci_platform is shipped here
+ because no other selected package provides it.
+endef
+
+$(eval $(call KernelPackage,ata-ahci-dwc))
+
+define KernelPackage/sound-soc-es8328
+  SUBMENU:=Other modules
+  TITLE:=ES8328/ES8388/ES8323 audio codec
+  DEPENDS:=@TARGET_rockchip +kmod-sound-soc-core
+  KCONFIG:=CONFIG_SND_SOC_ES8328 CONFIG_SND_SOC_ES8328_I2C
+  FILES:= \
+	$(LINUX_DIR)/sound/soc/codecs/snd-soc-es8328.ko \
+	$(LINUX_DIR)/sound/soc/codecs/snd-soc-es8328-i2c.ko
+  AUTOLOAD:=$(call AutoLoad,60,snd-soc-es8328 snd-soc-es8328-i2c)
+endef
+
+define KernelPackage/sound-soc-es8328/description
+ ES8328/ES8388/ES8323 I2C audio codec driver (RK3576 onboard codec).
+endef
+
+$(eval $(call KernelPackage,sound-soc-es8328))
+
+define KernelPackage/sound-soc-simple-card
+  SUBMENU:=Other modules
+  TITLE:=ASoC simple-audio-card machine driver
+  DEPENDS:=@TARGET_rockchip +kmod-sound-soc-core
+  KCONFIG:=CONFIG_SND_SOC_SIMPLE_CARD_UTILS CONFIG_SND_SIMPLE_CARD
+  FILES:= \
+	$(LINUX_DIR)/sound/soc/generic/snd-soc-simple-card-utils.ko \
+	$(LINUX_DIR)/sound/soc/generic/snd-soc-simple-card.ko
+  AUTOLOAD:=$(call AutoLoad,65,snd-soc-simple-card-utils snd-soc-simple-card)
+endef
+
+define KernelPackage/sound-soc-simple-card/description
+ Generic simple-audio-card machine driver used to bind SAI + codec.
+endef
+
+$(eval $(call KernelPackage,sound-soc-simple-card))
+
+define KernelPackage/sound-soc-rockchip-sai
+  SUBMENU:=Other modules
+  TITLE:=Rockchip SAI controller (RK3576)
+  DEPENDS:=@TARGET_rockchip +kmod-sound-soc-core
+  KCONFIG:=CONFIG_SND_SOC_ROCKCHIP CONFIG_SND_SOC_ROCKCHIP_SAI
+  FILES:=$(LINUX_DIR)/sound/soc/rockchip/snd-soc-rockchip-sai.ko
+  AUTOLOAD:=$(call AutoLoad,65,snd-soc-rockchip-sai)
+endef
+
+define KernelPackage/sound-soc-rockchip-sai/description
+ Rockchip SAI controller driver, backported from the vendor 6.12 tree
+ for RK3576 (the 5.4 tree has no SAI driver of its own).
+endef
+
+$(eval $(call KernelPackage,sound-soc-rockchip-sai))

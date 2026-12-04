@@ -1,0 +1,28 @@
+#!/bin/sh
+# rk3576-test1-v10：首次启动把 ext4 根分区（p15）撑满整块 eMMC。
+#
+# 为什么必须在 preinit 里做：
+#   烧进去的 ext4 镜像只有 26MB，而 p15 有 112GiB。如果不先扩容，根就是
+#   100% 满的 —— /etc/config 写不进去、hostname 起不来、无线配置也写不了，
+#   表面上就是"什么都没配好"。这一步必须早于 rcS 的任何写入。
+#
+# resize2fs 对挂载中的 ext4 支持在线扩容，所以不需要重启。
+
+grow_ext4_root() {
+	[ -b /dev/mmcblk1p15 ] || return 0
+
+	local part_bytes fs_bytes
+	part_bytes=$(( $(cat /sys/class/block/mmcblk1p15/size 2>/dev/null || echo 0) * 512 ))
+	[ "$part_bytes" -gt 0 ] || return 0
+
+	fs_bytes=$(dumpe2fs -h /dev/mmcblk1p15 2>/dev/null | \
+		awk '/^Block count:/{c=$3} /^Block size:/{s=$3} END{if(c&&s) print c*s}')
+	[ -n "$fs_bytes" ] || return 0
+	[ "$fs_bytes" -ge "$part_bytes" ] && return 0
+
+	echo "grow-rootfs: ${fs_bytes} -> ${part_bytes} bytes" > /dev/kmsg 2>/dev/null
+	resize2fs /dev/mmcblk1p15 > /dev/kmsg 2>&1
+	echo "grow-rootfs: done ($(df -h / | tail -1))" > /dev/kmsg 2>/dev/null
+}
+
+boot_hook_add preinit_main grow_ext4_root

@@ -1,0 +1,223 @@
+--- a/drivers/soc/rockchip/pm_domains.c
++++ b/drivers/soc/rockchip/pm_domains.c
+@@ -28,6 +28,7 @@
+ #include <dt-bindings/power/rk3368-power.h>
+ #include <dt-bindings/power/rk3399-power.h>
+ #include <dt-bindings/power/rk3568-power.h>
++#include <dt-bindings/power/rk3576-power.h>
+ 
+ struct rockchip_domain_info {
+ 	const char *name;
+@@ -39,6 +40,11 @@
+ 	bool active_wakeup;
+ 	int pwr_w_mask;
+ 	int req_w_mask;
++
++	/* RK3576+: the power/request bits live in two registers */
++	u32 pwr_offset;
++	u32 req_offset;
++	int repair_status_mask;
+ };
+ 
+ struct rockchip_pmu_info {
+@@ -47,6 +53,7 @@
+ 	u32 req_offset;
+ 	u32 idle_offset;
+ 	u32 ack_offset;
++	u32 repair_status_offset;
+ 
+ 	u32 core_pwrcnt_offset;
+ 	u32 gpu_pwrcnt_offset;
+@@ -140,6 +147,31 @@
+ #define DOMAIN_RK3568(name, pwr, req, wakeup)		\
+ 	DOMAIN_M(name, pwr, pwr, req, req, req, wakeup)
+ 
++/*
++ * RK3576 has no separate ack register: the request/idle status is reported
++ * through the idle bits, and the powered state comes from either the status
++ * register or (for most domains) a repair-status bit.
++ */
++#define DOMAIN_RK3576(_name, p_off, pwr, status, r_status, r_off, req, idle, \
++		      delay, wakeup)					\
++{									\
++	.name = _name,							\
++	.pwr_mask = (pwr),					\
++	.status_mask = (status),				\
++	.req_mask = (req),					\
++	.idle_mask = (idle),					\
++	.ack_mask = (idle),					\
++	.active_wakeup = (wakeup),				\
++	/* RK3576 PMU uses write-mask registers: bits[31:16] enable bits[15:0] */	\
++	.pwr_w_mask = (pwr) << 16,			\
++	.req_w_mask = (req) << 16,			\
++	.pwr_offset = (p_off),					\
++	.req_offset = (r_off),					\
++	.repair_status_mask = (r_status),		\
++}
++
++#define DOMAIN_RK3576_P DOMAIN_RK3576
++
+ static bool rockchip_pmu_domain_is_idle(struct rockchip_pm_domain *pd)
+ {
+ 	struct rockchip_pmu *pmu = pd->pmu;
+@@ -172,11 +204,13 @@
+ 	if (pd_info->req_mask == 0)
+ 		return 0;
+ 	else if (pd_info->req_w_mask)
+-		regmap_write(pmu->regmap, pmu->info->req_offset,
++		regmap_write(pmu->regmap,
++			     pmu->info->req_offset + pd_info->req_offset,
+ 			     idle ? (pd_info->req_mask | pd_info->req_w_mask) :
+ 			     pd_info->req_w_mask);
+ 	else
+-		regmap_update_bits(pmu->regmap, pmu->info->req_offset,
++		regmap_update_bits(pmu->regmap,
++				   pmu->info->req_offset + pd_info->req_offset,
+ 				   pd_info->req_mask, idle ? -1U : 0);
+ 
+ 	dsb(sy);
+@@ -267,6 +301,16 @@
+ 	if (pd->info->status_mask == 0)
+ 		return !rockchip_pmu_domain_is_idle(pd);
+ 
++	if (pd->info->repair_status_mask) {
++		regmap_read(pmu->regmap, pmu->info->repair_status_offset, &val);
++		/* 1'b1: power on, 1'b0: power off */
++		return val & pd->info->repair_status_mask;
++	}
++
++	/* idle-only domains report their state through the idle bits */
++	if (!pd->info->status_mask)
++		return !rockchip_pmu_domain_is_idle(pd);
++
+ 	regmap_read(pmu->regmap, pmu->info->status_offset, &val);
+ 
+ 	/* 1'b0: power on, 1'b1: power off */
+@@ -283,11 +327,13 @@
+ 	if (pd->info->pwr_mask == 0)
+ 		return;
+ 	else if (pd->info->pwr_w_mask)
+-		regmap_write(pmu->regmap, pmu->info->pwr_offset,
++		regmap_write(pmu->regmap,
++			     pmu->info->pwr_offset + pd->info->pwr_offset,
+ 			     on ? pd->info->pwr_w_mask :
+ 			     (pd->info->pwr_mask | pd->info->pwr_w_mask));
+ 	else
+-		regmap_update_bits(pmu->regmap, pmu->info->pwr_offset,
++		regmap_update_bits(pmu->regmap,
++				   pmu->info->pwr_offset + pd->info->pwr_offset,
+ 				   pd->info->pwr_mask, on ? 0 : -1U);
+ 
+ 	dsb(sy);
+@@ -812,6 +858,55 @@
+ 		goto err_out;
+ 	}
+ 
++	/*
++	 * RK3576: the power/repair status bits do not reliably describe the
++	 * state left behind by the bootloader, and a domain that reads "on"
++	 * while it is really off faults the AXI bus the first time a driver
++	 * touches its registers (seen with PD_PHP + xhci, and suspected for
++	 * PD_SDGMAC).  Push the domains we must boot from on unconditionally.
++	 */
++	if (of_device_is_compatible(np, "rockchip,rk3576-power-controller")) {
++		static const char * const boot_domains[] = { "sdgmac", "php", "subphp", "usb" };
++		int i, j;
++
++		for (i = 0; i < pmu->genpd_data.num_domains; i++) {
++			struct generic_pm_domain *genpd = pmu->genpd_data.domains[i];
++			struct rockchip_pm_domain *pd;
++
++			if (!genpd)
++				continue;
++			for (j = 0; j < ARRAY_SIZE(boot_domains); j++) {
++				if (strcmp(genpd->name, boot_domains[j]))
++					continue;
++				pd = container_of(genpd, struct rockchip_pm_domain, genpd);
++				dev_info(dev, "forcing domain '%s' on\n", genpd->name);
++				rockchip_do_pmu_set_power_domain(pd, true);
++				/*
++				 * No suspend support yet: without this the drivers'
++				 * runtime-PM (xhci_bus_suspend, mmc) powers the
++				 * domain off and the next register access is an
++				 * asynchronous SError.
++				 */
++				genpd->flags |= GENPD_FLAG_ALWAYS_ON;
++				/* let it settle */
++				udelay(200);
++			}
++		}
++
++		{
++			unsigned int pwr, st, req, idle, ack, rep;
++
++			regmap_read(pmu->regmap, 0x210, &pwr);
++			regmap_read(pmu->regmap, 0x230, &st);
++			regmap_read(pmu->regmap, 0x110, &req);
++			regmap_read(pmu->regmap, 0x128, &idle);
++			regmap_read(pmu->regmap, 0x120, &ack);
++			regmap_read(pmu->regmap, 0x570, &rep);
++			dev_info(dev, "PMU dump: pwr@210=0x%08x status@230=0x%08x req@110=0x%08x idle@128=0x%08x ack@120=0x%08x repair@570=0x%08x\n",
++				 pwr, st, req, idle, ack, rep);
++		}
++	}
++
+ 	return 0;
+ 
+ err_out:
+@@ -1103,6 +1198,44 @@
+ 	.domain_info = rk3568_pm_domains,
+ };
+ 
++/*
++ * RK3576: table copied from the vendor 6.1 BSP
++ * (drivers/soc/rockchip/pm_domains.c), only the macro is local.
++ */
++static const struct rockchip_domain_info rk3576_pm_domains[] = {
++	[RK3576_PD_NPU]		= DOMAIN_RK3576("npu",    0x0, BIT(0),  BIT(0), 0,       0x0, 0,       0,       0,   false),
++	[RK3576_PD_NVM]		= DOMAIN_RK3576("nvm",    0x0, BIT(6),  0,      BIT(6),  0x4, BIT(2),  BIT(18), 0,   false),
++	[RK3576_PD_SDGMAC]	= DOMAIN_RK3576("sdgmac", 0x0, BIT(7),  0,      BIT(7),  0x4, BIT(1),  BIT(17), 0,   false),
++	[RK3576_PD_AUDIO]	= DOMAIN_RK3576("audio",  0x0, BIT(8),  0,      BIT(8),  0x4, BIT(0),  BIT(16), 0,   false),
++	[RK3576_PD_PHP]		= DOMAIN_RK3576("php",    0x0, BIT(9),  0,      BIT(9),  0x0, BIT(15), BIT(15), 0,   false),
++	[RK3576_PD_SUBPHP]	= DOMAIN_RK3576("subphp", 0x0, BIT(10), 0,      BIT(10), 0x0, 0,       0,       0,   false),
++	[RK3576_PD_VOP]		= DOMAIN_RK3576("vop",    0x0, BIT(11), 0,      BIT(11), 0x0, 0x6000,  0x6000,  15,  false),
++	[RK3576_PD_VO1]		= DOMAIN_RK3576("vo1",    0x0, BIT(14), 0,      BIT(14), 0x0, BIT(12), BIT(12), 0,   false),
++	[RK3576_PD_VO0]		= DOMAIN_RK3576("vo0",    0x0, BIT(15), 0,      BIT(15), 0x0, BIT(11), BIT(11), 0,   false),
++	[RK3576_PD_USB]		= DOMAIN_RK3576("usb",    0x4, BIT(0),  0,      BIT(16), 0x0, BIT(10), BIT(10), 0,   true),
++	[RK3576_PD_VI]		= DOMAIN_RK3576("vi",     0x4, BIT(1),  0,      BIT(17), 0x0, BIT(9),  BIT(9),  0,   false),
++	[RK3576_PD_VEPU0]	= DOMAIN_RK3576("vepu0",  0x4, BIT(2),  0,      BIT(18), 0x0, BIT(7),  BIT(7),  0,   false),
++	[RK3576_PD_VEPU1]	= DOMAIN_RK3576("vepu1",  0x4, BIT(3),  0,      BIT(19), 0x0, BIT(8),  BIT(8),  0,   false),
++	[RK3576_PD_VDEC]	= DOMAIN_RK3576("vdec",   0x4, BIT(4),  0,      BIT(20), 0x0, BIT(6),  BIT(6),  0,   false),
++	[RK3576_PD_VPU]		= DOMAIN_RK3576("vpu",    0x4, BIT(5),  0,      BIT(21), 0x0, BIT(5),  BIT(5),  0,   false),
++	[RK3576_PD_NPUTOP]	= DOMAIN_RK3576("nputop", 0x4, BIT(6),  0,      BIT(22), 0x0, 0x18,    0x18,    15,  false),
++	[RK3576_PD_NPU0]	= DOMAIN_RK3576("npu0",   0x4, BIT(7),  0,      BIT(23), 0x0, BIT(1),  BIT(1),  0,   false),
++	[RK3576_PD_NPU1]	= DOMAIN_RK3576("npu1",   0x4, BIT(8),  0,      BIT(24), 0x0, BIT(2),  BIT(2),  0,   false),
++	[RK3576_PD_GPU]		= DOMAIN_RK3576("gpu",    0x4, BIT(9),  0,      BIT(25), 0x0, BIT(0),  BIT(0),  0,   false),
++};
++
++static const struct rockchip_pmu_info rk3576_pmu = {
++	.pwr_offset = 0x210,
++	.status_offset = 0x230,
++	.req_offset = 0x110,
++	.idle_offset = 0x128,
++	.ack_offset = 0x120,
++	.repair_status_offset = 0x570,
++
++	.num_domains = ARRAY_SIZE(rk3576_pm_domains),
++	.domain_info = rk3576_pm_domains,
++};
++
+ static const struct of_device_id rockchip_pm_domain_dt_match[] = {
+ 	{
+ 		.compatible = "rockchip,px30-power-controller",
+@@ -1152,6 +1285,10 @@
+ 		.compatible = "rockchip,rk3568-power-controller",
+ 		.data = (void *)&rk3568_pmu,
+ 	},
++	{
++		.compatible = "rockchip,rk3576-power-controller",
++		.data = (void *)&rk3576_pmu,
++	},
+ 	{ /* sentinel */ },
+ };
+ 

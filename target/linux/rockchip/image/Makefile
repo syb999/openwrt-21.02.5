@@ -41,8 +41,14 @@ define Build/pine64-img
 		32768
 
 	# Copy the idbloader and the u-boot image to the image at sector 0x40 and 0x4000
-	dd if="$(STAGING_DIR_IMAGE)"/$(UBOOT_DEVICE_NAME)-idbloader.img of="$@" seek=64 conv=notrunc
-	dd if="$(STAGING_DIR_IMAGE)"/$(UBOOT_DEVICE_NAME)-u-boot.itb of="$@" seek=16384 conv=notrunc
+	# Boards that keep the bootloader that shipped on the eMMC (vendor U-Boot)
+	# have no UBOOT_DEVICE_NAME here; the image then only carries kernel+rootfs.
+	if [ -n "$(UBOOT_DEVICE_NAME)" ]; then \
+		dd if="$(STAGING_DIR_IMAGE)"/$(UBOOT_DEVICE_NAME)-idbloader.img of="$@" seek=64 conv=notrunc; \
+		dd if="$(STAGING_DIR_IMAGE)"/$(UBOOT_DEVICE_NAME)-u-boot.itb of="$@" seek=16384 conv=notrunc; \
+	else \
+		echo "WARNING: no UBOOT_DEVICE_NAME for $(1), image carries no bootloader"; \
+	fi
 endef
 
 ### Devices ###

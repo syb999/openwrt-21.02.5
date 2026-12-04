@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Rockchip RK3576 TEST1 V10 (RK628 HDMI-RX carrier), 5.4 bring-up devicetree.
+ *
+ * Only the blocks whose 5.4 backport is already in place are enabled:
+ * CRU clocks, pinctrl/GPIO, UART0 console and the eMMC controller.
+ * Power domains, PMIC (rk806) and supplies are intentionally left out: the
+ * bootloader brings all rails up and nothing in this tree manages them yet.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/phy/phy.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+#include "rk3576.dtsi"
+#include "rk3576-rk806.dtsi"
+
+/ {
+	model = "Rockchip RK3576 TEST1 V10 Board (bring-up)";
+	compatible = "rockchip,rk3576-test1-v10", "rockchip,rk3576";
+
+
+	/*
+	 * U-Boot crashes in its FDT fixups when the blob has no /memory node
+	 * (it warns FDT_ERR_BADOFFSET and then aborts), so describe the three
+	 * DRAM banks the bootloader reports: 0x40200000+130M, 0x49400000+2.9G,
+	 * 0x100000000+5G.
+	 */
+	memory@40200000 {
+		device_type = "memory";
+		reg = <0x0 0x40200000 0x0 0x08200000>,
+		      <0x0 0x49400000 0x0 0xb6c00000>,
+		      <0x1 0x00000000 0x1 0x40000000>;
+	};
+
+	chosen {
+		stdout-path = "serial0:1500000n8";
+		bootargs = "console=ttyS0,1500000 earlycon=uart8250,mmio32,0x2ad40000";
+		/* U-Boot (android flow) loads the ramdisk to ramdisk_addr_r =
+		 * 0x4a200000 and does not hand it to the kernel via the boot
+		 * protocol, so point the kernel straight at it.
+		 * size = 8 939 520 (padded initramfs in out/boot-owrt.img)
+		 */
+		linux,initrd-start = <0x4a200000>;
+		linux,initrd-end = <0x4aaf4000>;
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&sdhci {
+	bus-width = <8>;
+	non-removable;
+	no-sdio;
+	no-sd;
+	max-frequency = <200000000>;
+	mmc-hs400-1_8v;
+	mmc-hs400-enhanced-strobe;
+	status = "okay";
+};
+
+/*
+ * USB-A host port (usb@23400000) - the only way to get a network interface
+ * on this board without the SDIO WiFi, so a USB ethernet dongle works on the
+ * very first boot.  USB2 only; the USB3 PHY is not part of this kernel yet.
+ * VBUS switch is gpio2 RK_PD5 (vcc5v0_host in the vendor devicetree).
+ *
+ * The vendor DT describes VBUS with a regulator-fixed plus a gpio-hog on the
+ * same pin; U-Boot probes both and the second one fails with -EBUSY (-16),
+ * which aborts U-Boot's initcall sequence ("### ERROR ### Please RESET").
+ * reg-fixed-voltage does not probe on this 5.4 kernel anyway, so keep only the
+ * hog (VBUS permanently on) and move the pinmux to the gpio2 node.
+ */
+
+/*
+ * vendor DT 给 u2phy1_otg 挂了 phy-supply = <&vcc5v0_host>。我们为躲 U-Boot 的
+ * GPIO 冲突删掉了那个 regulator，PHY 也就没了 supply —— 这可能是 drd1 端口
+ * 有电但不枚举的原因。这里恢复一个"没有 gpio、常开"的 dummy regulator，
+ * VBUS 仍由 gpio2 PD5 的 hog 控制，两边不冲突。
+ */
+/ {
+	vcc5v0_host: regulator-vcc5v0-host {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_host";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&u2phy1_otg {
+	phy-supply = <&vcc5v0_host>;
+};
+
+&u2phy1 {
+	status = "okay";
+};
+
+&u2phy1_otg {
+	status = "okay";
+};
+
+
+/*
+ * The board has a single USB-A port with a "flash" toggle switch; behind it
+ * sits the OTG controller (usb@23000000).  Both controllers are brought up in
+ * host mode so a USB ethernet dongle works whichever port it is plugged into.
+ */
+&u2phy0 {
+	status = "okay";
+};
+
+&u2phy0_otg {
+	status = "okay";
+};
+
+&usb_drd0_dwc3 {
+	snps,dis_u2_susphy_quirk;
+	dr_mode = "host";
+	clock-names = "ref", "suspend", "bus_early";
+	phys = <&u2phy0_otg>;
+	phy-names = "usb2-phy";
+	status = "okay";
+};
+
+/*
+ * The vendor U-Boot has already programmed GPLL/CPLL/AUPLL and the UART
+ * fractional dividers.  Letting the kernel re-apply the dtsi's
+ * assigned-clock-rates makes it write into PLL / audio-domain registers from
+ * an early context and the SoC dies silently right after
+ * rockchip_clk_of_add_provider() (verified with pr_info markers: all seven
+ * steps of rk3576_clk_init print, then nothing).
+ */
+&cru {
+	/delete-property/ assigned-clocks;
+	/delete-property/ assigned-clock-parents;
+	/delete-property/ assigned-clock-rates;
+};
+
+/*
+ * AP6256 (SDIO) WiFi.  WL_REG_ON is gpio1 RK_PC6 (active low, so it is wired
+ * as the pwrseq reset line) and the module needs ~200ms after power-on before
+ * it answers on the bus.  mmc@2a320000 is the SDIO controller; its
+ * power-domains property is dropped because pm_domains is not ported yet.
+ */
+/ {
+};
+
+&pinctrl {
+
+	wireless-wlan {
+		wifi_poweren_gpio: wifi-poweren-gpio {
+			rockchip,pins = <1 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+
+		wifi_host_wake_irq: wifi-host-wake-irq {
+			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+};
+
+&sdio {
+		/* 5.4's dw_mmc-rockchip only knows rk2928/rk3288; the 6.x driver entry
+	 * for rk3576 only adds v2-tuning/internal-phase which SDIO does not need.
+	 */
+	compatible = "rockchip,rk3576-dw-mshc", "rockchip,rk3288-dw-mshc";
+	max-frequency = <200000000>;
+	no-sd;
+	no-mmc;
+	bus-width = <4>;
+	disable-wp;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	sd-uhs-sdr104;
+	non-removable;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	/* wifi(SDIO) 的 IO 轨。之前是靠 &sdmmc 的 vqmmc 顺带打开的，
+	 * sdmmc 关掉后这条轨 open=0，SDIO 拿不到 IO 电平 → HT Avail timeout */
+	vqmmc-supply = <&vccio_sd_s0>;
+	status = "okay";
+};
+
+/*
+ * WL_REG_ON 交给 mmc-pwrseq 管（见下面 sdio_pwrseq）：先拉低复位、再释放、
+ * 等 200ms 让模块内部时钟稳定，SDIO host 才开始 probe。
+ * 之前用 gpio-hog 无条件拉高是错的 —— 模块在 SDIO 枚举时还没准备好，
+ * brcmfmac 随后请求 HT 时钟会拿到 "HT Avail timeout (clkctl 0x50)"。
+ * CONFIG_PWRSEQ_SIMPLE=y 已内置，不会再出现 host 一直 defer 的问题。
+ */
+
+/*
+ * 5.4 的 dwc3 只认 "ref" / "bus_early" / "suspend"（dwc3_core_clks[]），
+ * 6.18 的 dtsi 里写的是 "ref_clk" / "suspend_clk" / "bus_clk"，
+ * clk_bulk_get 全部取不到 → dwc3 认为没有时钟、一个都不使能 →
+ * xHCI 寄存器落在未时钟域，第一次写端口就 Asynchronous SError。
+ */
+&usb_drd0_dwc3 {
+	/* rockchip,rk3576-dwc3-clknames */
+	clock-names = "ref", "suspend", "bus_early";
+};
+
+
+/* drd1（PD_PHP + CH334H hub 那条）在 5.4 上仍会在 xhci 端口上电时 SError
+ * （SUBPHP 子域起不来；需要把 combphy/USB3 一起移植），先停用它。
+ * drd0 只按 high-speed 跑（无 USB3 PHY）。 */
+&usb_drd0_dwc3 {
+	maximum-speed = "high-speed";
+};
+
+
+/* 判定实验：drd1 原厂挂 PD_PHP(8)，但本内核 PHP 的子域 SUBPHP 起不来，
+ * 先把它挂到 drd0 用的 PD_USB(7) 上验证控制器本身是否 OK。 */
+
+
+/*
+ * drd1 = usb@23400000，板载 CH334H 的 4 个 USB-A 口挂在这里（Android/U-Boot 均确认）。
+ * 原厂配置：PD_PHP + u2phy1_otg(USB2) + combphy1_psu(USB3)。
+ * clock-names 用 5.4 dwc3 认的名字（ref/bus_early/suspend）。
+ */
+
+/*
+ * drd1 = usb@23400000，板载 CH334H 的 4 个 USB-A 口挂在这里（Android/U-Boot 均确认）。
+ * 暂不接 combphy1_psu（PHY PLL 还锁不上），用 no-usb3-hcd 让 xhci 丢掉 SS 端口：
+ * 这样 USB2 端口映射正确、也不会去碰 SS 端口寄存器（一碰就 SError）。
+ */
+/*
+ * drd1 = usb@23400000，板载 CH334H 的 4 个 USB-A 口挂在这里。
+ *
+ * 之前的做法是"不接 combphy1_psu，用 no-usb3-hcd 丢掉 SS 端口"，原因是
+ * combphy 的 PLL 锁不上。锁定后查明：PLL 锁不上是因为 5.4 的 naneng-combphy
+ * 驱动根本没有 rk3576 的 cfg/grfcfgs（只有 rk3568）—— 驱动不认识 PLL 配置。
+ * 现已把 vendor 6.1 的 rk3576 支持移植进驱动（编译通过，未改一行代码）。
+ * 所以这里恢复成 vendor 的接法：USB2 + USB3 combo PHY，SS 端口正常参与初始化。
+ */
+&usb_drd1_dwc3 {
+	snps,dis_u2_susphy_quirk;
+	/*
+	 * 参考同板 armbian DTS（rk3576-cx-yh，6.12 vendor 内核）：这块板是
+	 * USB3 Host1 + 板载 QinHeng 4 口 USB2 hub，原厂完整启用 USB3 栈，
+	 * 没有 no-usb3-hcd 这种规避。之前加它是因为"写 SS PORTSC 就 SError"，
+	 * 而那个 SError 随 combphy1_psu（复位/时钟名修好）已经消失 ——
+	 * 实测直接写 0x23400430(SS PORTSC) 不再 SError，故去掉。
+	 */
+	dr_mode = "host";
+	/delete-property/ power-domains;
+	/*
+	 * clocks = <CLK_REF_USB3OTG1>, <CLK_SUSPEND_USB3OTG1>, <ACLK_USB3OTG1>，
+	 * 5.4 dwc3 按名字取 ref / bus_early / suspend。这里必须和 vendor
+	 * rk3576.dtsi 的顺序一致，否则 bus_clk 拿到 suspend 时钟、suspend_clk
+	 * 拿到 ACLK，runtime PM 一"挂起"就把 AXI 时钟关了，控制器几秒后自己停。
+	 */
+	clock-names = "ref", "suspend", "bus_early";
+	/* vendor rk3576.dtsi：USB2 + USB3 combo PHY 一起给 */
+	phys = <&u2phy1_otg>, <&combphy1_psu PHY_TYPE_USB3>;
+	phy-names = "usb2-phy", "usb3-phy";
+	status = "okay";
+};
+
+/* PD_PHP/SUBPHP 的时钟门控已在 420-rk3576-pm-domain-clk-ungate.patch 里补上，
+ * 现在可以按 vendor 接法启用 USB3 combo PHY。 */
+&combphy1_psu {
+	status = "okay";
+	/* 驱动按名字取复位：devm_reset_control_get_optional(dev, "combphy-apb")。
+	 * dtsi 里写的是 "phy"/"apb"，取不到 -> APB 复位不解 -> PHY 永不 ready。 */
+	resets = <&cru SRST_P_PCIE2_COMBOPHY1>, <&cru SRST_PCIE1_PIPE_PHY>;
+	reset-names = "combphy-apb", "combphy";
+	/* 驱动的 rk3576_clks[] 要的是 refclk/apbclk/pipe_clk，dtsi 里写成
+	 * ref/apb/pipe，clk_bulk 取不到 refclk 就 -ENOENT，PHY 起不来。 */
+	clock-names = "refclk", "apbclk", "pipe_clk";
+};
+
+/* OTG/单口 USB-A 的 VBUS 常开（必须在 rockchip.h 之后展开宏） */
+#include "rk3576-usb-otg0-vbus.dtsi"
+
+/*
+ * 调试用：把 dwc3 和 usb2phy 的寄存器窗口各映射一个 syscon，
+ * 之后可以直接读
+ *   /sys/kernel/debug/regmap/dummy-syscon@23000000/registers
+ * 这个内核没有 /dev/mem，也没有 devmem 可用的物理映射，这是唯一的
+ * 实时读数通道（GUSB2PHYCFG 在 0xc200，PHY 行状态在 0x80 / 0x2080）。
+ * 量产前删掉这三个节点。
+ */
+/ {
+	soc {
+		usbdiag_dwc3_0: dummy-syscon@23000000 {
+			compatible = "syscon";
+			reg = <0x0 0x23000000 0x0 0x00010000>;
+		};
+
+		usbdiag_dwc3_1: dummy-syscon@23400000 {
+			compatible = "syscon";
+			reg = <0x0 0x23400000 0x0 0x00010000>;
+		};
+
+		usbdiag_phy: dummy-syscon@2602e000 {
+			compatible = "syscon";
+			reg = <0x0 0x2602e000 0x0 0x00004000>;
+		};
+	};
+};
+
+/* ===========================================================================
+ * 补硬件：TF 卡座 / RTC(HYM8563) / mSATA(MiniPCIe, PCIe0)
+ * 引脚与芯片地址按同板参考 DTS（rk3576-cx-yh）：
+ *   RTC  : I2C8(0x51)，INT = GPIO2_D3
+ *   槽位 : PCIe0(combphy0_ps)，3.3V = GPIO3_A4，PERST# = GPIO2_B1
+ * 音频(ES8388 + SAI1) 暂未启用：5.4 缺 rockchip_sai.c 驱动，需单独移植。
+ * =========================================================================== */
+
+/ {
+	vcc3v3_minipcie: regulator-vcc3v3-minipcie {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_minipcie";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		/* 不要 always-on / boot-on：完全交给 ahci 的 target-supply，
+		 * 这样每次启动驱动都会把它从"关"拉到"开"，盘才能拿到真正的
+		 * power-on 复位（之前 boot-on 时启动前已有电，等于没上电过）。 */
+		enable-active-high;
+		gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
+		startup-delay-us = <5000>;
+	};
+};
+
+&pinctrl {
+	hym8563 {
+		hym8563_int: hym8563-int {
+			rockchip,pins = <2 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+};
+
+/* ---------- TF (microSD) 卡座 ----------
+ * 卡座 3.3V 由 GPIO0_B6 开关控制（厂商板上就是 regulator-fixed + 这个 GPIO）。
+ * 之前没建模它 → 卡一直没供电 → 插卡永远不识别。
+ * 同时卡检测走 cd-gpios(GPIO0_A7)，pinctrl 里不再抢 pwren 那个脚（交给 regulator）。
+ */
+/ {
+	vcc3v3_sd: regulator-vcc-3v3-sd {
+		compatible = "regulator-fixed";
+		/*
+		 * 实测这个开关是低电平有效（EN#），而且它控制的是 mPCIe 座供电：
+		 *   gpio-14 out lo → mSATA 盘 6.0Gbps 正常枚举
+		 *   gpio-14 out hi → ata1 SStatus 0，盘完全不响应
+		 * 厂商 DTS 写 enable-active-high 是对着"未插 4G 模块的 EVB"写的，不适用本机。
+		 */
+		gpios = <&gpio0 RK_PB6 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sdmmc_pwren>;
+		regulator-name = "vcc3v3_sd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		/* 常开：先排除"mmc 没使能 vmmc"这一层，直接验证卡在不在 */
+		regulator-always-on;
+	};
+
+	/* 卡座 I/O 电平轨：厂商 DTS 用 PMIC 的 vccio_sd_s0，我们没建 PMIC，
+	 * 这里给个固定 3.3V（bootloader 已把它打开），否则卡的 IO 没有参考电平。
+	 */
+	/* PMIC 内部轨被别的轨当作 vin 引用，厂商板 DTS 里同样用 fixed 建模 */
+	vcc_1v1_nldo_s3: regulator-vcc-1v1-nldo-s3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_1v1_nldo_s3";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <1100000>;
+		regulator-max-microvolt = <1100000>;
+	};
+
+	vcc_2v0_pldo_s3: regulator-vcc-2v0-pldo-s3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_2v0_pldo_s3";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <2000000>;
+		regulator-max-microvolt = <2000000>;
+	};
+
+	/* PMIC(rk806) 各路的输入源，仅作 vin-supply 引用，实物是常通的 DC 输入 */
+	vcc_sys: regulator-vcc-sys {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_sys";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+	};
+
+	vcc_io_sd: regulator-vcc-io-sd {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_io_sd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+};
+
+&pinctrl {
+	pcie0 {
+		pcie0_rst: pcie0-rst {
+			rockchip,pins = <2 RK_PB4 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	sdmmc {
+		sdmmc_pwren: sdmmc-pwren {
+			rockchip,pins = <0 RK_PB6 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+/*
+ * 座子按原厂设计是 4G 模块的 SIM 座，但手机/平板这类座子常是 SIM+TF 二合一。
+ * 是否真能读 TF 取决于座内 SD 触点有没有接到 sdmmc0 —— 只能实测。
+ * 之前那次"零应答"是在 vcc3v3_sd 极性接反（卡座没电）的状态下测的，不作数，
+ * 这里按厂商极性重新启用一次做判定：
+ *   能识别 → 是 combo 座
+ *   仍零应答 → 纯 SIM 座，关掉即可
+ */
+/*
+ * 该座子是 4G 模块的 SIM 卡座（实测：SD 控制器引脚全 mux、供电/IO 轨都上，
+ * CMD0 仍零应答 —— SIM 是 ISO7816 智能卡，不响应 SD 协议）。
+ * 保持 disabled，与厂商 rk3576-test1-v10.dts 一致。
+ */
+&sdmmc {
+	status = "disabled";
+};
+
+/* ---------- RTC: HYM8563 @ I2C8 ---------- */
+&i2c8 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c8m3_xfer>;
+	status = "okay";
+
+	hym8563: rtc@51 {
+		compatible = "haoyu,hym8563";
+		reg = <0x51>;
+		#clock-cells = <0>;
+		clock-output-names = "hym8563";
+		pinctrl-names = "default";
+		pinctrl-0 = <&hym8563_int>;
+		interrupt-parent = <&gpio2>;
+		interrupts = <RK_PD3 IRQ_TYPE_LEVEL_LOW>;
+		wakeup-source;
+		status = "okay";
+	};
+};
+
+/* ---------- mSATA / MiniPCIe 槽位 = PCIe0 ----------
+ * 434 补丁已给 5.4 的 pcie-dw-rockchip 加上 rockchip,rk3576-pcie
+ * （指向 rk3528_pcie_rc_of_data），可以安全启用了。
+ */
+&combphy0_ps {
+	status = "okay";
+};
+
+/* mSATA 槽：mSATA 是 SATA 信号，走 &sata0 + combphy0(SATA 模式)，
+ * PCIe0 与 SATA0 共用 combphy0_ps，只能二选一 → pcie0 关掉。
+ */
+&sata0 {
+	status = "okay";
+	/*
+	 * 驱动按 ahci/phy/target 三路供电做时序。给了 target-supply，它才会在
+	 * PHY 就绪后给 mPCIe 座上下电；缺这一项时供电一直靠 always-on 挂着，
+	 * 硬重启后盘拿不到干净的 power cycle，实测会挂死（SStatus 0、重新
+	 * modprobe 也救不回来，只能整机断电）。
+	 */
+	target-supply = <&vcc3v3_minipcie>;
+};
+
+&pcie0 {
+	status = "disabled";
+};
+
+/* ===========================================================================
+ * 音频：ES8388(兼容 ES8323) @ I2C3 0x10 + SAI1 + TPA3113D2 功放
+ * 引脚按同板参考 DTS：MCLK/SCLK/LRCK/SDI0/SDO2 = sai1m0，功放使能 = GPIO2_C6
+ * 机驱动用标准 simple-audio-card（厂商 rockchip,multicodecs-card 未移植）。
+ * =========================================================================== */
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3m0_xfer>;
+	status = "okay";
+
+	es8388: codec@10 {
+		compatible = "everest,es8323";
+		reg = <0x10>;
+		#sound-dai-cells = <0>;
+		/* es8328 驱动强依赖 mclk 时钟句柄（缺了就是 "codec clock missing
+		 * or invalid"）。实际 MCLK 由 SAI1 的 mclk 引脚输出
+		 * (mclk-fs=256 x 48k = 12.288MHz)，这里给个固定时钟让驱动算分频。
+		 */
+		clocks = <&codec_mclk>;
+		clock-names = "mclk";
+		status = "okay";
+	};
+};
+
+&sai1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&sai1m0_mclk &sai1m0_lrck &sai1m0_sclk
+		     &sai1m0_sdi0 &sai1m0_sdo2>;
+	status = "okay";
+};
+
+/ {
+	/* SAI1 输出的 MCLK = mclk-fs(256) x 48000 = 12.288MHz，给 codec 驱动算分频用 */
+	codec_mclk: codec-mclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <12288000>;
+	};
+
+	/* TPA3113D2 功放使能，一直开着（没有做耳机检测切换） */
+	vcc_speaker_amp: regulator-speaker-amp {
+		compatible = "regulator-fixed";
+		regulator-name = "speaker_amp";
+		gpio = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	es8388_sound: sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "es8388";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <256>;
+		status = "okay";
+
+		simple-audio-card,cpu {
+			sound-dai = <&sai1>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&es8388>;
+		};
+	};
+};
+
+/*
+ * mPCIe 座的 4G/5G 模块（走 USB 2.0 针脚，不占 PCIe/SATA 的差分对，可与 mSATA 共存）
+ * 原厂 rk3576-test1-v10.dts 用 4g-modem-platdata 驱动控制这三个脚：
+ *   vbat      gpio3_A4  高有效   模块主供电（= vcc3v3_minipcie，由 ahci 的 target-supply 管）
+ *   power_en  gpio2_A7  低有效   EN#，拉低 = 模块上电
+ *   reset     gpio2_B1  低有效   RESET#，拉高 = 释放复位
+ * 这里用 gpio-hog 在启动时直接把它们置到"上电 + 不复位"，不依赖厂商那个私有驱动。
+ * 若模块上电时序要求"先复位再释放"，再改成 gpio-reset 或加延时。
+ */
+&gpio2 {
+	lte-power-en-hog {
+		gpio-hog;
+		gpios = <RK_PA7 GPIO_ACTIVE_HIGH>;
+		output-low;          /* EN# 低有效：物理拉低 = 上电 */
+		line-name = "lte-power-en";
+	};
+	lte-reset-hog {
+		gpio-hog;
+		gpios = <RK_PB1 GPIO_ACTIVE_HIGH>;
+		output-high;         /* RESET# 低有效：物理拉高 = 释放复位 */
+		line-name = "lte-reset";
+	};
+};
+
+/* AP6256 上电时序：先复位、释放后等 200ms，SDIO host 再 probe */
+/ {
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_poweren_gpio>;
+		post-power-on-delay-ms = <200>;
+		reset-gpios = <&gpio1 RK_PC6 GPIO_ACTIVE_LOW>;
+	};
+};

@@ -21,6 +21,13 @@
 #     from the (now larger) partition: LOOP_SET_CAPACITY on the loop fstools
 #     already has open would keep the stale size on 5.4.
 
+# rk3576-test1-v10：本板根是 ext4（p15 全分区），不需要也没法用这套
+# squashfs+overlay 的扩容逻辑（它会对 vendor GPT 做 parted resizepart 并与
+# fstools 抢 overlay 的 loop 设备）。用 compatible 判断，preinit 阶段 /tmp 还没准备好。
+if grep -qs "rockchip,rk3576-test1-v10" /proc/device-tree/compatible; then
+	return 0
+fi
+
 GROW_TAG=grow-rootfs
 
 grow_log() {

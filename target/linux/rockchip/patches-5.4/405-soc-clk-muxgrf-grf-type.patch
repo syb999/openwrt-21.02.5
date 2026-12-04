@@ -1,0 +1,69 @@
+--- a/drivers/clk/rockchip/clk-rk3288.c
++++ b/drivers/clk/rockchip/clk-rk3288.c
+@@ -412,7 +412,7 @@
+ 			RK3288_CLKSEL_CON(32), 14, 2, MFLAGS, 8, 5, DFLAGS,
+ 			RK3288_CLKGATE_CON(3), 11, GFLAGS),
+ 	MUXGRF(0, "aclk_vcodec_pre", mux_aclk_vcodec_pre_p, CLK_SET_RATE_PARENT,
+-			RK3288_GRF_SOC_CON(0), 7, 1, MFLAGS),
++			RK3288_GRF_SOC_CON(0), 7, 1, MFLAGS, grf_type_sys),
+ 	GATE(ACLK_VCODEC, "aclk_vcodec", "aclk_vcodec_pre", 0,
+ 		RK3288_CLKGATE_CON(9), 0, GFLAGS),
+ 
+--- a/drivers/clk/rockchip/clk-rk3328.c
++++ b/drivers/clk/rockchip/clk-rk3328.c
+@@ -676,9 +676,9 @@
+ 			RK3328_CLKSEL_CON(27), 15, 1, MFLAGS, 8, 5, DFLAGS,
+ 			RK3328_CLKGATE_CON(3), 5, GFLAGS),
+ 	MUXGRF(SCLK_MAC2IO, "clk_mac2io", mux_mac2io_src_p, CLK_SET_RATE_NO_REPARENT,
+-			RK3328_GRF_MAC_CON1, 10, 1, MFLAGS),
++			RK3328_GRF_MAC_CON1, 10, 1, MFLAGS, grf_type_sys),
+ 	MUXGRF(SCLK_MAC2IO_EXT, "clk_mac2io_ext", mux_mac2io_ext_p, CLK_SET_RATE_NO_REPARENT,
+-			RK3328_GRF_SOC_CON4, 14, 1, MFLAGS),
++			RK3328_GRF_SOC_CON4, 14, 1, MFLAGS, grf_type_sys),
+ 
+ 	COMPOSITE(SCLK_MAC2PHY_SRC, "clk_mac2phy_src", mux_2plls_p, 0,
+ 			RK3328_CLKSEL_CON(26), 7, 1, MFLAGS, 0, 5, DFLAGS,
+@@ -691,7 +691,7 @@
+ 			RK3328_CLKSEL_CON(26), 8, 2, DFLAGS,
+ 			RK3328_CLKGATE_CON(9), 2, GFLAGS),
+ 	MUXGRF(SCLK_MAC2PHY, "clk_mac2phy", mux_mac2phy_src_p, CLK_SET_RATE_NO_REPARENT,
+-			RK3328_GRF_MAC_CON2, 10, 1, MFLAGS),
++			RK3328_GRF_MAC_CON2, 10, 1, MFLAGS, grf_type_sys),
+ 
+ 	FACTOR(0, "xin12m", "xin24m", 0, 1, 2),
+ 
+--- a/drivers/clk/rockchip/clk-rk3568.c
++++ b/drivers/clk/rockchip/clk-rk3568.c
+@@ -618,7 +618,7 @@
+ 			RK3568_CLKSEL_CON(9), 6, 2, MFLAGS, 0, 5, DFLAGS,
+ 			RK3568_CLKGATE_CON(4), 0, GFLAGS),
+ 	MUXGRF(CLK_DDR1X, "clk_ddr1x", clk_ddr1x_p, CLK_SET_RATE_PARENT,
+-			RK3568_CLKSEL_CON(9), 15, 1, MFLAGS),
++			RK3568_CLKSEL_CON(9), 15, 1, MFLAGS, grf_type_sys),
+ 
+ 	COMPOSITE_NOMUX(CLK_MSCH, "clk_msch", "clk_ddr1x", CLK_IGNORE_UNUSED,
+ 			RK3568_CLKSEL_CON(10), 0, 2, DFLAGS,
+@@ -743,17 +743,17 @@
+ 			RK3568_CLKGATE_CON(7), 11, GFLAGS),
+ 
+ 	MUXGRF(I2S1_MCLKOUT, "i2s1_mclkout", i2s1_mclkout_p,  CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT,
+-			RK3568_GRF_SOC_CON1, 5, 1, MFLAGS),
++			RK3568_GRF_SOC_CON1, 5, 1, MFLAGS, grf_type_sys),
+ 	MUXGRF(I2S3_MCLKOUT, "i2s3_mclkout", i2s3_mclkout_p,  CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT,
+-			RK3568_GRF_SOC_CON2, 15, 1, MFLAGS),
++			RK3568_GRF_SOC_CON2, 15, 1, MFLAGS, grf_type_sys),
+ 	MUXGRF(I2S1_MCLK_RX_IOE, "i2s1_mclk_rx_ioe", i2s1_mclk_rx_ioe_p,  0,
+-			RK3568_GRF_SOC_CON2, 0, 1, MFLAGS),
++			RK3568_GRF_SOC_CON2, 0, 1, MFLAGS, grf_type_sys),
+ 	MUXGRF(I2S1_MCLK_TX_IOE, "i2s1_mclk_tx_ioe", i2s1_mclk_tx_ioe_p,  0,
+-			RK3568_GRF_SOC_CON2, 1, 1, MFLAGS),
++			RK3568_GRF_SOC_CON2, 1, 1, MFLAGS, grf_type_sys),
+ 	MUXGRF(I2S2_MCLK_IOE, "i2s2_mclk_ioe", i2s2_mclk_ioe_p,  0,
+-			RK3568_GRF_SOC_CON2, 2, 1, MFLAGS),
++			RK3568_GRF_SOC_CON2, 2, 1, MFLAGS, grf_type_sys),
+ 	MUXGRF(I2S3_MCLK_IOE, "i2s3_mclk_ioe", i2s3_mclk_ioe_p,  0,
+-			RK3568_GRF_SOC_CON2, 3, 1, MFLAGS),
++			RK3568_GRF_SOC_CON2, 3, 1, MFLAGS, grf_type_sys),
+ 
+ 	GATE(HCLK_PDM, "hclk_pdm", "hclk_gic_audio", 0,
+ 			RK3568_CLKGATE_CON(5), 14, GFLAGS),

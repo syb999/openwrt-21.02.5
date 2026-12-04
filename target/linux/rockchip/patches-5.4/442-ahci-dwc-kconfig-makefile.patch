@@ -1,0 +1,26 @@
+--- a/drivers/ata/Makefile
++++ b/drivers/ata/Makefile
+@@ -16,6 +16,7 @@
+ obj-$(CONFIG_AHCI_BRCM)		+= ahci_brcm.o libahci.o libahci_platform.o
+ obj-$(CONFIG_AHCI_CEVA)		+= ahci_ceva.o libahci.o libahci_platform.o
+ obj-$(CONFIG_AHCI_DA850)	+= ahci_da850.o libahci.o libahci_platform.o
++obj-$(CONFIG_AHCI_DWC)		+= ahci_dwc.o libahci.o libahci_platform.o
+ obj-$(CONFIG_AHCI_DM816)	+= ahci_dm816.o libahci.o libahci_platform.o
+ obj-$(CONFIG_AHCI_IMX)		+= ahci_imx.o libahci.o libahci_platform.o
+ obj-$(CONFIG_AHCI_MTK)		+= ahci_mtk.o libahci.o libahci_platform.o
+--- a/drivers/ata/Kconfig
++++ b/drivers/ata/Kconfig
+@@ -161,6 +161,13 @@
+ 
+ 	  If unsure, say N.
+ 
++config AHCI_DWC
++	tristate "Synopsys DWC AHCI SATA support"
++	select SATA_HOST
++	help
++	  This option enables support for the Synopsys DWC AHCI SATA
++	  controller implementation (Rockchip RK3576 uses it).
++
+ config AHCI_ST
+ 	tristate "ST AHCI SATA support"
+ 	depends on ARCH_STI

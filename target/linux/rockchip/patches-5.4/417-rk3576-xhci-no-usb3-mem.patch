@@ -1,0 +1,43 @@
+--- a/drivers/usb/host/xhci-mem.c
++++ b/drivers/usb/host/xhci-mem.c
+@@ -15,6 +15,7 @@
+ #include <linux/dma-mapping.h>
+ 
+ #include "xhci.h"
++#include <linux/property.h>
+ #include "xhci-trace.h"
+ #include "xhci-debugfs.h"
+ 
+@@ -2344,6 +2345,32 @@
+ 		offset = xhci_find_next_ext_cap(base, offset,
+ 						XHCI_EXT_CAPS_PROTOCOL);
+ 	}
++	/*
++	 * RK3576 bring-up: a USB3-capable controller whose board has no USB3
++	 * PHY.  Any access to a SuperSpeed PORTSC is an asynchronous SError,
++	 * and letting the SS roothub keep its port leaves the USB2 port in
++	 * "Inactive".  Drop the SS ports entirely; the bus still exists so
++	 * the port numbering of the USB2 roothub is unchanged.
++	 */
++	{
++		struct device *d;
++		bool no_usb3 = false;
++
++		/* the dwc3 node may be the device itself (/soc/usb@...) */
++		for (d = dev; d; d = d->parent)
++			if (device_property_read_bool(d, "no-usb3-hcd")) {
++				no_usb3 = true;
++				break;
++			}
++		xhci->rk_no_usb3 = no_usb3;
++	}
++	/*
++	 * NOTE: do NOT zero usb3_rhub.num_ports here.  Dropping the SS ports
++	 * makes the USB2 roothub stop detecting devices (the roothubs share
++	 * one port array).  Leaving them registered and only skipping the SS
++	 * PORTSC writes (xhci_set_port_power) is what actually works.
++	 */
++
+ 	if (xhci->usb2_rhub.num_ports == 0 && xhci->usb3_rhub.num_ports == 0) {
+ 		xhci_warn(xhci, "No ports on the roothubs?\n");
+ 		return -ENODEV;

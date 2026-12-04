@@ -1,0 +1,35 @@
+#!/bin/sh
+# rockchip,rk3576-test1-v10: 板子没有板载有线网口，WAN 是外接的 USB 网卡
+# （r8152 / cdc_ether / asix 都在 DEVICE_PACKAGES 里）。
+#
+# 它是可热插拔的，而且插入顺序不同内核给的名字也不一定是 eth0，所以这里把
+# wan 钉在这块 USB 网卡上：
+#   * 只在 USB 以太网驱动注册出网卡时动
+#   * wan 已经指向一块"存在"的网卡时不抢（避免第二个 dongle 把 wan 挪走）
+#   * 改完 reload 网络，DHCP 立刻起来
+[ "$ACTION" = "add" ] || exit 0
+[ -n "$INTERFACE" ] || exit 0
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "rockchip,rk3576-test1-v10" ] || exit 0
+
+drv=$(basename "$(readlink -f "/sys/class/net/$INTERFACE/device/driver" 2>/dev/null)" 2>/dev/null)
+case "$drv" in
+# 只认 DEVICE_PACKAGES 里带了的驱动：kmod-usb-net-rtl8152 / cdc-ether / asix
+r8152|r8153_ecm|cdc_ether|asix|ax88179_178a) ;;
+*) exit 0 ;;
+esac
+
+cur=$(uci -q get network.wan.device)
+[ "$cur" = "$INTERFACE" ] && exit 0
+if [ -n "$cur" ] && [ -e "/sys/class/net/$cur" ]; then
+	logger -t usb-wan "wan already on $cur, leaving $INTERFACE ($drv) alone"
+	exit 0
+fi
+
+logger -t usb-wan "binding wan to $INTERFACE ($drv)"
+uci -q set network.wan.device="$INTERFACE"
+[ -z "$(uci -q get network.wan.proto)" ] && uci -q set network.wan.proto='dhcp'
+uci -q commit network
+/etc/init.d/network reload 2>/dev/null
+
+exit 0

@@ -1,0 +1,18 @@
+--- a/drivers/pci/controller/dwc/pcie-dw-rockchip.c
++++ b/drivers/pci/controller/dwc/pcie-dw-rockchip.c
+@@ -1667,6 +1667,15 @@
+ 		.data = &rk3528_pcie_rc_of_data,
+ 	},
+ 	{
++		/* RK3576 的 PCIe 与 RK3528/RK3562 同一套寄存器处理（厂商 6.12 同样
++		 * 指向 rk3528_pcie_rc_of_data）。不加这条时 dtsi 的
++		 * "rockchip,rk3576-pcie", "rockchip,rk3568-pcie" 会退到 rk3568
++		 * 的 rk_pcie_rc_of_data，寄存器处理与 RK3576 不符 -> 访问 DBI 直接 SError。
++		 */
++		.compatible = "rockchip,rk3576-pcie",
++		.data = &rk3528_pcie_rc_of_data,
++	},
++	{
+ 		.compatible = "rockchip,rk3568-pcie",
+ 		.data = &rk_pcie_rc_of_data,
+ 	},

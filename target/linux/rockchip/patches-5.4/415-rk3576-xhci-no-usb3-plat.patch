@@ -1,0 +1,119 @@
+--- a/drivers/usb/host/xhci-plat.c
++++ b/drivers/usb/host/xhci-plat.c
+@@ -166,6 +166,7 @@
+ 
+ static int xhci_plat_probe(struct platform_device *pdev)
+ {
++	bool no_usb3;
+ 	const struct xhci_plat_priv *priv_match;
+ 	const struct hc_driver	*driver;
+ 	struct device		*sysdev, *tmpdev;
+@@ -268,6 +269,10 @@
+ 	if (ret)
+ 		goto disable_reg_clk;
+ 
++	no_usb3 = device_property_read_bool(&pdev->dev, "no-usb3-hcd") ||
++		  (pdev->dev.parent &&
++		   device_property_read_bool(pdev->dev.parent, "no-usb3-hcd"));
++
+ 	priv_match = of_device_get_match_data(&pdev->dev);
+ 	if (priv_match) {
+ 		priv = hcd_to_xhci_priv(hcd);
+@@ -279,11 +284,25 @@
+ 	device_wakeup_enable(hcd->self.controller);
+ 
+ 	xhci->main_hcd = hcd;
+-	xhci->shared_hcd = __usb_create_hcd(driver, sysdev, &pdev->dev,
+-			dev_name(&pdev->dev), hcd);
+-	if (!xhci->shared_hcd) {
+-		ret = -ENOMEM;
+-		goto disable_clk;
++	/*
++	 * RK3576: the SuperSpeed root hub is pointless (and harmful) when the
++	 * board has no USB3 PHY - the first PORTSC write to an unbacked SS
++	 * port takes an asynchronous SError.  Boards can opt out with
++	 * "no-usb3-hcd".
++	 */
++	/* the xhci platform device is created by the glue driver and has no
++	 * DT node of its own - also look at the parent (dwc3) node.
++	 * NOTE: the shared (SS) hcd is ALWAYS created; without it the port
++	 * mapping between the two roothubs breaks and the USB2 port stops
++	 * seeing devices.  Only the SS port register writes are skipped
++	 * (see xhci_set_port_power). */
++	if (1) {
++		xhci->shared_hcd = __usb_create_hcd(driver, sysdev, &pdev->dev,
++				dev_name(&pdev->dev), hcd);
++		if (!xhci->shared_hcd) {
++			ret = -ENOMEM;
++			goto disable_clk;
++		}
+ 	}
+ 
+ 	/* imod_interval is the interrupt moderation value in nanoseconds. */
+@@ -318,7 +337,8 @@
+ 	}
+ 
+ 	hcd->tpl_support = of_usb_host_tpl_support(sysdev->of_node);
+-	xhci->shared_hcd->tpl_support = hcd->tpl_support;
++	if (xhci->shared_hcd)
++		xhci->shared_hcd->tpl_support = hcd->tpl_support;
+ 
+ 	if (priv) {
+ 		ret = xhci_priv_plat_setup(hcd);
+@@ -333,12 +353,21 @@
+ 	if (ret)
+ 		goto disable_usb_phy;
+ 
+-	if (HCC_MAX_PSA(xhci->hcc_params) >= 4)
+-		xhci->shared_hcd->can_do_streams = 1;
+-
+-	ret = usb_add_hcd(xhci->shared_hcd, irq, IRQF_SHARED);
+-	if (ret)
+-		goto dealloc_usb2_hcd;
++	if (xhci->shared_hcd) {
++		if (HCC_MAX_PSA(xhci->hcc_params) >= 4)
++			xhci->shared_hcd->can_do_streams = 1;
++
++		/*
++		 * rk_no_usb3 only skips the SS *port* register writes; the
++		 * shared hcd must still be added because xhci_run_finished()
++		 * (which calls xhci_start() and therefore sets CMD_RUN) is only
++		 * reached through it.  Skipping the add leaves the controller
++		 * halted forever.
++		 */
++		ret = usb_add_hcd(xhci->shared_hcd, irq, IRQF_SHARED);
++		if (ret)
++			goto dealloc_usb2_hcd;
++	}
+ 
+ 	device_enable_async_suspend(&pdev->dev);
+ 	pm_runtime_put_noidle(&pdev->dev);
+@@ -359,7 +388,8 @@
+ 	usb_phy_shutdown(hcd->usb_phy);
+ 
+ put_usb3_hcd:
+-	usb_put_hcd(xhci->shared_hcd);
++	if (xhci->shared_hcd)
++		usb_put_hcd(xhci->shared_hcd);
+ 
+ disable_clk:
+ 	clk_disable_unprepare(xhci->clk);
+@@ -388,12 +418,15 @@
+ 	pm_runtime_get_sync(&dev->dev);
+ 	xhci->xhc_state |= XHCI_STATE_REMOVING;
+ 
+-	usb_remove_hcd(shared_hcd);
+-	xhci->shared_hcd = NULL;
++	if (shared_hcd) {
++		usb_remove_hcd(shared_hcd);
++		xhci->shared_hcd = NULL;
++	}
+ 	usb_phy_shutdown(hcd->usb_phy);
+ 
+ 	usb_remove_hcd(hcd);
+-	usb_put_hcd(shared_hcd);
++	if (shared_hcd)
++		usb_put_hcd(shared_hcd);
+ 
+ 	clk_disable_unprepare(clk);
+ 	clk_disable_unprepare(reg_clk);

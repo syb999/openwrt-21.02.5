@@ -1,0 +1,113 @@
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -24,6 +24,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
++#include <linux/reset.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/usb/of.h>
+ #include <linux/usb/otg.h>
+@@ -214,6 +215,8 @@
+ 	struct device	*dev;
+ 	struct regmap	*grf;
+ 	struct regmap	*usbgrf;
++	struct reset_control *phy_reset;
++	unsigned int	grf_base;
+ 	struct clk	*clk;
+ 	struct clk	*clk480m;
+ 	struct clk_hw	clk480m_hw;
+@@ -1156,6 +1159,59 @@
+ 	return ret;
+ }
+ 
++static int rockchip_usb2phy_reset(struct rockchip_usb2phy *rphy)
++{
++	int ret;
++
++	if (!rphy->phy_reset)
++		return 0;
++
++	ret = reset_control_assert(rphy->phy_reset);
++	if (ret)
++		return ret;
++
++	udelay(10);
++
++	ret = reset_control_deassert(rphy->phy_reset);
++	if (ret)
++		return ret;
++
++	usleep_range(100, 200);
++	return 0;
++}
++
++/*
++ * RK3576 (and rk3588): the USB2 analog block can be left in IDDQ mode by the
++ * bootloader, because the OTG port is also the download port.  Vendor 6.1
++ * does exactly this in rk3576_usb2phy_tuning(): deassert SIDDQ and reset the
++ * phy.  Without it the port keeps reporting a bogus line state (J) with no
++ * device attached and never sees an attach.
++ */
++static int rk3576_usb2phy_iddq_fixup(struct rockchip_usb2phy *rphy)
++{
++	unsigned int off = rphy->phy_cfg->reg - rphy->grf_base;
++	unsigned int reg;
++	int ret;
++
++	ret = regmap_read(rphy->grf, off + 0x10, &reg);
++	if (ret)
++		return ret;
++
++	if (!(reg & BIT(13)))
++		return 0;
++
++	/* deassert SIDDQ to power on the analog block, then reset the phy */
++	ret = regmap_write(rphy->grf, off + 0x10, BIT(29));
++	if (ret)
++		return ret;
++
++	/* the phy reset is a bonus: never fail probe because of it */
++	if (rockchip_usb2phy_reset(rphy))
++		dev_warn(rphy->dev, "phy reset after SIDDQ failed\n");
++
++	return 0;
++}
++
+ static int rockchip_usb2phy_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -1238,6 +1294,7 @@
+ 
+ 		if (!of_address_to_resource(dev->parent->of_node, 0, &pr))
+ 			base = pr.start;
++		rphy->grf_base = base;
+ 
+ 		if (!of_property_read_u32_index(np, "reg", 0, &off) && base) {
+ 			reg = base + off;
+@@ -1261,6 +1318,10 @@
+ 	}
+ have_reg:
+ 
++	rphy->phy_reset = devm_reset_control_get_optional(dev, "phy");
++	if (IS_ERR(rphy->phy_reset))
++		return PTR_ERR(rphy->phy_reset);
++
+ 	rphy->dev = dev;
+ 	phy_cfgs = match->data;
+ 	rphy->chg_state = USB_CHG_STATE_UNDEFINED;
+@@ -1300,6 +1361,14 @@
+ 		dev_err(dev, "failed to register 480m output clock\n");
+ 		goto disable_clks;
+ 	}
++
++	if (rphy->grf_base && of_device_is_compatible(np, "rockchip,rk3576-usb2phy")) {
++		ret = rk3576_usb2phy_iddq_fixup(rphy);
++		if (ret) {
++			dev_err(dev, "failed to fix up phy IDDQ state\n");
++			goto disable_clks;
++		}
++	}
+ 	index = 0;
+ 	for_each_available_child_of_node(np, child_np) {
+ 		struct rockchip_usb2phy_port *rport = &rphy->ports[index];

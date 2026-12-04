@@ -1,0 +1,30 @@
+--- a/drivers/usb/host/xhci-hub.c
++++ b/drivers/usb/host/xhci-hub.c
+@@ -10,6 +10,7 @@
+ 
+ 
+ #include <linux/slab.h>
++#include <linux/property.h>
+ #include <asm/unaligned.h>
+ 
+ #include "xhci.h"
+@@ -582,6 +583,19 @@
+ 
+ 	temp = xhci_port_state_to_neutral(temp);
+ 
++	/*
++	 * RK3576 bring-up: boards without a USB3 PHY take an asynchronous
++	 * SError on the first PORTSC access of a SuperSpeed port.  Keep the
++	 * SS bus (port numbering stays consistent) but never poke its
++	 * registers when the glue device asked us not to.
++	 */
++	if (hcd->speed == HCD_USB3 && xhci->rk_no_usb3) {
++		xhci_dbg(xhci, "skip PORTSC[%d] power write (no usb3 phy)\n", index);
++		spin_unlock_irqrestore(&xhci->lock, *flags);
++		spin_lock_irqsave(&xhci->lock, *flags);
++		return;
++	}
++
+ 	if (on) {
+ 		/* Power on */
+ 		writel(temp | PORT_POWER, port->addr);

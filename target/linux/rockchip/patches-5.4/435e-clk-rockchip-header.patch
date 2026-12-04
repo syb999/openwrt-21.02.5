@@ -1,0 +1,21 @@
+--- /dev/null	2026-12-02 09:51:03.863999826 +0800
++++ b/include/linux/clk/rockchip.h	2026-12-03 08:45:47.448829284 +0800
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Copyright (c) 2020 Rockchip Electronics Co. Ltd.
++ */
++
++#ifndef __LINUX_CLK_ROCKCHIP_H_
++#define __LINUX_CLK_ROCKCHIP_H_
++
++#ifdef CONFIG_ROCKCHIP_CLK_COMPENSATION
++int rockchip_pll_clk_compensation(struct clk *clk, int ppm);
++#else
++static inline int rockchip_pll_clk_compensation(struct clk *clk, int ppm)
++{
++	return -ENOSYS;
++}
++#endif
++
++#endif /* __LINUX_CLK_ROCKCHIP_H_ */

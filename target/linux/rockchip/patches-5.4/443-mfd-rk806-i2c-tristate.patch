@@ -1,0 +1,11 @@
+--- a/drivers/mfd/Kconfig
++++ b/drivers/mfd/Kconfig
+@@ -1051,7 +1051,7 @@
+ 	  interrupts, LDO & DCDC regulators, and onkey.
+ 
+ config MFD_RK806_I2C
+-	bool
++	tristate
+ 	default MFD_RK806
+ 	select REGMAP_I2C
+ 

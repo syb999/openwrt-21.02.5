@@ -1,0 +1,42 @@
+--- /dev/null	2026-12-02 09:51:03.863999826 +0800
++++ b/sound/soc/rockchip/rockchip_utils.c	2026-12-03 08:45:47.444829084 +0800
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * 5.4 移植版：厂商原来的 rockchip_utils.c 依赖
++ *   <soc/rockchip/rockchip-system-status.h>（系统状态/性能统计框架），
++ * 5.4 树里没有这套东西，而 SAI 驱动只用它做 perf 打点和 clk gate 封装，
++ * 对功能没有影响，所以这里退化成空实现，省掉一堆厂商子系统的移植。
++ */
++
++#include <linux/kernel.h>
++#include <linux/clk.h>
++#include <linux/device.h>
++#include <sound/pcm.h>
++#include <sound/soc.h>
++
++#include "rockchip_utils.h"
++
++void rockchip_utils_get_performance(struct snd_pcm_substream *substream,
++				    struct snd_pcm_hw_params *params,
++				    struct snd_soc_dai *dai,
++				    int fifo_word)
++{
++}
++
++void rockchip_utils_put_performance(struct snd_pcm_substream *substream,
++				    struct snd_soc_dai *dai)
++{
++}
++
++int rockchip_utils_clk_gate_endisable(struct device *dev, struct clk *clk, int enable)
++{
++	if (!clk)
++		return -EINVAL;
++
++	if (enable)
++		return clk_prepare_enable(clk);
++
++	clk_disable_unprepare(clk);
++	return 0;
++}

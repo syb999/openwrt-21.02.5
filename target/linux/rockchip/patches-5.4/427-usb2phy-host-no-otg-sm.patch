@@ -1,0 +1,19 @@
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -1116,6 +1116,16 @@
+ 	    rport->mode == USB_DR_MODE_UNKNOWN) {
+ 		property_enable(rphy->grf, &rport->port_cfg->iddig_output, false);
+ 		property_enable(rphy->grf, &rport->port_cfg->iddig_en, true);
++		/*
++		 * ★ 关键：host 模式必须在这里返回，不要继续跑下面的
++		 * INIT_DELAYED_WORK(otg_sm_work)。一旦启动 OTG 状态机，
++		 * 它会按 ID/VBUS 判定把 PHY 切回 device 模式
++		 * （实测 utmi_ls=1 = J 态 = D+ 有上拉 = PHY 在 device 侧），
++		 * 控制器就永远看不到连接。这正是把 423 的"删除提前返回"
++		 * 反过来做：保留返回，但在返回前把 iddig 强制成 host。
++		 */
++		ret = 0;
++		goto out;
+ 	}
+ 	/*
+ 	 * 原代码在 HOST 模式下直接 goto out，等于完全不配置 OTG 口

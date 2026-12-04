@@ -1,0 +1,129 @@
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -1206,6 +1206,23 @@
+ 	if (phy_reg_base_valid) {
+ 		reg = phy_reg_base;
+ 	} else {
++		/*
++		 * The PHY nodes are children of the usb2phy-grf syscon, so their
++		 * own reg property is only the offset inside that window
++		 * (rk3576: <0x0 0x10> and <0x2000 0x10>).  The config tables are
++		 * keyed by absolute address, so add the syscon base.
++		 */
++		struct resource pr;
++		unsigned int base = 0, off = 0;
++
++		if (!of_address_to_resource(dev->parent->of_node, 0, &pr))
++			base = pr.start;
++
++		if (!of_property_read_u32_index(np, "reg", 0, &off) && base) {
++			reg = base + off;
++			goto have_reg;
++		}
++
+ 		if (of_property_read_u32_index(np, "reg", 0, &reg)) {
+ 			dev_err(dev, "the reg property is not assigned in %pOFn node\n",
+ 				np);
+@@ -1221,6 +1238,7 @@
+ 			}
+ 		}
+ 	}
++have_reg:
+ 
+ 	rphy->dev = dev;
+ 	phy_cfgs = match->data;
+@@ -1249,7 +1267,6 @@
+ 			np);
+ 		return -EINVAL;
+ 	}
+-
+ 	rphy->clk = of_clk_get_by_name(np, "phyclk");
+ 	if (!IS_ERR(rphy->clk)) {
+ 		clk_prepare_enable(rphy->clk);
+@@ -1257,13 +1274,11 @@
+ 		dev_info(&pdev->dev, "no phyclk specified\n");
+ 		rphy->clk = NULL;
+ 	}
+-
+ 	ret = rockchip_usb2phy_clk480m_register(rphy);
+ 	if (ret) {
+ 		dev_err(dev, "failed to register 480m output clock\n");
+ 		goto disable_clks;
+ 	}
+-
+ 	index = 0;
+ 	for_each_available_child_of_node(np, child_np) {
+ 		struct rockchip_usb2phy_port *rport = &rphy->ports[index];
+@@ -1276,7 +1291,7 @@
+ 
+ 		phy = devm_phy_create(dev, child_np, &rockchip_usb2phy_ops);
+ 		if (IS_ERR(phy)) {
+-			dev_err(dev, "failed to create phy\n");
++			dev_err(dev, "failed to create phy: %ld\n", PTR_ERR(phy));
+ 			ret = PTR_ERR(phy);
+ 			goto put_child;
+ 		}
+@@ -1675,6 +1690,53 @@
+ 	{ /* sentinel */ }
+ };
+ 
++/*
++ * RK3576: two USB2 PHYs live inside the usb2phy-grf syscon window (0x0 and
++ * 0x2000).  Only the registers the 5.4 driver actually models are listed;
++ * ring/charger-detect and the vendor phy_tuning() block are not needed for
++ * host mode.
++ */
++static const struct rockchip_usb2phy_cfg rk3576_phy_cfgs[] = {
++	{
++		.reg = 0x2602e000,
++		.num_ports	= 1,
++		.clkout_ctl	= { 0x0008, 0, 0, 1, 0 },
++		.port_cfgs	= {
++			[USB2PHY_PORT_OTG] = {
++				.phy_sus	= { 0x0000, 8, 0, 0, 0x1d1 },
++				.bvalid_det_en	= { 0x00c0, 1, 1, 0, 1 },
++				.bvalid_det_st	= { 0x00c4, 1, 1, 0, 1 },
++				.bvalid_det_clr = { 0x00c8, 1, 1, 0, 1 },
++				.ls_det_en	= { 0x00c0, 0, 0, 0, 1 },
++				.ls_det_st	= { 0x00c4, 0, 0, 0, 1 },
++				.ls_det_clr	= { 0x00c8, 0, 0, 0, 1 },
++				.utmi_avalid	= { 0x0080, 1, 1, 0, 1 },
++				.utmi_bvalid	= { 0x0080, 0, 0, 0, 1 },
++				.utmi_ls	= { 0x0080, 5, 4, 0, 1 },
++			}
++		},
++	},
++	{
++		.reg = 0x26030000,
++		.num_ports	= 1,
++		.clkout_ctl	= { 0x2008, 0, 0, 1, 0 },
++		.port_cfgs	= {
++			[USB2PHY_PORT_OTG] = {
++				.phy_sus	= { 0x2000, 8, 0, 0, 0x1d1 },
++				.bvalid_det_en	= { 0x20c0, 1, 1, 0, 1 },
++				.bvalid_det_st	= { 0x20c4, 1, 1, 0, 1 },
++				.bvalid_det_clr = { 0x20c8, 1, 1, 0, 1 },
++				.ls_det_en	= { 0x20c0, 0, 0, 0, 1 },
++				.ls_det_st	= { 0x20c4, 0, 0, 0, 1 },
++				.ls_det_clr	= { 0x20c8, 0, 0, 0, 1 },
++				.utmi_avalid	= { 0x2080, 1, 1, 0, 1 },
++				.utmi_bvalid	= { 0x2080, 0, 0, 0, 1 },
++				.utmi_ls	= { 0x2080, 5, 4, 0, 1 },
++			}
++		},
++	},
++};
++
+ static const struct of_device_id rockchip_usb2phy_dt_match[] = {
+ 	{ .compatible = "rockchip,rk3228-usb2phy", .data = &rk3228_phy_cfgs },
+ 	{ .compatible = "rockchip,rk3328-usb2phy", .data = &rk3328_phy_cfgs },
+@@ -1682,6 +1744,9 @@
+ 	{ .compatible = "rockchip,rk3399-usb2phy", .data = &rk3399_phy_cfgs },
+ 	{ .compatible = "rockchip,rk3528-usb2phy", .data = &rk3528_phy_cfgs },
+ 	{ .compatible = "rockchip,rk3568-usb2phy", .data = &rk3568_phy_cfgs },
++	{ .compatible = "rockchip,rk3576-usb2phy", .data = &rk3576_phy_cfgs },
++	{ .compatible = "rockchip,rk3528-usb2phy", .data = &rk3528_phy_cfgs },
++	{ .compatible = "rockchip,rk3568-usb2phy", .data = &rk3568_phy_cfgs },
+ 	{ .compatible = "rockchip,rv1108-usb2phy", .data = &rv1108_phy_cfgs },
+ 	{}
+ };

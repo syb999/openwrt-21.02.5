@@ -1,5 +1,6 @@
 #!/bin/sh
-# panther,x2 / jp-tvbox,rk3566: 只有一个网口(wan，裸 eth0，直接从上游拿地址)。
+# panther,x2 / jp-tvbox,rk3566 / rockchip,rk3576-test1-v10:
+# 只有一个有线口(wan，裸 eth0 或外接 USB 网卡，直接从上游拿地址)。
 # 无线 AP 需要一个二层落点，这个落点必须是一个"桥设备"，netifd 才会把
 # hostapd 报上来的无线接口挂进去：
 #
@@ -22,7 +23,7 @@
 . /lib/functions.sh
 
 case "$(board_name)" in
-panther,x2|jp-tvbox,rk3566) ;;
+panther,x2|jp-tvbox,rk3566|rockchip,rk3576-test1-v10) ;;
 *) exit 0 ;;
 esac
 

@@ -1,0 +1,20 @@
+--- a/drivers/mmc/host/dw_mmc-rockchip.c
++++ b/drivers/mmc/host/dw_mmc-rockchip.c
+@@ -163,8 +163,15 @@
+ 	int middle_phase;
+ 
+ 	if (IS_ERR(priv->sample_clk)) {
+-		dev_err(host->dev, "Tuning clock (sample_clk) not defined.\n");
+-		return -EIO;
++		/*
++		 * RK3576 keeps the sample phase inside the controller (the
++		 * vendor 6.1 driver uses its "v2" tuning + usrid internal
++		 * phase, there is no ciu-sample clock in the dts).  Inherit
++		 * whatever phase the firmware programmed and carry on instead
++		 * of failing the whole SDIO card initialisation.
++		 */
++		dev_warn(host->dev, "no sample_clk: skipping tuning, keeping firmware phase\n");
++		return 0;
+ 	}
+ 
+ 	ranges = kmalloc_array(priv->num_phases / 2 + 1,

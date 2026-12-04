@@ -1,0 +1,6 @@
+#!/bin/sh
+# 只对本板生效：这些 base-files 是 armv8 subtarget 共享的（rk3328/rk3399/rk3566/rk3568 也在）
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "rockchip,rk3576-test1-v10" ] || exit 0
+# 已废弃：本板无线由 netifd 自己生成默认配置（wifi config / netifd 自动 detect）。
+# 不再写死 SSID/密码。保留空脚本只为兼容旧的升级包。
+exit 0

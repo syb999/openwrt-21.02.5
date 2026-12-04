@@ -66,6 +66,25 @@ rockchip_setup_interfaces()
 		# applied by netifd, so there is no fixed fallback address here; the
 		# port carries the upstream lease only.
 		;;
+	rockchip,rk3576-test1-v10)
+		# 这块板没有板载有线网口：唯一的有线口是外接在 USB-A 上的
+		# USB 网卡（r8152 / cdc_ether / asix），probe 成 eth0。
+		# 和 panther,x2 / jp-tvbox,rk3566 一样：这个口当 WAN（上游 DHCP），
+		# 无线 AP 挂在没有物理端口的 br-lan 上（95-panther-brlan 清端口）。
+		ucidef_set_interface_wan 'eth0' 'dhcp'
+		# 占位端口，理由见 panther,x2 那段注释：config_generate 只认
+		# "lan" + device 才会生成 br-lan，而且端口不能是 br-lan 自己。
+		ucidef_set_interface_lan 'eth1'
+
+		# 开放 wan 防火墙（与 rk3566 一致）：刚刷好的机器只有这一个口，
+		# wan 一旦被默认的 REJECT 挡住就再也进不去，只能返工刷机。
+		uci -q set firewall.@defaults[0].input='ACCEPT'
+		uci -q set firewall.@defaults[0].forward='ACCEPT'
+		uci -q set firewall.@zone[1].input='ACCEPT'
+		uci -q set firewall.@zone[1].forward='ACCEPT'
+		uci -q set firewall.@zone[1].output='ACCEPT'
+		uci -q commit firewall
+		;;
 	jp-tvbox,rk3566)
 		# Single Gigabit port (SoC GMAC1 with an RGMII PHY, MDIO address
 		# 1).  Same arrangement as panther,x2 and for the same reason: the
@@ -177,6 +196,12 @@ rockchip_setup_macs()
 		# Same eMMC-CID derived address as panther,x2; no vendor
 		# ethernet-MAC is stored anywhere readable on this box.
 		ucidef_set_network_device_mac eth0 "$(panther_x2_generate_mac lan)"
+		;;
+	rockchip,rk3576-test1-v10)
+		# WAN 是外接的 USB 网卡：不少 dongle 的 MAC 是随机生成的或全 0，
+		# 每次上电都变，上游 DHCP 那边会把它当成新设备。用 eMMC CID 派生
+		# 一个稳定的地址。
+		ucidef_set_network_device_mac eth0 "$(panther_x2_generate_mac wan)"
 		;;
 	friendlyarm,nanopi-r2s)
 		wan_mac=$(nanopi_r2s_generate_mac)

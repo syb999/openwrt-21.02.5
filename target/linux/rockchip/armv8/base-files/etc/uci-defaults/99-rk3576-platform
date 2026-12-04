@@ -1,0 +1,68 @@
+#!/bin/sh
+# 给 rk3576-test1-v10 装上自己的 sysupgrade 逻辑。
+#
+# 为什么需要：base-files 自带的 /lib/upgrade/platform.sh 是"整盘镜像 dd 到磁盘"的
+# 逻辑，而这块板保留了原厂 GPT（uboot/misc/vbmeta/super… 都不能动），OpenWrt 只占
+#   p8  recovery 96MiB  ← kernel（Android boot 格式 + AVB + SHA1 id）
+#   p6  vbmeta   1MiB   ← 匹配的 vbmeta
+#   p15 userdata 112GiB ← squashfs rootfs（后面由 fstools 建 ext4 overlay 并撑满）
+# 所以升级包是一个 tar.gz：boot.img + vbmeta.img + rootfs.squashfs
+#
+# 本脚本在首次启动时把 platform.sh 覆盖成我们的版本；它自己是 base-files 覆盖目录
+# 里的新文件（包没有同名文件），所以能生效。
+
+PLAT=/lib/upgrade/platform.sh
+
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+rockchip,rk3576-test1-v10) ;;
+*) exit 0 ;;
+esac
+
+cat > "$PLAT" <<'EOF'
+#!/bin/sh
+# rk3576-test1-v10 专用：不改动原厂分区表，只写 kernel / vbmeta / rootfs
+
+PART_KERNEL=/dev/mmcblk1p8     # recovery 96MiB
+PART_VBMETA=/dev/mmcblk1p6     # vbmeta 1MiB
+PART_ROOTFS=/dev/mmcblk1p15    # userdata 112GiB (squashfs + overlay)
+
+platform_check_image() {
+	local f="$1" m
+	m="$(tar tzf "$f" 2>/dev/null)" || { echo "不是有效的升级包 (tar)"; return 1; }
+	for want in boot.img rootfs.squashfs; do
+		echo "$m" | grep -qx "$want" || { echo "升级包缺少 $want"; return 1; }
+	done
+	return 0
+}
+
+platform_do_upgrade() {
+	local f="$1"
+
+	# 1) kernel -> recovery 分区
+	tar -xOzf "$f" boot.img > /tmp/su-boot.img || return 1
+	[ -s /tmp/su-boot.img ] || { echo "boot.img 为空"; return 1; }
+	echo "写入 kernel -> $PART_KERNEL"
+	dd if=/tmp/su-boot.img of="$PART_KERNEL" bs=1M conv=fsync || return 1
+
+	# 2) vbmeta（可选）
+	if tar tzf "$f" | grep -qx vbmeta.img; then
+		tar -xOzf "$f" vbmeta.img > /tmp/su-vbmeta.img
+		echo "写入 vbmeta -> $PART_VBMETA"
+		dd if=/tmp/su-vbmeta.img of="$PART_VBMETA" bs=4096 conv=fsync
+	fi
+
+	# 3) rootfs (squashfs) -> userdata 开头
+	#    旧 overlay 留在后面；fstools 会在 overlay 与新 squashfs 不匹配时重建它，
+	#    75_grow_rootfs 再把 overlay 撑满整个分区。
+	tar -xOzf "$f" rootfs.squashfs > /tmp/su-rootfs.squashfs || return 1
+	[ -s /tmp/su-rootfs.squashfs ] || { echo "rootfs 为空"; return 1; }
+	echo "写入 rootfs(squashfs) -> $PART_ROOTFS ($(wc -c < /tmp/su-rootfs.squashfs) 字节)"
+	dd if=/tmp/su-rootfs.squashfs of="$PART_ROOTFS" bs=1M conv=fsync || return 1
+
+	sync
+	rm -f /tmp/su-boot.img /tmp/su-vbmeta.img /tmp/su-rootfs.squashfs
+}
+EOF
+chmod 755 "$PLAT"
+logger -t rk3576-platform "installed custom platform.sh" 2>/dev/null
+exit 0

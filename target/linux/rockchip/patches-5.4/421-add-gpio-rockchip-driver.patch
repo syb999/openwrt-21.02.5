@@ -1,0 +1,27 @@
+--- a/drivers/gpio/Makefile	2026-11-30 19:50:35.761855407 +0800
++++ b/drivers/gpio/Makefile	2026-11-30 19:50:41.386111769 +0800
+@@ -114,6 +114,7 @@
+ obj-$(CONFIG_GPIO_PXA)			+= gpio-pxa.o
+ obj-$(CONFIG_GPIO_RASPBERRYPI_EXP)	+= gpio-raspberrypi-exp.o
+ obj-$(CONFIG_GPIO_RC5T583)		+= gpio-rc5t583.o
++obj-$(CONFIG_GPIO_ROCKCHIP)		+= gpio-rockchip.o
+ obj-$(CONFIG_GPIO_RCAR)			+= gpio-rcar.o
+ obj-$(CONFIG_GPIO_RDC321X)		+= gpio-rdc321x.o
+ obj-$(CONFIG_GPIO_REG)			+= gpio-reg.o
+--- a/drivers/gpio/Kconfig	2026-11-30 19:50:35.765855589 +0800
++++ b/drivers/gpio/Kconfig	2026-11-30 19:50:41.386111769 +0800
+@@ -428,6 +428,14 @@
+ 	help
+ 	  Say yes here to support the PXA GPIO device
+ 
++config GPIO_ROCKCHIP
++	tristate "Rockchip GPIO support"
++	depends on ARCH_ROCKCHIP || COMPILE_TEST
++	select GPIOLIB_IRQCHIP
++	default ARCH_ROCKCHIP
++	help
++	  Say yes here to support GPIO functionality on Rockchip SoCs.
++
+ config GPIO_RCAR
+ 	tristate "Renesas R-Car GPIO"
+ 	depends on ARCH_RENESAS || COMPILE_TEST

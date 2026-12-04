@@ -53,12 +53,11 @@ CONFIG_BACKLIGHT_GPIO=y
 CONFIG_BACKLIGHT_PWM=y
 CONFIG_BLK_DEV_BSG=y
 CONFIG_BLK_DEV_BSGLIB=y
-# CONFIG_BLK_DEV_INITRD is not set
+CONFIG_BLK_DEV_INITRD=y
 CONFIG_BLK_DEV_INTEGRITY=y
 CONFIG_BLK_DEV_LOOP=y
 CONFIG_BLK_DEV_NVME=y
 CONFIG_BLK_DEV_PCIESSD_MTIP32XX=y
-CONFIG_BLK_DEV_SD=y
 CONFIG_BLK_MQ_PCI=y
 CONFIG_BLK_PM=y
 CONFIG_BLK_SCSI_REQUEST=y
@@ -382,20 +381,18 @@ CONFIG_ROCKCHIP_GRF=y
 CONFIG_ROCKCHIP_IODOMAIN=y
 CONFIG_ROCKCHIP_IOMMU=y
 CONFIG_ROCKCHIP_MBOX=y
-# Rockchip vendor video codec (MPP) stack.  Every symbol is tristate (=m) and
-# the whole stack links into the single module rk_vcodec.ko, which is packaged
-# as kmod-rk-vcodec (target/linux/rockchip/modules.mk) and installed only by
-# the devices that list it in DEVICE_PACKAGES (panther_x2).  The remaining
-# rockchip boards build the module from this shared subtarget config but never
-# install or load it, so MPP is device-isolated without a per-device config.
-CONFIG_ROCKCHIP_MPP_SERVICE=m
-# CONFIG_ROCKCHIP_MPP_DEVFREQ is not set
-CONFIG_ROCKCHIP_MPP_PROC_FS=m
-CONFIG_ROCKCHIP_MPP_RKVDEC2=m
-CONFIG_ROCKCHIP_MPP_RKVENC=m
-CONFIG_ROCKCHIP_MPP_VDPU2=m
-CONFIG_ROCKCHIP_MPP_VEPU2=m
-CONFIG_ROCKCHIP_MPP_JPGDEC=m
+# Rockchip vendor video codec (MPP) stack: all symbols are tristate and get
+# forced to =m by kmod-rk-vcodec (target/linux/rockchip/modules.mk), which only
+# panther_x2 selects via DEVICE_PACKAGES.  No CONFIG_ROCKCHIP_MPP_* line is
+# listed in this fragment on purpose: fragment entries only set y/n, and an
+# explicit "is not set" here would block the package from forcing the symbol
+# to =m, which broke rk3566 before.
+# RK806/regulator 必须内置：它给全板供电，做成模块时 rk806 在 7.3s 才加载，
+# 而 wifi(SDIO) 在 6.8s 就枚举了 → brcmf_sdio_htclk: HT Avail timeout，wifi 起不来。
+# 内置后 ~0.2s 就绪；对其它 rockchip 板只是多几十 KB 不 probe 的死代码。
+CONFIG_MFD_RK806=y
+CONFIG_MFD_RK806_I2C=y
+CONFIG_REGULATOR_RK806=y
 CONFIG_ROCKCHIP_PHY=y
 CONFIG_ROCKCHIP_PM_DOMAINS=y
 # CONFIG_ROCKCHIP_SARADC is not set
@@ -403,12 +400,12 @@ CONFIG_ROCKCHIP_THERMAL=y
 CONFIG_ROCKCHIP_TIMER=y
 CONFIG_RSEQ=y
 CONFIG_RTC_CLASS=y
+CONFIG_RTC_DRV_HYM8563=y
 CONFIG_RTC_DRV_RK808=y
 CONFIG_RTC_I2C_AND_SPI=y
 CONFIG_RTC_NVMEM=y
 # CONFIG_RUNTIME_TESTING_MENU is not set
 CONFIG_SCHED_MC=y
-CONFIG_SCSI=m
 # CONFIG_SCSI_LOWLEVEL is not set
 # CONFIG_SCSI_PROC_FS is not set
 CONFIG_SCSI_SAS_ATTRS=y
@@ -437,7 +434,17 @@ CONFIG_SERIO_LIBPS2=y
 CONFIG_SG_POOL=y
 CONFIG_SIMPLE_PM_BUS=y
 CONFIG_SLUB_DEBUG=y
-# CONFIG_SND_SOC_ROCKCHIP is not set
+# CONFIG_SND_SOC_ROCKCHIP_I2S is not set
+# CONFIG_SND_SOC_ROCKCHIP_I2S_TDM is not set
+# CONFIG_SND_SOC_ROCKCHIP_PDM is not set
+# CONFIG_SND_SOC_ROCKCHIP_SPDIF is not set
+# CONFIG_SND_SOC_ROCKCHIP_MAX98090 is not set
+# CONFIG_SND_SOC_ROCKCHIP_RT5645 is not set
+# CONFIG_SND_SOC_RK3288_HDMI_ANALOG is not set
+# CONFIG_SND_SOC_RK3399_GRU_SOUND is not set
+# CONFIG_SND_SOC_ES8316 is not set
+# CONFIG_SND_SOC_RT5651 is not set
+# CONFIG_MFD_RK806_SPI is not set
 CONFIG_SPARSEMEM=y
 CONFIG_SPARSEMEM_EXTREME=y
 CONFIG_SPARSEMEM_MANUAL=y
@@ -460,7 +467,7 @@ CONFIG_STACKPROTECTOR_STRONG=y
 CONFIG_STMMAC_ETH=y
 CONFIG_STMMAC_PLATFORM=y
 # CONFIG_STMMAC_SELFTESTS is not set
-CONFIG_STRICT_DEVMEM=y
+# CONFIG_STRICT_DEVMEM is not set
 # CONFIG_STRIP_ASM_SYMS is not set
 # CONFIG_SWAP is not set
 CONFIG_SWPHY=y
@@ -662,3 +669,6 @@ CONFIG_ROCKCHIP_RKNPU_FENCE=y
 # with no runtime effect: drivers are still only built when their own symbol is
 # selected by a kmod, so the sibling boards are unaffected.
 CONFIG_WLAN_VENDOR_BROADCOM=y
+CONFIG_GPIO_ROCKCHIP=y
+CONFIG_USB_DWC3_DEBUG=y
+# CONFIG_SCSI_SAS_ATA is not set

@@ -1,0 +1,30 @@
+--- a/include/linux/device.h
++++ b/include/linux/device.h
+@@ -1930,4 +1930,27 @@
+ } \
+ device_initcall(__driver##_init);
+ 
++
++/**
++ * dev_err_probe - probe error check and log helper
++ * Backported helper, 5.9+ API.
++ */
++static inline int dev_err_probe(const struct device *dev, int err,
++				const char *fmt, ...)
++{
++	struct va_format vaf;
++	va_list args;
++
++	vaf.fmt = fmt;
++	va_start(args, fmt);
++	vaf.va = &args;
++	if (err != -EPROBE_DEFER)
++		dev_err(dev, "error %d: %pV", err, &vaf);
++	else
++		dev_dbg(dev, "error %d: %pV", err, &vaf);
++	va_end(args);
++
++	return err;
++}
++
+ #endif /* _DEVICE_H_ */

@@ -1,0 +1,14 @@
+--- a/drivers/rtc/rtc-hym8563.c
++++ b/drivers/rtc/rtc-hym8563.c
+@@ -536,6 +536,11 @@
+ 	ret = hym8563_init_device(client);
+ 	if (ret) {
+ 		dev_err(&client->dev, "could not init device, %d\n", ret);
++		/* RK3576 这块板上 HYM8563 在启动早期(模块 10s 内)不应答(ENXIO/-6)，
++		 * 稍后完全正常。返回 -EPROBE_DEFER 让内核自动重试，直到芯片就绪。
++		 */
++		if (ret == -ENXIO || ret == -ETIMEDOUT)
++			return -EPROBE_DEFER;
+ 		return ret;
+ 	}
+ 

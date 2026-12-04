@@ -1,0 +1,164 @@
+--- a/drivers/soc/rockchip/pm_domains.c
++++ b/drivers/soc/rockchip/pm_domains.c
+@@ -41,6 +41,11 @@
+ 	int pwr_w_mask;
+ 	int req_w_mask;
+ 
++	/* RK3576: release this domain clock gate (PMU+0x140) before power up */
++	int clk_ungate_mask;
++	int clk_ungate_w_mask;
++	u32 clk_ungate_offset;
++
+ 	/* RK3576+: the power/request bits live in two registers */
+ 	u32 pwr_offset;
+ 	u32 req_offset;
+@@ -54,6 +59,7 @@
+ 	u32 idle_offset;
+ 	u32 ack_offset;
+ 	u32 repair_status_offset;
++	u32 clk_ungate_offset;
+ 
+ 	u32 core_pwrcnt_offset;
+ 	u32 gpu_pwrcnt_offset;
+@@ -153,7 +159,7 @@
+  * register or (for most domains) a repair-status bit.
+  */
+ #define DOMAIN_RK3576(_name, p_off, pwr, status, r_status, r_off, req, idle, \
+-		      delay, wakeup)					\
++		      g_mask, delay, wakeup)					\
+ {									\
+ 	.name = _name,							\
+ 	.pwr_mask = (pwr),					\
+@@ -168,6 +174,9 @@
+ 	.pwr_offset = (p_off),					\
+ 	.req_offset = (r_off),					\
+ 	.repair_status_mask = (r_status),		\
++	.clk_ungate_offset = (r_off),		\
++	.clk_ungate_mask = (g_mask),		\
++	.clk_ungate_w_mask = (g_mask) << 16,	\
+ }
+ 
+ #define DOMAIN_RK3576_P DOMAIN_RK3576
+@@ -297,16 +306,20 @@
+ 	struct rockchip_pmu *pmu = pd->pmu;
+ 	unsigned int val;
+ 
+-	/* check idle status for idle-only domains */
+-	if (pd->info->status_mask == 0)
+-		return !rockchip_pmu_domain_is_idle(pd);
+-
++	/* repair status first: rk3576 php/subphp have status_mask==0 but a
++	 * valid repair_status_mask.  Checking idle first mis-reports them as
++	 * powered off, so the power-up poll times out and the domain is left
++	 * off (vendor 6.1 checks repair first). */
+ 	if (pd->info->repair_status_mask) {
+ 		regmap_read(pmu->regmap, pmu->info->repair_status_offset, &val);
+ 		/* 1'b1: power on, 1'b0: power off */
+ 		return val & pd->info->repair_status_mask;
+ 	}
+ 
++	/* check idle status for idle-only domains */
++	if (pd->info->status_mask == 0)
++		return !rockchip_pmu_domain_is_idle(pd);
++
+ 	/* idle-only domains report their state through the idle bits */
+ 	if (!pd->info->status_mask)
+ 		return !rockchip_pmu_domain_is_idle(pd);
+@@ -347,6 +360,25 @@
+ 	}
+ }
+ 
++static int rockchip_pmu_ungate_clk(struct rockchip_pm_domain *pd, bool ungate)
++{
++	const struct rockchip_domain_info *pd_info = pd->info;
++	struct rockchip_pmu *pmu = pd->pmu;
++	unsigned int val;
++
++	if (!pd_info->clk_ungate_mask)
++		return 0;
++	if (!pmu->info->clk_ungate_offset)
++		return 0;
++
++	val = ungate ? (pd_info->clk_ungate_mask | pd_info->clk_ungate_w_mask)
++		     : pd_info->clk_ungate_w_mask;
++	regmap_write(pmu->regmap,
++		     pmu->info->clk_ungate_offset + pd_info->clk_ungate_offset, val);
++
++	return 0;
++}
++
+ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
+ {
+ 	struct rockchip_pmu *pmu = pd->pmu;
+@@ -361,6 +393,8 @@
+ 			mutex_unlock(&pmu->mutex);
+ 			return ret;
+ 		}
++		/* rk3576: 时钟打开后再解本域门控（vendor 顺序） */
++		rockchip_pmu_ungate_clk(pd, true);
+ 
+ 		if (!power_on) {
+ 			/*
+@@ -406,6 +440,8 @@
+ 			}
+ 		}
+ 
++		/* 收尾时重新门控，和 vendor 的 out: 分支一致 */
++		rockchip_pmu_ungate_clk(pd, false);
+ 		clk_bulk_disable(pd->num_clks, pd->clks);
+ 	}
+ 
+@@ -1203,25 +1239,26 @@
+  * (drivers/soc/rockchip/pm_domains.c), only the macro is local.
+  */
+ static const struct rockchip_domain_info rk3576_pm_domains[] = {
+-	[RK3576_PD_NPU]		= DOMAIN_RK3576("npu",    0x0, BIT(0),  BIT(0), 0,       0x0, 0,       0,       0,   false),
+-	[RK3576_PD_NVM]		= DOMAIN_RK3576("nvm",    0x0, BIT(6),  0,      BIT(6),  0x4, BIT(2),  BIT(18), 0,   false),
+-	[RK3576_PD_SDGMAC]	= DOMAIN_RK3576("sdgmac", 0x0, BIT(7),  0,      BIT(7),  0x4, BIT(1),  BIT(17), 0,   false),
+-	[RK3576_PD_AUDIO]	= DOMAIN_RK3576("audio",  0x0, BIT(8),  0,      BIT(8),  0x4, BIT(0),  BIT(16), 0,   false),
+-	[RK3576_PD_PHP]		= DOMAIN_RK3576("php",    0x0, BIT(9),  0,      BIT(9),  0x0, BIT(15), BIT(15), 0,   false),
+-	[RK3576_PD_SUBPHP]	= DOMAIN_RK3576("subphp", 0x0, BIT(10), 0,      BIT(10), 0x0, 0,       0,       0,   false),
+-	[RK3576_PD_VOP]		= DOMAIN_RK3576("vop",    0x0, BIT(11), 0,      BIT(11), 0x0, 0x6000,  0x6000,  15,  false),
+-	[RK3576_PD_VO1]		= DOMAIN_RK3576("vo1",    0x0, BIT(14), 0,      BIT(14), 0x0, BIT(12), BIT(12), 0,   false),
+-	[RK3576_PD_VO0]		= DOMAIN_RK3576("vo0",    0x0, BIT(15), 0,      BIT(15), 0x0, BIT(11), BIT(11), 0,   false),
+-	[RK3576_PD_USB]		= DOMAIN_RK3576("usb",    0x4, BIT(0),  0,      BIT(16), 0x0, BIT(10), BIT(10), 0,   true),
+-	[RK3576_PD_VI]		= DOMAIN_RK3576("vi",     0x4, BIT(1),  0,      BIT(17), 0x0, BIT(9),  BIT(9),  0,   false),
+-	[RK3576_PD_VEPU0]	= DOMAIN_RK3576("vepu0",  0x4, BIT(2),  0,      BIT(18), 0x0, BIT(7),  BIT(7),  0,   false),
+-	[RK3576_PD_VEPU1]	= DOMAIN_RK3576("vepu1",  0x4, BIT(3),  0,      BIT(19), 0x0, BIT(8),  BIT(8),  0,   false),
+-	[RK3576_PD_VDEC]	= DOMAIN_RK3576("vdec",   0x4, BIT(4),  0,      BIT(20), 0x0, BIT(6),  BIT(6),  0,   false),
+-	[RK3576_PD_VPU]		= DOMAIN_RK3576("vpu",    0x4, BIT(5),  0,      BIT(21), 0x0, BIT(5),  BIT(5),  0,   false),
+-	[RK3576_PD_NPUTOP]	= DOMAIN_RK3576("nputop", 0x4, BIT(6),  0,      BIT(22), 0x0, 0x18,    0x18,    15,  false),
+-	[RK3576_PD_NPU0]	= DOMAIN_RK3576("npu0",   0x4, BIT(7),  0,      BIT(23), 0x0, BIT(1),  BIT(1),  0,   false),
+-	[RK3576_PD_NPU1]	= DOMAIN_RK3576("npu1",   0x4, BIT(8),  0,      BIT(24), 0x0, BIT(2),  BIT(2),  0,   false),
+-	[RK3576_PD_GPU]		= DOMAIN_RK3576("gpu",    0x4, BIT(9),  0,      BIT(25), 0x0, BIT(0),  BIT(0),  0,   false),
++					     /* name  p_offset pwr      status  r_status r_offset req  idle_st  g_mask   delay wakeup */
++	[RK3576_PD_NPU]		= DOMAIN_RK3576("npu",    0x0, BIT(0),  BIT(0), 0,       0x0, 0,       0,       0,       0,    false),
++	[RK3576_PD_NVM]		= DOMAIN_RK3576("nvm",    0x0, BIT(6),  0,      BIT(6),  0x4, BIT(2),  BIT(18), BIT(2),  0,    false),
++	[RK3576_PD_SDGMAC]	= DOMAIN_RK3576("sdgmac", 0x0, BIT(7),  0,      BIT(7),  0x4, BIT(1),  BIT(17), 0x6,     0,    false),
++	[RK3576_PD_AUDIO]	= DOMAIN_RK3576("audio",  0x0, BIT(8),  0,      BIT(8),  0x4, BIT(0),  BIT(16), BIT(0),  0,    false),
++	[RK3576_PD_PHP]		= DOMAIN_RK3576("php",    0x0, BIT(9),  0,      BIT(9),  0x0, BIT(15), BIT(15), BIT(15), 0,    false),
++	[RK3576_PD_SUBPHP]	= DOMAIN_RK3576("subphp", 0x0, BIT(10), 0,      BIT(10), 0x0, 0,       0,       0,       0,    false),
++	[RK3576_PD_VOP]		= DOMAIN_RK3576_P("vop",  0x0, BIT(11), 0,      BIT(11), 0x0, 0x6000,  0x6000,  0x6000,  15,   false),
++	[RK3576_PD_VO1]		= DOMAIN_RK3576_P("vo1",  0x0, BIT(14), 0,      BIT(14), 0x0, BIT(12), BIT(12), 0x7000,  0,    false),
++	[RK3576_PD_VO0]		= DOMAIN_RK3576_P("vo0",  0x0, BIT(15), 0,      BIT(15), 0x0, BIT(11), BIT(11), 0x6800,  0,    false),
++	[RK3576_PD_USB]		= DOMAIN_RK3576("usb",    0x4, BIT(0),  0,      BIT(16), 0x0, BIT(10), BIT(10), 0x6400,  0,    true),
++	[RK3576_PD_VI]		= DOMAIN_RK3576("vi",     0x4, BIT(1),  0,      BIT(17), 0x0, BIT(9),  BIT(9),  BIT(9),  0,    false),
++	[RK3576_PD_VEPU0]	= DOMAIN_RK3576("vepu0",  0x4, BIT(2),  0,      BIT(18), 0x0, BIT(7),  BIT(7),  0x280,   0,    false),
++	[RK3576_PD_VEPU1]	= DOMAIN_RK3576("vepu1",  0x4, BIT(3),  0,      BIT(19), 0x0, BIT(8),  BIT(8),  BIT(8),  0,    false),
++	[RK3576_PD_VDEC]	= DOMAIN_RK3576("vdec",   0x4, BIT(4),  0,      BIT(20), 0x0, BIT(6),  BIT(6),  BIT(6),  0,    false),
++	[RK3576_PD_VPU]		= DOMAIN_RK3576_P("vpu",  0x4, BIT(5),  0,      BIT(21), 0x0, BIT(5),  BIT(5),  BIT(5),  0,    false),
++	[RK3576_PD_NPUTOP]	= DOMAIN_RK3576("nputop", 0x4, BIT(6),  0,      BIT(22), 0x0, 0x18,    0x18,    0x18,    15,   false),
++	[RK3576_PD_NPU0]	= DOMAIN_RK3576("npu0",   0x4, BIT(7),  0,      BIT(23), 0x0, BIT(1),  BIT(1),  0x1a,    0,    false),
++	[RK3576_PD_NPU1]	= DOMAIN_RK3576("npu1",   0x4, BIT(8),  0,      BIT(24), 0x0, BIT(2),  BIT(2),  0x1c,    0,    false),
++	[RK3576_PD_GPU]		= DOMAIN_RK3576("gpu",    0x4, BIT(9),  0,      BIT(25), 0x0, BIT(0),  BIT(0),  BIT(0),  0,    false),
+ };
+ 
+ static const struct rockchip_pmu_info rk3576_pmu = {
+@@ -1231,6 +1268,7 @@
+ 	.idle_offset = 0x128,
+ 	.ack_offset = 0x120,
+ 	.repair_status_offset = 0x570,
++	.clk_ungate_offset = 0x140,
+ 
+ 	.num_domains = ARRAY_SIZE(rk3576_pm_domains),
+ 	.domain_info = rk3576_pm_domains,

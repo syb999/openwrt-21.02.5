@@ -1,0 +1,11 @@
+--- a/sound/soc/codecs/es8328-i2c.c	2026-12-03 08:45:47.456829678 +0800
++++ b/sound/soc/codecs/es8328-i2c.c	2026-12-03 08:45:47.456829678 +0800
+@@ -25,6 +25,8 @@
+ static const struct of_device_id es8328_of_match[] = {
+ 	{ .compatible = "everest,es8328", },
+ 	{ .compatible = "everest,es8388", },
++	/* ES8323 与 ES8328 寄存器兼容，RK3576 这块板上用的是 ES8388/ES8323 */
++	{ .compatible = "everest,es8323", },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, es8328_of_match);
