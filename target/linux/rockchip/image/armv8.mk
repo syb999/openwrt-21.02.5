@@ -63,7 +63,7 @@ define Device/panther_x2
     kmod-usb-net-rtl8152 \
     kmod-brcmfmac cypress-firmware-43430-sdio wpad-basic-wolfssl iw kmod-bluetooth \
     kmod-rk-vcodec \
-    luci-app-vputrans luci-app-rk356x-ocr luci-app-rk356x-yolov5n panel-ap-setup sht2x -urngd
+    luci-app-vputrans luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk356x-yolov5n panel-ap-setup sht2x -urngd
 endef
 TARGET_DEVICES += panther_x2
 
@@ -89,7 +89,8 @@ define Device/jp_tv
     kmod-brcmfmac brcmfmac-nvram-jp-tv \
     wpad-basic-wolfssl iw kmod-bluetooth \
     kmod-rk-vcodec kmod-rk-spdif kmod-rk-simple-card kmod-rk-i2s \
-    kmod-rk-ahci kmod-openvfd openvfd -urngd
+    kmod-rk-ahci kmod-openvfd openvfd -urngd \
+    luci-app-vputrans rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime
 endef
 TARGET_DEVICES += jp_tv
 
@@ -105,7 +106,7 @@ define Device/hinlink_opc-h28k
   DEVICE_PACKAGES := kmod-r8168 e2fsprogs mkf2fs \
     fdisk cfdisk partx-utils block-mount parted resize2fs losetup f2fsck dosfstools \
     kmod-fs-vfat kmod-fs-msdos kmod-nls-cp437 kmod-nls-utf8 \
-    ntfs-3g kmod-fuse luci-app-rk356x-ocr \
+    ntfs-3g kmod-fuse \
     kmod-usb-storage kmod-usb-storage-uas kmod-usb-storage-extras -urngd
 endef
 TARGET_DEVICES += hinlink_opc-h28k
@@ -146,6 +147,7 @@ define Device/rockchip_rk3576_test1
     kmod-usb-serial kmod-usb-serial-wwan kmod-usb-net-cdc-ncm kmod-usb-wdm \
     usb-modeswitch uqmi \
     usbutils mount-utils badblocks \
-    alsa-utils -urngd
+    alsa-utils -urngd \
+    rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime
 endef
 TARGET_DEVICES += rockchip_rk3576_test1

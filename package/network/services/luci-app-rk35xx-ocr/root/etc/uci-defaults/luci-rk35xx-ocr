@@ -1,0 +1,10 @@
+#!/bin/sh
+# luci-app-rk35xx-ocr first-run setup.
+#
+# Work areas live on tmpfs so uploaded images and job outputs never touch
+# flash.  The engine at /opt/ppocr is provided by the rk35xx-npu-ocr package
+# and is never modified here.
+
+mkdir -p /tmp/rk35xx-ocr/uploads /tmp/rk35xx-ocr/jobs /tmp/rk35xx-ocr/old 2>/dev/null
+
+exit 0
