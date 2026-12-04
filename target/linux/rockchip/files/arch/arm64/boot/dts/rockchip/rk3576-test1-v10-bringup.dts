@@ -579,3 +579,20 @@
 		reset-gpios = <&gpio1 RK_PC6 GPIO_ACTIVE_LOW>;
 	};
 };
+
+/*
+ * CPU DVFS：OPP 表在 rk3576.dtsi 里（A53 到 2016MHz / A72 到 2208MHz），
+ * 这里补上每簇的稳压器（mainline 同做法）：
+ *   little(cpu_l0..l3) -> RK806 DCDC_REG3 (vdd_cpu_lit_s0)
+ *   big   (cpu_b0..b3) -> RK806 DCDC_REG1 (vdd_cpu_big_s0)
+ * 配合 config 里的 CONFIG_ARM_SCMI_PROTOCOL=y（cpu 时钟走 scmi_clk）
+ * 和 cpufreq-dt 白名单里的 rockchip,rk3576，cpufreq 才会起来。
+ */
+&cpu_l0 { cpu-supply = <&vdd_cpu_lit_s0>; };
+&cpu_l1 { cpu-supply = <&vdd_cpu_lit_s0>; };
+&cpu_l2 { cpu-supply = <&vdd_cpu_lit_s0>; };
+&cpu_l3 { cpu-supply = <&vdd_cpu_lit_s0>; };
+&cpu_b0 { cpu-supply = <&vdd_cpu_big_s0>; };
+&cpu_b1 { cpu-supply = <&vdd_cpu_big_s0>; };
+&cpu_b2 { cpu-supply = <&vdd_cpu_big_s0>; };
+&cpu_b3 { cpu-supply = <&vdd_cpu_big_s0>; };

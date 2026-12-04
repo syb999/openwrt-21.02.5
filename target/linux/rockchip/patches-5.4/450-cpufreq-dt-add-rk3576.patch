@@ -1,0 +1,10 @@
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -80,6 +80,7 @@
+ 		{ .have_governor_per_policy = true, },
+ 	},
+ 	{ .compatible = "rockchip,rk3566", },
++	{ .compatible = "rockchip,rk3576", },
+ 	{ .compatible = "rockchip,rk3568", },
+ 
+ 	{ .compatible = "st-ericsson,u8500", },

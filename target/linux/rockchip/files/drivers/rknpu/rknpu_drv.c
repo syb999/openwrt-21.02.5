@@ -1081,10 +1081,14 @@ static int rknpu_power_off(struct rknpu_device *rknpu_dev)
 					 !val, NPU_MMU_DISABLED_POLL_PERIOD_US,
 					 NPU_MMU_DISABLED_POLL_TIMEOUT_US);
 		if (ret) {
-			LOG_DEV_ERROR(dev, "iommu still enabled\n");
-			pm_runtime_get_sync(dev);
-			rknpu_devfreq_unlock(rknpu_dev);
-			return ret;
+			/*
+			 * 5.4 的 rockchip-iommu 驱动没有 runtime PM，MMU 不会自己
+			 * 关，这个等待必然超时。原版这里直接放弃挂起 → NPU 永远
+			 * 不睡、每 3 秒重试并刷一条 error。
+			 * 本内核里 iommu 没有 PM 回调，PD 关掉后也不会有谁去访问
+			 * 它的寄存器，所以继续挂起是安全的；只提示一次避免刷屏。
+			 */
+			pr_warn_once("rknpu: iommu stays enabled (no iommu runtime PM), suspend anyway\n");
 		}
 #else
 		if (rknpu_dev->iommu_en)

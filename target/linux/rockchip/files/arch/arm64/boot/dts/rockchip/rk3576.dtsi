@@ -657,6 +657,43 @@
 		};
 	};
 
+	npu_opp_table: npu-opp-table {
+		compatible = "operating-points-v2";
+
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			opp-microvolt = <725000>;
+		};
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			opp-microvolt = <725000>;
+		};
+		opp-500000000 {
+			opp-hz = /bits/ 64 <500000000>;
+			opp-microvolt = <725000>;
+		};
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			opp-microvolt = <725000>;
+		};
+		opp-700000000 {
+			opp-hz = /bits/ 64 <700000000>;
+			opp-microvolt = <725000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			opp-microvolt = <800000>;
+		};
+		opp-900000000 {
+			opp-hz = /bits/ 64 <900000000>;
+			opp-microvolt = <850000>;
+		};
+		opp-950000000 {
+			opp-hz = /bits/ 64 <950000000>;
+			opp-microvolt = <875000>;
+		};
+	};
+
 	timer {
 		compatible = "arm,armv8-timer";
 		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_LOW>,
@@ -1345,6 +1382,60 @@
 				 <&cru SRST_RKVDEC_HEVC_CA>;
 			reset-names = "axi", "ahb", "cabac", "core", "hevc_cabac";
 			sram = <&rkvdec_sram>;
+		};
+
+		npu: npu@27700000 {
+			compatible = "rockchip,rk3576-rknpu";
+			reg = <0x0 0x27700000 0x0 0x8000>,
+			      <0x0 0x27708000 0x0 0x8000>;
+			interrupts = <GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "npu0_irq", "npu1_irq";
+			clocks = <&cru CLK_RKNN_DSU0>, <&cru ACLK_RKNN0>,
+				 <&cru ACLK_RKNN1>, <&cru HCLK_RKNN_ROOT>,
+				 <&cru ACLK_RKNN_CBUF>, <&cru HCLK_RKNN_CBUF>;
+			clock-names = "clk_npu", "aclk0", "aclk1",
+				      "hclk_root", "aclk_cbuf", "hclk_cbuf";
+			assigned-clocks = <&cru CLK_RKNN_DSU0>;
+			assigned-clock-rates = <198000000>;
+			resets = <&cru SRST_A_RKNN0>, <&cru SRST_A_RKNN1>,
+				 <&cru SRST_A_RKNN_CBUF>, <&cru SRST_H_RKNN_CBUF>;
+			reset-names = "srst_a0", "srst_a1", "srst_a_cbuf", "srst_h_cbuf";
+			power-domains = <&power RK3576_PD_NPU0>, <&power RK3576_PD_NPU1>;
+			power-domain-names = "npu0", "npu1";
+			/* rk806 驱动不认 dtsi 里的 regulator-boot-on，必须显式要电 */
+			rknpu-supply = <&vdd_npu_s0>;
+			operating-points-v2 = <&npu_opp_table>;
+			/*
+			 * 不使用 IOMMU：走直接物理地址 + dma-heap(CMA) 模式
+			 * （和 rk3566 一致；5.4 的 rockchip-iommu 没有 runtime PM，
+			 *   开 iommu 会带来"iommu still enabled"反复重试）
+			 * 代价是需要大块连续内存 → CMA 已给到 512MB（config-5.4）。
+			 */
+			#cooling-cells = <2>;
+			status = "okay";
+		};
+
+		rknpu_mmu: iommu@27702000 {
+			compatible = "rockchip,iommu-v2";
+			reg = <0x0 0x27702000 0x0 0x100>,
+			      <0x0 0x27702100 0x0 0x100>,
+			      <0x0 0x2770a000 0x0 0x100>,
+			      <0x0 0x2770a100 0x0 0x100>;
+			interrupts = <GIC_SPI 247 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 248 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "npu0_mmu", "npu1_mmu";
+			clocks = <&cru ACLK_RKNN0>, <&cru ACLK_RKNN1>,
+				 <&cru ACLK_RKNN_CBUF>, <&cru HCLK_RKNN_CBUF>;
+			clock-names = "aclk0", "aclk1", "a_iface", "h_iface";
+			#iommu-cells = <0>;
+			/*
+			 * NPU 走直接 CMA 模式（npu 节点已去掉 iommus），
+			 * 这个 MMU 没有使用者；若保持 okay，它会 probe 并注册中断，
+			 * 中断在 IOMMU 处于 suspend 时到来 → rockchip-iommu.c:609 的
+			 * WARN_ON_ONCE(pm_runtime_get_if_in_use() <= 0) 刷栈。
+			 */
+			status = "disabled";
 		};
 
 		vdec_mmu: iommu@27b00800 {

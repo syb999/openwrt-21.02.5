@@ -1,0 +1,29 @@
+#!/bin/sh
+#
+# RKNPU 运行时（librknnrt.so）是 Rockchip 的 glibc 闭源库，本系统是 musl，
+# 不能直接 dlopen/链接 —— 必须用迷你 glibc 加载器启动。
+#
+# 用法：
+#   rknn-run rknn-demo /usr/share/rknn/npuiotest.rk3576.rknn
+#   rknn-run /usr/bin/your_glibc_npu_app  参数...
+#
+# 说明：你自己的 NPU 程序也要用 glibc 工具链（aarch64-linux-gnu-gcc）编，
+#       不能用 OpenWrt 的 musl 工具链。
+#
+[ $# -ge 1 ] || {
+	echo "usage: rknn-run <binary|程序名> [args...]"
+	echo "example: rknn-run rknn-demo /usr/share/rknn/npuiotest.rk3576.rknn"
+	exit 1
+}
+
+bin="$1"; shift
+case "$bin" in
+	/*) ;;
+	*)  bin="/usr/bin/$bin" ;;
+esac
+
+[ -x "$bin" ] || { echo "rknn-run: $bin 不存在或不可执行"; exit 1; }
+
+exec /opt/glibc/ld-linux-aarch64.so.1 \
+	--library-path /opt/glibc:/usr/lib \
+	"$bin" "$@"

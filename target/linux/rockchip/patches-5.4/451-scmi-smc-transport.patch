@@ -1,0 +1,203 @@
+--- a/drivers/firmware/arm_scmi/driver.c
++++ b/drivers/firmware/arm_scmi/driver.c
+@@ -20,6 +20,7 @@
+ #include <linux/kernel.h>
+ #include <linux/ktime.h>
+ #include <linux/mailbox_client.h>
++#include <linux/arm-smccc.h>
+ #include <linux/module.h>
+ #include <linux/of_address.h>
+ #include <linux/of_device.h>
+@@ -106,6 +107,8 @@
+ 	void __iomem *payload;
+ 	struct device *dev;
+ 	struct scmi_handle *handle;
++	/* 非 0 表示这条通道走 SMC 传输（arm,scmi-smc），payload 就是共享内存 */
++	u32 smc_func_id;
+ };
+ 
+ /**
+@@ -242,30 +245,44 @@
+  * This function prepares the shared memory which contains the header and the
+  * payload.
+  */
+-static void scmi_tx_prepare(struct mbox_client *cl, void *m)
++/*
++ * 把一条消息写进 SCMI 共享内存。mailbox 和 SMC 两条传输共用这段。
++ * intr_ok=false（SMC）时不置 INTR 标志：SMC 是同步调用，靠返回值判断完成。
++ */
++static void scmi_shmem_tx_prepare(struct scmi_xfer *t,
++				  struct scmi_shared_mem __iomem *mem,
++				  bool intr_ok)
+ {
+-	struct scmi_xfer *t = m;
+-	struct scmi_chan_info *cinfo = client_to_scmi_chan_info(cl);
+-	struct scmi_shared_mem __iomem *mem = cinfo->payload;
++	ktime_t stop = ktime_add_ms(ktime_get(), 2000);
+ 
+ 	/*
+-	 * Ideally channel must be free by now unless OS timeout last
+-	 * request and platform continued to process the same, wait
+-	 * until it releases the shared memory, otherwise we may endup
+-	 * overwriting its response with new message payload or vice-versa
++	 * 等固件把通道标回 free。原版是无超时死等 —— SMC 路径上若固件异常
++	 * 会直接卡死在开机阶段，这里给 2 秒上限，超时就继续（打印一次）。
+ 	 */
+-	spin_until_cond(ioread32(&mem->channel_status) &
+-			SCMI_SHMEM_CHAN_STAT_CHANNEL_FREE);
++	spin_until_cond((ioread32(&mem->channel_status) &
++			 SCMI_SHMEM_CHAN_STAT_CHANNEL_FREE) ||
++			ktime_after(ktime_get(), stop));
++	if (!(ioread32(&mem->channel_status) &
++	      SCMI_SHMEM_CHAN_STAT_CHANNEL_FREE))
++		pr_warn("SCMI: channel busy, proceeding anyway\n");
++
+ 	/* Mark channel busy + clear error */
+ 	iowrite32(0x0, &mem->channel_status);
+-	iowrite32(t->hdr.poll_completion ? 0 : SCMI_SHMEM_FLAG_INTR_ENABLED,
+-		  &mem->flags);
++	iowrite32((intr_ok && !t->hdr.poll_completion) ?
++		  SCMI_SHMEM_FLAG_INTR_ENABLED : 0, &mem->flags);
+ 	iowrite32(sizeof(mem->msg_header) + t->tx.len, &mem->length);
+ 	iowrite32(pack_scmi_header(&t->hdr), &mem->msg_header);
+ 	if (t->tx.buf)
+ 		memcpy_toio(mem->msg_payload, t->tx.buf, t->tx.len);
+ }
+ 
++static void scmi_tx_prepare(struct mbox_client *cl, void *m)
++{
++	struct scmi_chan_info *cinfo = client_to_scmi_chan_info(cl);
++
++	scmi_shmem_tx_prepare(m, cinfo->payload, true);
++}
++
+ /**
+  * scmi_xfer_get() - Allocate one message
+  *
+@@ -444,6 +461,22 @@
+ 	if (unlikely(!cinfo))
+ 		return -EINVAL;
+ 
++	/* SMC 传输：同步调用，返回后直接从共享内存取响应 */
++	if (cinfo->smc_func_id) {
++		struct arm_smccc_res res;
++
++		scmi_shmem_tx_prepare(xfer, cinfo->payload, false);
++		arm_smccc_smc(cinfo->smc_func_id, 0, 0, 0, 0, 0, 0, 0, &res);
++		if (res.a0) {
++			dev_dbg(dev, "SCMI SMC call failed: %ld\n", (long)res.a0);
++			return -EIO;
++		}
++		scmi_fetch_response(xfer, cinfo->payload);
++		if (xfer->hdr.status)
++			return scmi_to_linux_errno(xfer->hdr.status);
++		return 0;
++	}
++
+ 	ret = mbox_send_message(cinfo->chan, xfer);
+ 	if (ret < 0) {
+ 		dev_dbg(dev, "mbox send fail %d\n", ret);
+@@ -737,6 +770,63 @@
+ 					  idx, NULL);
+ }
+ 
++/*
++ * RK3576 的 SCMI 用 SMC 传输（DT: compatible="arm,scmi-smc" + arm,smc-id）。
++ * 5.4 的 SCMI 只实现了 mailbox，这里补一条 SMC 通道路径：
++ *   - 共享内存地址从 scmi 节点的 shmem phandle 取
++ *   - 不请求 mailbox；Rx 也不需要（SMC 是同步调用）
++ */
++static int scmi_smc_chan_setup(struct scmi_info *info, struct device *dev,
++			       int prot_id)
++{
++	struct device_node *scmi_np =
++		of_device_is_compatible(dev->of_node, "arm,scmi-smc") ?
++		dev->of_node : dev->of_node->parent;
++	struct device_node *shmem;
++	struct scmi_chan_info *cinfo;
++	struct resource res;
++	u32 func_id;
++	int ret;
++
++	if (of_property_read_u32(scmi_np, "arm,smc-id", &func_id)) {
++		dev_err(dev, "SCMI: missing arm,smc-id\n");
++		return -EINVAL;
++	}
++
++	shmem = of_parse_phandle(scmi_np, "shmem", 0);
++	if (!shmem) {
++		dev_err(dev, "SCMI: missing shmem phandle\n");
++		return -ENXIO;
++	}
++	ret = of_address_to_resource(shmem, 0, &res);
++	of_node_put(shmem);
++	if (ret)
++		return ret;
++
++	cinfo = devm_kzalloc(info->dev, sizeof(*cinfo), GFP_KERNEL);
++	if (!cinfo)
++		return -ENOMEM;
++
++	cinfo->dev = dev;
++	cinfo->payload = devm_ioremap(info->dev, res.start, resource_size(&res));
++	if (!cinfo->payload) {
++		dev_err(dev, "SCMI: failed to ioremap shmem\n");
++		return -EADDRNOTAVAIL;
++	}
++	cinfo->smc_func_id = func_id;
++
++	ret = idr_alloc(&info->tx_idr, cinfo, prot_id, prot_id + 1, GFP_KERNEL);
++	if (ret != prot_id) {
++		dev_err(dev, "SCMI: idr_alloc failed %d\n", ret);
++		return ret;
++	}
++	cinfo->handle = &info->handle;
++
++	dev_info(dev, "SCMI over SMC (smc-id 0x%x, shmem 0x%llx)\n",
++		 func_id, (unsigned long long)res.start);
++	return 0;
++}
++
+ static int scmi_mbox_chan_setup(struct scmi_info *info, struct device *dev,
+ 				int prot_id, bool tx)
+ {
+@@ -749,6 +839,16 @@
+ 	struct idr *idr;
+ 	const char *desc = tx ? "Tx" : "Rx";
+ 
++	/* SCMI over SMC：不走 mailbox，单独建通道（Rx 同步返回，无需建立）
++	 * 注意 BASE 协议传的 dev->of_node 就是 scmi 节点本身，
++	 * 其它协议传的才是子节点，所以两种都要认。 */
++	if (of_device_is_compatible(np, "arm,scmi-smc") ||
++	    (np->parent && of_device_is_compatible(np->parent, "arm,scmi-smc"))) {
++		if (!tx)
++			return 0;
++		return scmi_smc_chan_setup(info, dev, prot_id);
++	}
++
+ 	/* Transmit channel is first entry i.e. index 0 */
+ 	idx = tx ? 0 : 1;
+ 	idr = tx ? &info->tx_idr : &info->rx_idr;
+@@ -851,8 +951,12 @@
+ 	struct device *dev = &pdev->dev;
+ 	struct device_node *child, *np = dev->of_node;
+ 
+-	/* Only mailbox method supported, check for the presence of one */
+-	if (scmi_mailbox_check(np, 0)) {
++	/*
++	 * 5.4 原版这里写死"必须有 mailbox"。arm,scmi-smc 节点是没有 mboxes 的，
++	 * 走 SMC 传输（见 scmi_smc_chan_setup），所以这里要放行。
++	 */
++	if (!of_device_is_compatible(np, "arm,scmi-smc") &&
++	    scmi_mailbox_check(np, 0)) {
+ 		dev_err(dev, "no mailbox found in %pOF\n", np);
+ 		return -EINVAL;
+ 	}
+@@ -967,6 +1071,7 @@
+ /* Each compatible listed below must have descriptor associated with it */
+ static const struct of_device_id scmi_of_match[] = {
+ 	{ .compatible = "arm,scmi", .data = &scmi_generic_desc },
++	{ .compatible = "arm,scmi-smc", .data = &scmi_generic_desc },
+ 	{ /* Sentinel */ },
+ };
+ 
