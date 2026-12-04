@@ -82,6 +82,7 @@ extern const struct rga_hw_data rga2e_1106_data;
 extern const struct rga_hw_data rga2e_3506_data;
 extern const struct rga_hw_data rga2e_iommu_data;
 extern const struct rga_hw_data rga2p_iommu_data;
+extern const struct rga_hw_data rga2p_noiommu_data;	/* rk3576, 物理地址直连 */
 extern const struct rga_hw_data rga2p_lite_1103b_data;
 extern const struct rga_hw_data rga2p_iommu_non_fbc_data;
 extern const struct rga_hw_data rga2p_iommu_rk3572_data;

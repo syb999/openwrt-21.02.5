@@ -1,7 +1,0 @@
-#!/bin/sh
-
-[ "${ACTION}" = "add" ] || exit 0
-
-ubus -t 5 -S wait_for network.wireless 2>/dev/null
-
-/sbin/wifi config

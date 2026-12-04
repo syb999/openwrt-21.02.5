@@ -938,6 +938,43 @@ const struct rga_hw_data rga2p_iommu_data = {
 	.cmd_reg_size = 32, //0x100:0x17c
 };
 
+/*
+ * rk3576 (DSU RGA, hw version 3.e.19357) —— 物理地址直连版本。
+ *
+ * 驱动原本把它认成 rga2p_iommu_data（.mmu = RGA_IOMMU），作业描述符里会写
+ * IOMMU 页表地址；本板不开 RGA 的 iommu（与 rk3566 一致，走物理地址），
+ * 于是硬件拿到的地址是垃圾，作业永远跑不完：
+ *   "job hardware has timeout. WORK_CYCLE[0xfffffff]"
+ * 这里做一个 .mmu = RGA_NONE_MMU 的等价变体，其余能力/窗口与原变体一致。
+ */
+const struct rga_hw_data rga2p_noiommu_data = {
+	.version = 0,
+	.input_range = {{2, 2}, {8192, 8192}},
+	.output_range = {{2, 2}, {8192, 8192}},
+
+	.win = rga2p_win_data,
+	.win_size = ARRAY_SIZE(rga2p_win_data),
+	/* 1 << factor mean real factor */
+	.max_upscale_factor = 4,
+	.max_downscale_factor = 4,
+
+	.byte_stride_align = 4,
+	.max_byte_stride = WORD_TO_BYTE(8192),
+
+	.feature = RGA_COLOR_FILL | RGA_COLOR_PALETTE |
+		   RGA_COLOR_KEY | RGA_ROP_CALCULATE |
+		   RGA_NN_QUANTIZE | RGA_DITHER | RGA_MOSAIC |
+		   RGA_YIN_YOUT | RGA_YUV_HDS | RGA_YUV_VDS |
+		   RGA_OSD | RGA_PRE_INTR | RGA_FULL_CSC,
+	.csc_r2y_mode = RGA_MODE_CSC_BT601L | RGA_MODE_CSC_BT601F |
+			RGA_MODE_CSC_BT709,
+	.csc_y2r_mode = RGA_MODE_CSC_BT601L | RGA_MODE_CSC_BT601F |
+			RGA_MODE_CSC_BT709,
+	.mmu = RGA_NONE_MMU,
+
+	.cmd_reg_size = 32, //0x100:0x17c
+};
+
 const struct rga_hw_data rga2p_lite_1103b_data = {
 	.version = 0,
 	.input_range = {{2, 2}, {2880, 8192}},

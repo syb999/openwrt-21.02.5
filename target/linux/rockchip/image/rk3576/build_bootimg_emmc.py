@@ -25,7 +25,8 @@ import os
 ROOTFS_TYPE = os.environ.get("ROOTFS_TYPE", "ext4")   # ext4 | squashfs
 CMDLINE = ("console=ttyS0,1500000 earlycon=uart8250,mmio32,0x2ad40000 "
            "root=%s rootfstype=%s rw rootwait ignore_loglevel "
-           "usbcore.autosuspend=-1 libata.force=1.5G" % (ROOT, ROOTFS_TYPE))
+           "usbcore.autosuspend=-1 libata.force=1.5G "
+           "cma=512M rk_video_cma=512M" % (ROOT, ROOTFS_TYPE))
 
 
 def pad(b, page=PAGE):

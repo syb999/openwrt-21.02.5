@@ -76,6 +76,9 @@ if test $soc = 'rk3566'; then
 elif test $soc = 'rk3568'; then
 	setenv cma_size '512M';
 	setenv video_cma 'rk_video_cma=512M';
+elif test $soc = 'rk3576'; then
+	setenv cma_size '512M';
+	setenv video_cma 'rk_video_cma=512M';
 elif test $soc = 'rk3588'; then
 	setenv cma_size '256M';
 	setenv video_cma 'rk_video_cma=512M';

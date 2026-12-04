@@ -596,3 +596,156 @@
 &cpu_b1 { cpu-supply = <&vdd_cpu_big_s0>; };
 &cpu_b2 { cpu-supply = <&vdd_cpu_big_s0>; };
 &cpu_b3 { cpu-supply = <&vdd_cpu_big_s0>; };
+
+/*
+ * ===== MPP（硬编解）与 RGA（2D 加速）=====
+ *
+ * 与 NPU 一致，**不使用 IOMMU**：
+ *   · 5.4 的 drivers/iommu/rockchip-iommu.c 没有 runtime PM，开了会反复失败；
+ *   · MPP 驱动在拿不到可用 iommu 时会容错（mpp_iommu_probe 返回 -ENODEV →
+ *     iommu_info = NULL，直接走 sg_dma_address 即物理地址）。
+ * 代价是需要物理连续缓冲 —— cmdline 已给 cma=512M rk_video_cma=512M。
+ *
+ * 所以这里的 codec / rga 节点一律**不写 iommus**。
+ * 主线的 V4L2 解码节点（&vdec，compatible "rockchip,rk3576-vdec"）与
+ * MPP 的 rkvdec 同地址，MPP 方案下关掉它。
+ */
+&vdec {
+	status = "disabled";
+};
+
+/ {
+	mpp_srv: mpp-srv {
+		compatible = "rockchip,mpp-service";
+		rockchip,taskqueue-count = <6>;
+		rockchip,resetgroup-count = <2>;
+		status = "okay";
+	};
+	rkvdec: rkvdec@27b00000 {
+		compatible = "rockchip,rkv-decoder-rk3576", "rockchip,rkv-decoder-v383";
+		reg = <0x00 0x27b00100 0x00 0x600 0x00 0x27b00000 0x00 0x100>;
+		reg-names = "regs\0link";
+		interrupts = <0x00 0x134 0x04>;
+		interrupt-names = "irq_rkvdec";
+		clocks = <&cru ACLK_RKVDEC_ROOT>, <&cru HCLK_RKVDEC>, <&cru CLK_RKVDEC_CORE>, <&cru ACLK_RKVDEC_ROOT_BAK>, <&cru CLK_RKVDEC_HEVC_CA>;
+		clock-names = "aclk_vcodec\0hclk_vcodec\0clk_core\0clk_cabac\0clk_hevc_cabac";
+		resets = <&cru SRST_A_RKVDEC_BIU>, <&cru SRST_H_RKVDEC_BIU>, <&cru SRST_RKVDEC_CORE>, <&cru SRST_RKVDEC_HEVC_CA>;
+		reset-names = "video_a\0video_h\0video_core\0video_hevc_cabac";
+		rockchip,normal-rates = <0x23c34600 0x00 0x23c34600 0x1dcd6500 0x3b9aca00>;
+		assigned-clocks = <&cru ACLK_RKVDEC_ROOT>, <&cru CLK_RKVDEC_CORE>, <&cru ACLK_RKVDEC_ROOT_BAK>, <&cru CLK_RKVDEC_HEVC_CA>;
+		assigned-clock-rates = <0x23c34600 0x23c34600 0x1dcd6500 0x3b9aca00>;
+		power-domains = <&power RK3576_PD_VDEC>;
+		rockchip,taskqueue-node = <0x05>;
+		rockchip,task-capacity = <0x08>;
+		rockchip,srv = <&mpp_srv>;
+		rockchip,sram = <&rkvdec_sram>;
+		status = "okay";
+	};
+
+	rkvenc_ccu: rkvenc-ccu {
+		compatible = "rockchip,rkv-encoder-rk3576-ccu", "rockchip,rkv-encoder-v2-ccu";
+		status = "okay";
+	};
+	rkvenc0: rkvenc-core@27a00000 {
+		compatible = "rockchip,rkv-encoder-rk3576-core";
+		reg = <0x00 0x27a00000 0x00 0x6000>;
+		interrupts = <0x00 0x136 0x04>;
+		interrupt-names = "irq_vepu0";
+		clocks = <&cru ACLK_VEPU0>, <&cru HCLK_VEPU0>, <&cru CLK_VEPU0_CORE>;
+		clock-names = "aclk_vcodec\0hclk_vcodec\0clk_core";
+		resets = <&cru SRST_A_VEPU0_BIU>, <&cru SRST_H_VEPU0_BIU>, <&cru SRST_VEPU0_CORE>;
+		reset-names = "video_a\0video_h\0video_core";
+		rockchip,normal-rates = <0x17d78400 0x00 0x29d7ab80>;
+		assigned-clocks = <&cru ACLK_VEPU0>, <&cru CLK_VEPU0_CORE>;
+		assigned-clock-rates = <0x17d78400 0x29d7ab80>;
+		power-domains = <&power RK3576_PD_VEPU0>;
+		rockchip,taskqueue-node = <0x03>;
+		rockchip,task-capacity = <0x08>;
+		rockchip,srv = <&mpp_srv>;
+		rockchip,ccu = <&rkvenc_ccu>;
+		status = "okay";
+	};
+
+	rkvenc1: rkvenc-core@27a10000 {
+		compatible = "rockchip,rkv-encoder-rk3576-core";
+		reg = <0x00 0x27a10000 0x00 0x6000>;
+		interrupts = <0x00 0x183 0x04>;
+		interrupt-names = "irq_vepu1";
+		clocks = <&cru ACLK_VEPU1>, <&cru HCLK_VEPU1>, <&cru CLK_VEPU1_CORE>;
+		clock-names = "aclk_vcodec\0hclk_vcodec\0clk_core";
+		resets = <&cru SRST_A_VEPU1_BIU>, <&cru SRST_H_VEPU1_BIU>, <&cru SRST_VEPU1_CORE>;
+		reset-names = "video_a\0video_h\0video_core";
+		rockchip,normal-rates = <0x17d78400 0x00 0x29d7ab80>;
+		assigned-clocks = <&cru ACLK_VEPU1>, <&cru CLK_VEPU1_CORE>;
+		assigned-clock-rates = <0x17d78400 0x29d7ab80>;
+		power-domains = <&power RK3576_PD_VEPU1>;
+		rockchip,taskqueue-node = <0x03>;
+		rockchip,task-capacity = <0x08>;
+		rockchip,srv = <&mpp_srv>;
+		rockchip,ccu = <&rkvenc_ccu>;
+		status = "okay";
+	};
+
+	jpegd: jpegd@27910000 {
+		compatible = "rockchip,rkv-jpeg-decoder-v1";
+		reg = <0x00 0x27910000 0x00 0x330>;
+		interrupts = <0x00 0x14b 0x04>;
+		interrupt-names = "irq_jpegd";
+		clocks = <&cru ACLK_JPEG>, <&cru HCLK_JPEG>;
+		clock-names = "aclk_vcodec\0hclk_vcodec";
+		resets = <&cru SRST_A_JPEG>, <&cru SRST_H_JPEG>;
+		reset-names = "shared_video_a\0shared_video_h";
+		rockchip,normal-rates = <0x29d7ab80 0x00>;
+		assigned-clocks = <&cru ACLK_JPEG>;
+		assigned-clock-rates = <0x29d7ab80>;
+		power-domains = <&power RK3576_PD_VPU>;
+		rockchip,taskqueue-node = <0x00>;
+		rockchip,resetgroup-node = <0x00>;
+		rockchip,srv = <&mpp_srv>;
+		status = "okay";
+	};
+
+	jpege: jpege@27910800 {
+		compatible = "rockchip,rkv-jpeg-encoder-v1";
+		reg = <0x00 0x27910800 0x00 0x13c>;
+		interrupts = <0x00 0x14a 0x04>;
+		interrupt-names = "irq_jpege";
+		clocks = <&cru ACLK_JPEG>, <&cru HCLK_JPEG>;
+		clock-names = "aclk_vcodec\0hclk_vcodec";
+		resets = <&cru SRST_A_JPEG>, <&cru SRST_H_JPEG>;
+		reset-names = "shared_video_a\0shared_video_h";
+		rockchip,normal-rates = <0x29d7ab80 0x00>;
+		assigned-clocks = <&cru ACLK_JPEG>;
+		assigned-clock-rates = <0x29d7ab80>;
+		power-domains = <&power RK3576_PD_VPU>;
+		rockchip,taskqueue-node = <0x00>;
+		rockchip,resetgroup-node = <0x00>;
+		rockchip,srv = <&mpp_srv>;
+		status = "okay";
+	};
+
+	rga0: rga@27920000 {
+		compatible = "rockchip,rga2";
+		reg = <0x00 0x27920000 0x00 0x1000>;
+		interrupts = <0x00 0x148 0x04>;
+		interrupt-names = "rga2_core0_irq";
+		clocks = <&cru ACLK_RGA2E_0>, <&cru HCLK_RGA2E_0>, <&cru CLK_CORE_RGA2E_0>;
+		clock-names = "aclk_rga\0hclk_rga\0clk_rga";
+		power-domains = <&power RK3576_PD_VPU>;
+		status = "okay";
+	};
+
+	rga1: rga@27930000 {
+		compatible = "rockchip,rga2";
+		reg = <0x00 0x27930000 0x00 0x1000>;
+		interrupts = <0x00 0x149 0x04>;
+		interrupt-names = "rga2_core1_irq";
+		clocks = <&cru ACLK_RGA2E_1>, <&cru HCLK_RGA2E_1>, <&cru CLK_CORE_RGA2E_1>;
+		clock-names = "aclk_rga\0hclk_rga\0clk_rga";
+		power-domains = <&power RK3576_PD_VPU>;
+		status = "okay";
+	};
+
+
+
+};
