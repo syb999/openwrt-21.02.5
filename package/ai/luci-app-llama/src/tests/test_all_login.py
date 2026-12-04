@@ -16,7 +16,6 @@ cases = [
     ("v1", "Vue · v-model + localStorage", "http://127.0.0.1/vuetest/v1.html"),
     ("v2", "Vue · 弹窗 + 两步点击 + 懒加载", "http://127.0.0.1/vuetest/v2.html"),
 ]
-
 print("%-4s %-30s %-5s %-7s %-6s %s" % ("页", "场景", "结果", "cookie", "耗时", "说明"))
 print("-" * 104)
 okn = 0
