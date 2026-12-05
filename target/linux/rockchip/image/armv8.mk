@@ -63,7 +63,7 @@ define Device/panther_x2
     kmod-usb-net-rtl8152 \
     kmod-brcmfmac cypress-firmware-43430-sdio wpad-basic-wolfssl iw kmod-bluetooth \
     kmod-rk-vcodec \
-    luci-app-vputrans luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk356x-yolov5n panel-ap-setup sht2x -urngd
+    luci-app-vputrans luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk35xx-yolov5n panel-ap-setup sht2x -urngd
 endef
 TARGET_DEVICES += panther_x2
 
@@ -90,7 +90,7 @@ define Device/jp_tv
     wpad-basic-wolfssl iw kmod-bluetooth \
     kmod-rk-vcodec kmod-rk-spdif kmod-rk-simple-card kmod-rk-i2s \
     kmod-rk-ahci kmod-openvfd openvfd -urngd \
-    luci-app-vputrans rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime
+    luci-app-vputrans rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk35xx-yolov5n
 endef
 TARGET_DEVICES += jp_tv
 
@@ -148,6 +148,7 @@ define Device/rockchip_rk3576_test1
     usb-modeswitch uqmi \
     usbutils mount-utils badblocks \
     alsa-utils -urngd \
-    rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime
+    rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime \
+    rk35xx-yolov5n luci-app-rk35xx-yolov5n
 endef
 TARGET_DEVICES += rockchip_rk3576_test1

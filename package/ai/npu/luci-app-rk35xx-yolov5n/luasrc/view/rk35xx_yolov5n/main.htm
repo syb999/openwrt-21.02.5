@@ -148,7 +148,7 @@ select.rk-only-sel { width: 100%; min-height: 190px; box-sizing: border-box; pad
 
 <script type="text/javascript">
 (function () {
-	var BASE = '<%=luci.dispatcher.build_url("admin", "rk356x-ocr", "yolov5n")%>';
+	var BASE = '<%=luci.dispatcher.build_url("admin", "rk35xx-ocr", "yolov5n")%>';
 	var state = { id: null, res: null, ready: false, only: { use: false, sel: [] } };
 
 	// localStorage key that remembers the filter state across reloads.
@@ -310,7 +310,7 @@ select.rk-only-sel { width: 100%; min-height: 190px; box-sizing: border-box; pad
 			b.className = 'rk-banner';
 			b.innerHTML = 'Some pieces are missing, detection will not run: <b>' +
 				esc((st.missing || []).join(', ')) +
-				'</b>. Install the rk356x-yolov5n package.';
+				'</b>. Install the rk35xx-yolov5n package.';
 		}
 
 		var html = '';

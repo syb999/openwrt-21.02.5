@@ -18,5 +18,5 @@ case "$IMG" in
 esac
 
 cd /opt/yolov5 || exit 1
-exec /opt/glibc/ld-linux-aarch64.so.1 --library-path /opt/glibc:/opt/rknpu \
-    ./rknn_yolov5_demo model/yolov5n_rk3566_i8.rknn "$IMG" "$N"
+exec /opt/glibc/ld-linux-aarch64.so.1 --library-path /opt/glibc:/usr/lib \
+    ./rknn_yolov5_demo model/yolov5n_i8.rknn "$IMG" "$N"

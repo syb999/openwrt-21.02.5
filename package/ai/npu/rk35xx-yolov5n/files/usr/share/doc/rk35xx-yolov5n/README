@@ -1,4 +1,4 @@
-rk356x-yolov5n - Rockchip RK356x (RK3566/RK3568) NPU YOLOv5n demo for musl OpenWrt
+rk35xx-yolov5n - Rockchip RK35xx (RK3566/RK3568/RK3576) NPU YOLOv5n demo for musl OpenWrt
 ================================================================================
 
 Supported hardware
@@ -19,7 +19,7 @@ What it installs
 Dependencies
 ------------
   This package does NOT ship its own glibc or RKNPU runtime; it depends on
-  rk356x-npu-ocr, which provides:
+  rk35xx-npu-runtime, which provides:
       /opt/glibc/ld-linux-aarch64.so.1 + shared libraries
       /opt/rknpu/librknnrt.so
   That reuse saves 20 MB+ of duplicated payloads.

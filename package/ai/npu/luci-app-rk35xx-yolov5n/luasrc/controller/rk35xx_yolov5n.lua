@@ -1,10 +1,10 @@
 -- Copyright (C) 2026 RK3566 Panther X2 project
 -- Licensed to the public under the Apache License 2.0.
 --
--- LuCI controller for luci-app-rk356x-yolov5n.
+-- LuCI controller for luci-app-rk35xx-yolov5n.
 --
 -- This app nests under the existing top level menu "NPU OCR"
--- ({"admin","rk356x-ocr"}) which is owned by luci-app-rk356x-ocr.  The parent
+-- ({"admin","rk35xx-ocr"}) which is owned by luci-app-rk35xx-ocr.  The parent
 -- node is created/merged by LuCI automatically, so the two packages never have
 -- to know about each other beyond the shared path prefix.
 --
@@ -37,11 +37,11 @@ local sys   = require "luci.sys"
 local util  = require "luci.util"
 local jsonc = require "luci.jsonc"
 
-module("luci.controller.rk356x_yolov5n", package.seeall)
+module("luci.controller.rk35xx_yolov5n", package.seeall)
 
 math.randomseed(os.time())
 
-local BASE    = "/tmp/rk356x-yolov5n"
+local BASE    = "/tmp/rk35xx-yolov5n"
 local UPLOADS = BASE .. "/uploads"
 local OUTDIR  = BASE .. "/out"
 local LOCKDIR = BASE .. "/.lock"
@@ -52,7 +52,7 @@ local DEMO     = "/opt/yolov5/rknn_yolov5_demo"
 -- Default model: the enlarged-calibration build (180-image COCO subset).
 -- The original 20-image model is still shipped for reference but is not used
 -- unless the runner is pointed at it explicitly.
-local MODEL    = "/opt/yolov5/model/yolov5n_rk3566_i8_cal200.rknn"
+local MODEL    = "/opt/yolov5/model/yolov5n_i8.rknn"
 local LABELS   = "/opt/yolov5/model/coco_80_labels_list.txt"
 local SAMPLE   = "/opt/yolov5/model/bus.jpg"
 local LOADER   = "/opt/glibc/ld-linux-aarch64.so.1"
@@ -351,20 +351,20 @@ function index()
 	-- this app, it must never break the shared menu tree.
 	local ok, err = pcall(function()
 		-- Nest under the existing "NPU OCR" top level menu.  LuCI creates or
-		-- merges the intermediate {"admin","rk356x-ocr"} node for us.
-		entry({ "admin", "rk356x-ocr", "yolov5n" },
+		-- merges the intermediate {"admin","rk35xx-ocr"} node for us.
+		entry({ "admin", "rk35xx-ocr", "yolov5n" },
 			firstchild(), _("YOLOv5n"), 60)
 
-		entry({ "admin", "rk356x-ocr", "yolov5n", "overview" },
-			template("rk356x_yolov5n/main"), _("Detect"), 10)
+		entry({ "admin", "rk35xx-ocr", "yolov5n", "overview" },
+			template("rk35xx_yolov5n/main"), _("Detect"), 10)
 
-		entry({ "admin", "rk356x-ocr", "yolov5n", "status" },
+		entry({ "admin", "rk35xx-ocr", "yolov5n", "status" },
 			call("action_status")).leaf = true
-		entry({ "admin", "rk356x-ocr", "yolov5n", "run" },
+		entry({ "admin", "rk35xx-ocr", "yolov5n", "run" },
 			call("action_run")).leaf = true
-		entry({ "admin", "rk356x-ocr", "yolov5n", "img" },
+		entry({ "admin", "rk35xx-ocr", "yolov5n", "img" },
 			call("action_img")).leaf = true
-		entry({ "admin", "rk356x-ocr", "yolov5n", "export" },
+		entry({ "admin", "rk35xx-ocr", "yolov5n", "export" },
 			call("action_export")).leaf = true
 	end)
 	if not ok then
@@ -438,11 +438,11 @@ function action_run()
 
 	if not exists(ENGINE) then
 		return json_err("engine not found at " .. ENGINE ..
-			" (install rk356x-yolov5n)")
+			" (install rk35xx-yolov5n)")
 	end
 	if not exists(MODEL) then
 		return json_err("model not found at " .. MODEL ..
-			" (install rk356x-yolov5n)")
+			" (install rk35xx-yolov5n)")
 	end
 
 	local id = rand_id()

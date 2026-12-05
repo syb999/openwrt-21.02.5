@@ -5,8 +5,8 @@
 #   yolov5n <image> [loop_count]
 #
 # The engine is a glibc binary while OpenWrt is musl, so a small glibc
-# bundle is reused from rk356x-npu-ocr (/opt/glibc) and the RKNPU runtime
-# comes from the same package (/opt/rknpu); the loader is invoked explicitly.
+# bundle is reused from rk35xx-npu-runtime (/opt/glibc) and the RKNPU runtime
+# and /usr/lib/librknnrt.so come from rk35xx-npu-runtime; the loader is invoked explicitly.
 #
 # The demo resolves its label list relative to the current directory
 # (./model/coco_80_labels_list.txt), so the wrapper always cd's into
@@ -23,5 +23,5 @@ case "$IMG" in
 esac
 
 cd /opt/yolov5 || exit 1
-exec /opt/glibc/ld-linux-aarch64.so.1 --library-path /opt/glibc:/opt/rknpu \
-	./rknn_yolov5_demo model/yolov5n_rk3566_i8.rknn "$IMG" "$N"
+exec /opt/glibc/ld-linux-aarch64.so.1 --library-path /opt/glibc:/usr/lib \
+	./rknn_yolov5_demo model/yolov5n_i8.rknn "$IMG" "$N"
