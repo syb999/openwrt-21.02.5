@@ -81,7 +81,14 @@
 VERSION="3.4.0"
 
 FFMPEG_HW="/usr/bin/ffmpeg-rkrga"
-FFPROBE="/usr/bin/ffprobe"
+# ffprobe 来源有两个：本树的 ffmpeg-rkrga 会带一份 /usr/bin/ffprobe-rkrga
+# （与 rkmpp 同源同版本），feeds 的 ffmpeg 包则提供 /usr/bin/ffprobe。
+# 两者文件名不同以免 opkg 抢文件；这里优先用 rkrga 那份。
+if [ -x /usr/bin/ffprobe-rkrga ]; then
+	FFPROBE="/usr/bin/ffprobe-rkrga"
+else
+	FFPROBE="/usr/bin/ffprobe"
+fi
 
 STATE="/tmp/vputrans.status"
 LOG="/tmp/vputrans.log"

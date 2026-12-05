@@ -22,13 +22,13 @@ PKG_MAINTAINER:=Panther X2 Project
 #
 # This app ships a JS view under htdocs/, a POSIX sh backend under root/ and
 # the translation catalogs under po/.
-LUCI_TITLE:=LuCI App for RK3566 hardware video transcode (vputrans)
+LUCI_TITLE:=LuCI App for RK35xx hardware video transcode (vputrans)
 #
 # coreutils-stat: `stat -c %s` is used to size files in O(1).  BusyBox does NOT
 # provide stat in this tree (/bin/stat -> /usr/libexec/stat-coreutils comes from
 # coreutils-stat), and `wc -c < file` would read the whole file (measured ~2s of
 # CPU for a 60MB clip, which made the web probe crawl).
-LUCI_DEPENDS:=+luci-base +ffmpeg-rkrga +ffprobe +coreutils-stat
+LUCI_DEPENDS:=+luci-base +ffmpeg-rkrga +coreutils-stat
 LUCI_PKGARCH:=all
 
 # luci.mk only defines a default postinst `ifndef`, so this one replaces it:

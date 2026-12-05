@@ -7,6 +7,7 @@
 				"/usr/bin/vputrans *": [ "exec" ],
 				"/usr/bin/ffmpeg-rkrga *": [ "exec" ],
 				"/usr/bin/ffprobe *": [ "exec" ],
+				"/usr/bin/ffprobe-rkrga *": [ "exec" ],
 				"/tmp/vputrans.status": [ "read" ],
 				"/tmp/vputrans.log": [ "read" ],
 				"/tmp/vputrans.history": [ "read" ],
@@ -21,7 +22,8 @@
 				"/usr/bin/vputrans": [ "exec" ],
 				"/usr/bin/vputrans *": [ "exec" ],
 				"/usr/bin/ffmpeg-rkrga *": [ "exec" ],
-				"/usr/bin/ffprobe *": [ "exec" ]
+				"/usr/bin/ffprobe *": [ "exec" ],
+				"/usr/bin/ffprobe-rkrga *": [ "exec" ]
 			}
 		}
 	}

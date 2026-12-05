@@ -50,7 +50,7 @@ define Package/ffmpeg-rkrga
   CATEGORY:=Multimedia
   TITLE:=FFmpeg with RGA scale_rkrga + MPP hardware codecs
   URL:=https://github.com/nyanmisaka/ffmpeg-rockchip
-  DEPENDS:=@aarch64 +librga +rockchip-mpp +libdrm +libstdcpp +zlib +libgnutls
+  DEPENDS:=@aarch64 +librga +rockchip-mpp +libdrm +libstdcpp +zlib +libgnutls +libfreetype
 endef
 
 define Package/ffmpeg-rkrga/description
@@ -83,7 +83,11 @@ FFMPEG_RKRGA_FILTERS:= \
 	format null anull fps setpts crop transpose \
 	hwupload hwdownload hwmap aformat split copy select trim vflip hflip pad \
 	overlay hstack vstack \
-	aresample asetpts atempo
+	aresample asetpts atempo \
+	gblur boxblur eq vignette fade drawtext \
+	tile palettegen paletteuse \
+	blackdetect scdet \
+	volume afade loudnorm aecho highpass lowpass
 
 FFMPEG_RKRGA_DECODERS:= \
 	png mjpeg rawvideo h264 hevc mpeg1video mpeg2video mpeg4 vp8 vp9 av1 \
@@ -166,7 +170,7 @@ FFMPEG_RKRGA_CONFIGURE:= \
 	--disable-libfdk-aac \
 	--enable-gnutls \
 	--disable-openssl \
-	--disable-libfreetype \
+	--enable-libfreetype \
 	--disable-alsa \
 	--enable-libdrm \
 	--enable-rkmpp \
@@ -184,7 +188,7 @@ FFMPEG_RKRGA_CONFIGURE:= \
 	--enable-swscale \
 	--enable-ffmpeg \
 	--disable-ffplay \
-	--disable-ffprobe \
+	--enable-ffprobe \
 	$(FFMPEG_RKRGA_COMPONENTS)
 
 define Build/Configure
@@ -202,6 +206,7 @@ endef
 define Package/ffmpeg-rkrga/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(CP) $(PKG_INSTALL_DIR)/usr/bin/ffmpeg $(1)/usr/bin/ffmpeg-rkrga
+	$(CP) $(PKG_INSTALL_DIR)/usr/bin/ffprobe $(1)/usr/bin/ffprobe-rkrga
 endef
 
 $(eval $(call BuildPackage,ffmpeg-rkrga))

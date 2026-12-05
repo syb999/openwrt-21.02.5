@@ -446,7 +446,7 @@ its ~12 MB contiguous blocks - the classic `mpp_dma_heap: ioctl alloc failed`
 while the pool still looks half empty. The app-side guards only keep *this* app
 from making it worse, so the pool is now isolated:
 
-* `patches-5.4/329-rockchip-video-cma-heap.patch` - reserves a second CMA area
+* `patches-5.4/330-rockchip-video-cma-heap.patch` - reserves a second CMA area
   when the kernel command line carries `rk_video_cma=<size>` (boot-time
   `cma_declare_contiguous()`, this tree has no DT-based CMA creation) and
   registers it as `/dev/dma_heap/cma-uncached` and `/dev/dma_heap/cma`, both
