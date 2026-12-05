@@ -19,7 +19,7 @@ tts "这是中文语音合成的测试" /tmp/out.wav
 /usr/bin/tts                    包装脚本（走 /opt/glibc 的 loader）
 ```
 
-依赖 `rk356x-npu-ocr`，原因是它提供 `/opt/glibc`（musl 系统里跑 glibc 二进制必需）。
+依赖 `rk35xx-npu-runtime`，原因是它提供 `/opt/glibc`（musl 系统里跑 glibc 二进制必需）。
 TTS 本身不用 NPU。
 
 ## 参数与行为

@@ -12,7 +12,7 @@ define Package/realesrgan-rk3566
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Real-ESRGAN image upscale/restore (RK3566 NPU)
-  DEPENDS:=@TARGET_rockchip
+  DEPENDS:=@TARGET_rockchip +rk35xx-npu-runtime
   PKGARCH:=$(PKG_ARCH)
 endef
 

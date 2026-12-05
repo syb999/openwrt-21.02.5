@@ -3416,7 +3416,7 @@ def _ppocr_usable():
     这块板子的 CMA 是启动参数 cma=256M 分的，开机后基本被 GPU/RGA 吃掉，
     跑几次 chrome 就彻底不够了 —— 只有重启能回收。"""
     if not os.path.exists("/usr/bin/ppocr"):
-        return False, "板上没装 ppocr（rk356x-npu-ocr 包），验证码识别不可用"
+        return False, "板上没装 ppocr（rk35xx-npu-ocr 包），验证码识别不可用"
     free = _cma_free_kb()
     if free >= 0 and free < NPU_NEED_KB:
         return False, ("NPU 内存不足：CMA 连续内存只剩 %d KB，ppocr 至少要 %d KB。"
@@ -3426,12 +3426,12 @@ def _ppocr_usable():
 
 
 def _ocr_ppocr(path):
-    """板上 rk356x-npu-ocr 的 PP-OCRv4（走 NPU，0.7 秒一张）。
+    """板上 rk35xx-npu-ocr 的 PP-OCRv4（走 NPU，0.7 秒一张）。
     返回 (识别文本, 错误说明)。"""
     try:
         r = subprocess.run(["ppocr", path], capture_output=True, text=True, timeout=25)
     except FileNotFoundError:
-        return "", "板上没装 ppocr（rk356x-npu-ocr），验证码识别不可用"
+        return "", "板上没装 ppocr（rk35xx-npu-ocr），验证码识别不可用"
     except Exception as e:
         return "", "ppocr 执行失败：%s" % str(e).splitlines()[0][:120]
 

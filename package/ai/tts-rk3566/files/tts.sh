@@ -2,7 +2,7 @@
 # 中文 TTS（matcha-zh-baker 22.05 kHz，CPU / sherpa-onnx C API）
 #   tts "要念的中文" [/tmp/out.mp3] [语速] [码率]
 #   输出后缀 .wav 就出 wav，其它（默认 mp3）就走 ffmpeg 转 mp3，临时 wav 自动删
-# 二进制是 glibc 的，系统是 musl，所以走 /opt/glibc 的 loader（rk356x-npu-ocr 提供）
+# 二进制是 glibc 的，系统是 musl，所以走 /opt/glibc 的 loader（rk35xx-npu-runtime 提供）
 set -e
 DIR=/opt/tts-rk3566
 TEXT=${1:?"tts \"要念的中文\" [out.mp3] [speed] [bitrate]"}

@@ -12,7 +12,7 @@ define Package/sr-rk3566
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=NPU video upscaling for RK3566 (Real-ESRGAN animevideov3)
-  DEPENDS:=@TARGET_rockchip +python3-light +python3-numpy +ffmpeg-rkrga +rk356x-npu-ocr
+  DEPENDS:=@TARGET_rockchip +python3-light +python3-numpy +ffmpeg-rkrga +rk35xx-npu-runtime
 endef
 
 define Package/sr-rk3566/description

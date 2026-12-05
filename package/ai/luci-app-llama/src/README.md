@@ -579,7 +579,7 @@ autologin 默认 `ocr=true`，失败会**自己重试**：每轮重新加载页�
 → 重新识别 → 重填 → 重提交，最多 `tries` 轮（默认 3），每轮结果都记在 `history` 里。
 识别不出来 / 都失败才把证据交给调用方，`ocr=0` 可以关掉自动识别。
 
-**只用板上的 ppocr**（`/usr/bin/ppocr`，rk356x-npu-ocr 包提供的 PP-OCRv4，
+**只用板上的 ppocr**（`/usr/bin/ppocr`，rk35xx-npu-ocr 包提供的 PP-OCRv4，
 RKNN 模型走 NPU，0.7 秒一张，不占 CPU）。tesseract 已经不用了：它慢
 （CPU 上 1-2 秒）而且对验证码只有 50%。ppocr 不在就直接报"识别不可用"，
 不做静默降级。
@@ -740,7 +740,7 @@ curl "http://<板子>/cgi-bin/agent?env=1"   # 看 disabled 字段
 
 环境面板把这些显示在"专用库"分组里（jq / curl / ppocr / sympy / midiutil /
 pypdf / docx / openpyxl / pptx）。`ppocr` 是 `/usr/bin/ppocr`
-（rk356x-npu-ocr 包），在不在都能正确显示。
+（rk35xx-npu-ocr 包），在不在都能正确显示。
 
 ## 改内嵌脚本
 

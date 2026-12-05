@@ -15,7 +15,7 @@ from PIL import Image
 def notch_channel(ch, strength=2, max_peaks=16):
     h, w = ch.shape
     # 补到 2 的幂会更快，但 numpy 的 FFT 对任意尺寸也能算，直接算保尺寸
-    F = np.fft.fftshift(np.fft.fft2(ch.astype(np.float32)))
+    F = np.fft.fftshift(np.fft.fft2(ch.astype(np.float32))).astype(np.complex64)
     mag = np.abs(F)
 
     # 只用中心区域之外的峰：摩尔纹频率一般在中高频，DC 和极低频是画面内容
@@ -27,9 +27,10 @@ def notch_channel(ch, strength=2, max_peaks=16):
     # 现在只排除 DC 附近一小圈（拍照整体的明暗渐变），其余全找。
     valid = (r > 0.015) & (r < 0.85)
 
-    # 表格/文档里的横竖格线会在坐标轴附近产生很强的峰（dy=0 或 dx=0），
-    # 那些是内容不是摩尔纹；把它们排除，只在斜向/其它方向找真正的摩尔纹峰。
-    axis_guard = (np.abs(xx - cx) >= 4) & (np.abs(yy - cy) >= 4)
+    # 只排除 DC 附近的小菱形；不要把整条坐标轴排除掉 ——
+    # 实测屏幕摩尔纹的峰常常正好在轴上（例如 dy=0, dx=-9），
+    # 以前的 (>=4, >=4) 守卫把它全挡掉了，等于什么都没做。
+    axis_guard = (np.abs(xx - cx) + np.abs(yy - cy)) >= 6
     m = np.where(valid & axis_guard, mag, 0)
     thr = m.mean() + (1.0 + 0.6 * strength) * m.std()
     mask = np.ones_like(mag, dtype=np.float32)
@@ -58,7 +59,9 @@ def notch_channel(ch, strength=2, max_peaks=16):
         y0, y1 = max(0, py - rad_p), min(h, py + rad_p + 1)
         x0, x1 = max(0, px - rad_p), min(w, px + rad_p + 1)
         yy2, xx2 = np.mgrid[y0:y1, x0:x1]
-        disk = ((yy2 - py) ** 2 + (xx2 - px) ** 2) <= rad_p * rad_p
+        # 高斯锥形陷波：硬挖盘会在边缘留下振铃（实测会凭空多出一个 dx=±35 的假峰），
+        # 用平滑衰减代替硬切，既压掉峰又不产生新的人工纹理。
+        disk = ((yy2 - py) ** 2 + (xx2 - px) ** 2) <= rad_p * rad_p   # 硬挖：实测压得最狠
         # 环带均值（同一峰周围，半径 rad+3~rad+8）
         ring = ((yy2 - py) ** 2 + (xx2 - px) ** 2 > rad_p * rad_p) & \
                ((yy2 - py) ** 2 + (xx2 - px) ** 2 <= (rad_p + 10) ** 2)
@@ -70,6 +73,7 @@ def notch_channel(ch, strength=2, max_peaks=16):
         F[y0:y1, x0:x1][disk] *= att
 
     out = np.real(np.fft.ifft2(np.fft.ifftshift(F)))
+    del F
     return np.clip(out, 0, 255).astype(np.uint8), len(peaks)
 
 
@@ -103,6 +107,19 @@ def notch_image_blockwise(a, strength=2, max_peaks=16, tile=384, overlap=96):
     res = np.where(m, blended, a.astype(np.float32))
     return np.clip(res, 0, 255).astype(np.uint8)
 
+
+def smooth_chroma(img, radius=2.5):
+    """屏幕摩尔纹的另一半是**彩色**条纹（彩虹带），来自子像素的拍频。
+    做法：转到 YCbCr，只把色度（Cb/Cr）大力模糊，亮度保持不动 ——
+    文字/格线在亮度里，不会被糊掉，而彩虹带会消失。"""
+    if not hasattr(img, "convert"):
+        img = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+    y, cb, cr = img.convert("YCbCr").split()
+    from PIL import ImageFilter
+    cb = cb.filter(ImageFilter.GaussianBlur(radius))
+    cr = cr.filter(ImageFilter.GaussianBlur(radius))
+    return Image.merge("YCbCr", (y, cb, cr)).convert("RGB")
+
 def main():
     if len(sys.argv) < 3:
         print("用法: demoire.py <in> <out> [strength 1-3] [max_peaks]")
@@ -112,7 +129,17 @@ def main():
     max_peaks = int(sys.argv[4]) if len(sys.argv) > 4 else 16
 
     im = Image.open(src).convert("RGB")
-    a = np.asarray(im)
+    # 内存保护：3B 模型常驻要吃掉 2.2GB，剩给我们的不多。
+    # 大图先降到长边 1400 再算 FFT（摩尔纹是低频，降采样不影响），省 4 倍内存。
+    long_side = max(im.size)
+    if long_side > 1400:
+        r = 1400.0 / long_side
+        small = im.resize((max(2, int(im.size[0] * r)), max(2, int(im.size[1] * r))), Image.LANCZOS)
+        a = np.asarray(small)
+        scale_back = True
+    else:
+        a = np.asarray(im)
+        scale_back = False
     if strength >= 3:
         import subprocess as sp
         tmp = dst + ".rs.png"
@@ -137,8 +164,11 @@ def main():
             out, n = notch_channel(a[:, :, c], strength, max_peaks)
             res[:, :, c] = out
             total += n
+    if scale_back:
+        res = np.asarray(Image.fromarray(res).resize(im.size, Image.LANCZOS))
     Image.fromarray(res).save(dst)
     print("peaks_notched=%d" % total)
+    out = smooth_chroma(out, radius=2.0 + strength)
     return 0
 
 

@@ -12,7 +12,7 @@ define Package/desub-rk3566
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=NPU subtitle removal for RK3566 (MI-GAN on RKNPU)
-  DEPENDS:=@TARGET_rockchip +python3-light +python3-numpy +ffmpeg-rkrga +rk356x-npu-ocr
+  DEPENDS:=@TARGET_rockchip +python3-light +python3-numpy +ffmpeg-rkrga +rk35xx-npu-runtime
 endef
 
 define Package/desub-rk3566/description

@@ -12,7 +12,7 @@ define Package/tts-rk3566
   SECTION:=sound
   CATEGORY:=Sound
   TITLE:=Offline Chinese TTS for RK3566 (matcha-zh-baker, CPU)
-  DEPENDS:=@TARGET_rockchip +rk356x-npu-ocr +ffmpeg-rkrga
+  DEPENDS:=@TARGET_rockchip +rk35xx-npu-runtime +ffmpeg-rkrga
 endef
 
 define Package/tts-rk3566/description
@@ -34,6 +34,7 @@ endef
 
 define Package/tts-rk3566/install
 	$(INSTALL_DIR) $(1)/opt/tts-rk3566/lib
+	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_DIR) $(1)/opt/tts-rk3566/matcha
 	$(INSTALL_BIN) ./files/tts_sherpa $(1)/opt/tts-rk3566/
 	$(INSTALL_BIN) ./files/tts.sh $(1)/usr/bin/tts
