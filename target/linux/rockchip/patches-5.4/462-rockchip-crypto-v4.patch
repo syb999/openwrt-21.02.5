@@ -1,0 +1,43 @@
+diff -ruN a/drivers/crypto/Kconfig b/drivers/crypto/Kconfig
+--- a/drivers/crypto/Kconfig	2026-12-05 10:28:56.402568297 +0800
++++ b/drivers/crypto/Kconfig	2026-12-05 10:28:56.422569243 +0800
+@@ -700,6 +700,29 @@
+ 	  This driver interfaces with the hardware crypto accelerator.
+ 	  Supporting cbc/ecb chainmode, and aes/des/des3_ede cipher mode.
+ 
++
++config CRYPTO_DEV_ROCKCHIP_V3
++	bool "Rockchip crypto v3/v4 (RK3506/RK3528/RK3562/RK3576)"
++	depends on CRYPTO_DEV_ROCKCHIP
++	default y
++	select CRYPTO_SKCIPHER
++	select CRYPTO_AHASH
++	select CRYPTO_AKCIPHER2
++	select CRYPTO_RSA
++	select CRYPTO_ECDH
++	select CRYPTO_SM3
++	select CRYPTO_SM4
++	select CRYPTO_SHA512
++	select ASN1
++	select ASN1_ENCODER
++	help
++	  Rockchip crypto engine v3/v4 (rk3576 uses v4, which shares the v3
++	  register layout).  Provides AES/DES/SM4 skcipher, SHA-1/256/512 and
++	  SM3 ahash, and RSA/ECC/SM2 akcipher offload.
++	  The driver lives in drivers/crypto/rockchip/rkcrypto/ and builds as
++	  rk_crypto_v4.ko (separate module name to coexist with the mainline
++	  rk3288 "rk_crypto" driver).
++
+ config CRYPTO_DEV_MEDIATEK
+ 	tristate "MediaTek's EIP97 Cryptographic Engine driver"
+ 	depends on (ARM && ARCH_MEDIATEK) || COMPILE_TEST
+diff -ruN a/drivers/crypto/rockchip/Makefile b/drivers/crypto/rockchip/Makefile
+--- a/drivers/crypto/rockchip/Makefile	2026-12-05 10:28:56.402568297 +0800
++++ b/drivers/crypto/rockchip/Makefile	2026-12-05 10:28:56.422569243 +0800
+@@ -3,3 +3,6 @@
+ rk_crypto-objs := rk3288_crypto.o \
+ 		  rk3288_crypto_ablkcipher.o \
+ 		  rk3288_crypto_ahash.o
++
++# rk3576 crypto v3/v4（见 rkcrypto/Makefile，模块名 rk_crypto_v4）
++obj-$(CONFIG_CRYPTO_DEV_ROCKCHIP_V3) += rkcrypto/

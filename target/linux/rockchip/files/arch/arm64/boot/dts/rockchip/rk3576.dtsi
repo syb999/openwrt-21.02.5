@@ -1664,7 +1664,7 @@
 		};
 
 		sai5: sai@27d40000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x27d40000 0x0 0x1000>;
 			interrupts = <GIC_SPI 192 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI5_8CH>, <&cru HCLK_SAI5_8CH>;
@@ -1681,7 +1681,7 @@
 		};
 
 		sai6: sai@27d50000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x27d50000 0x0 0x1000>;
 			interrupts = <GIC_SPI 193 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI6_8CH>, <&cru HCLK_SAI6_8CH>;
@@ -1863,7 +1863,7 @@
 		};
 
 		sai7: sai@27ed0000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x27ed0000 0x0 0x1000>;
 			interrupts = <GIC_SPI 194 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI7_8CH>, <&cru HCLK_SAI7_8CH>;
@@ -1880,7 +1880,7 @@
 		};
 
 		sai8: sai@27ee0000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x27ee0000 0x0 0x1000>;
 			interrupts = <GIC_SPI 372 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI8_8CH>, <&cru HCLK_SAI8_8CH>;
@@ -1897,7 +1897,7 @@
 		};
 
 		sai9: sai@27ef0000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x27ef0000 0x0 0x1000>;
 			interrupts = <GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI9_8CH>, <&cru HCLK_SAI9_8CH>;
@@ -2001,6 +2001,23 @@
 		qos_crypto: qos@27f0d000 {
 			compatible = "rockchip,rk3576-qos", "syscon";
 			reg = <0x0 0x27f0d000 0x0 0x20>;
+		};
+
+		/* crypto v3/v4 engine (rk3576 = v4, same register layout as v3).
+		 * 由 patches-5.4/462-rockchip-crypto-v4.patch 里的驱动驱动，
+		 * 模块名 rk_crypto_v4.ko；板级 DTS 里再 &crypto { status = "okay"; }。 */
+		crypto: crypto@2a400000 {
+			compatible = "rockchip,crypto-v4";
+			reg = <0x0 0x2a400000 0x0 0x2000>;
+			interrupts = <GIC_SPI 177 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cru ACLK_CRYPTO_NS>, <&cru HCLK_CRYPTO_NS>,
+				 <&cru CLK_PKA_CRYPTO_NS>;
+			clock-names = "aclk", "hclk", "pka";
+			assigned-clocks = <&cru ACLK_CRYPTO_NS>, <&cru CLK_PKA_CRYPTO_NS>;
+			assigned-clock-rates = <300000000>, <300000000>;
+			resets = <&cru SRST_H_CRYPTO_NS>;
+			reset-names = "crypto-rst";
+			status = "disabled";
 		};
 
 		qos_mmu2: qos@27f0e000 {
@@ -2406,7 +2423,7 @@
 		};
 
 		sai0: sai@2a600000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x2a600000 0x0 0x1000>;
 			interrupts = <GIC_SPI 187 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI0_8CH>, <&cru HCLK_SAI0_8CH>;
@@ -2433,7 +2450,7 @@
 		};
 
 		sai1: sai@2a610000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x2a610000 0x0 0x1000>;
 			interrupts = <GIC_SPI 188 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI1_8CH>, <&cru HCLK_SAI1_8CH>;
@@ -2457,7 +2474,7 @@
 		};
 
 		sai2: sai@2a620000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x2a620000 0x0 0x1000>;
 			interrupts = <GIC_SPI 189 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI2_2CH>, <&cru HCLK_SAI2_2CH>;
@@ -2478,7 +2495,7 @@
 		};
 
 		sai3: sai@2a630000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x2a630000 0x0 0x1000>;
 			interrupts = <GIC_SPI 190 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI3_2CH>, <&cru HCLK_SAI3_2CH>;
@@ -2499,7 +2516,7 @@
 		};
 
 		sai4: sai@2a640000 {
-			compatible = "rockchip,rk3576-sai";
+			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x2a640000 0x0 0x1000>;
 			interrupts = <GIC_SPI 191 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&cru MCLK_SAI4_2CH>, <&cru HCLK_SAI4_2CH>;

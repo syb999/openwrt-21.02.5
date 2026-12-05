@@ -61,7 +61,7 @@ define Device/panther_x2
     ntfs-3g kmod-fuse \
     kmod-usb-storage kmod-usb-storage-uas kmod-usb-storage-extras \
     kmod-usb-net-rtl8152 \
-    kmod-brcmfmac cypress-firmware-43430-sdio wpad-basic-wolfssl iw kmod-bluetooth \
+    kmod-brcmfmac cypress-firmware-43430-sdio wpad-basic-openssl iw kmod-bluetooth \
     kmod-rk-vcodec \
     luci-app-vputrans luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk35xx-yolov5n panel-ap-setup sht2x -urngd
 endef
@@ -87,7 +87,7 @@ define Device/jp_tv
     ntfs-3g kmod-fuse \
     kmod-usb-storage kmod-usb-storage-uas kmod-usb-storage-extras \
     kmod-brcmfmac brcmfmac-nvram-jp-tv \
-    wpad-basic-wolfssl iw kmod-bluetooth \
+    wpad-basic-openssl iw kmod-bluetooth \
     kmod-rk-vcodec kmod-rk-spdif kmod-rk-simple-card kmod-rk-i2s \
     kmod-rk-ahci kmod-openvfd openvfd -urngd \
     luci-app-vputrans rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk35xx-yolov5n
@@ -138,10 +138,11 @@ define Device/rockchip_rk3576_test1
     ntfs-3g kmod-fuse \
     kmod-usb-storage kmod-usb-storage-uas kmod-usb-storage-extras \
     kmod-usb-net-rtl8152 kmod-usb-net-cdc-ether kmod-usb-net-asix \
-    kmod-brcmfmac kmod-mac80211 kmod-cfg80211 wpad-basic-wolfssl iw kmod-bluetooth \
+    kmod-brcmfmac kmod-mac80211 kmod-cfg80211 wpad-basic-openssl iw kmod-bluetooth \
     kmod-rk-vcodec librga rockchip-mpp \
     kmod-sound-soc-core kmod-sound-soc-es8328 kmod-sound-soc-simple-card \
     kmod-sound-soc-rockchip-sai \
+    kmod-cryptodev kmod-dm lvm2 \
     kmod-ata-ahci-dwc \
     kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-serial-option \
     kmod-usb-serial kmod-usb-serial-wwan kmod-usb-net-cdc-ncm kmod-usb-wdm \

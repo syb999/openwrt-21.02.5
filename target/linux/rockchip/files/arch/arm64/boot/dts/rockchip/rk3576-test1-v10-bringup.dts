@@ -493,17 +493,37 @@
 		compatible = "everest,es8323";
 		reg = <0x10>;
 		#sound-dai-cells = <0>;
-		/* es8328 驱动强依赖 mclk 时钟句柄（缺了就是 "codec clock missing
-		 * or invalid"）。实际 MCLK 由 SAI1 的 mclk 引脚输出
-		 * (mclk-fs=256 x 48k = 12.288MHz)，这里给个固定时钟让驱动算分频。
+		/* simple-card 在声卡 INIT 时就用 clk_get_rate(mclk) 的值调 set_sysclk()，
+		 * 而 es8328 只认 11.2896/22.5792/12.288/24.576 MHz 这几个精确值。
+		 * 开机时 SAI 的 mclk 是 12MHz（xin24m/2），不在名单里 → init 直接 -EINVAL，
+		 * 声卡注册失败（只有 controlC0，没有 pcmC0D0p）。
+		 * 所以这里仍给一个 fixed 12.288MHz：让 INIT 那次调用合法。
+		 * 真正播放时 simple-card 会把 sysclk 设成 params_rate×256，
+		 * 而 SAI 侧的 mclk 由驱动（patch 463）按采样率族切到分数分频时钟并设成同一频率，
+		 * 两边就一致了（48k→12.288M，44.1k→11.2896M）。
 		 */
 		clocks = <&codec_mclk>;
+		assigned-clocks = <&codec_mclk>;
+		assigned-clock-rates = <12288000>;
 		clock-names = "mclk";
 		status = "okay";
 	};
 };
 
 &sai1 {
+	/* 原厂值。我们 pinctrl 使能的是 sai1m0_sdo2，而驱动缺省路由是 lane0(sdo0)，
+	 * 不写这个属性数据不会出现在 sdo2 上，codec 只能听到杂音。 */
+	rockchip,sai-tx-route = <2 1 0 3>;
+
+	/* mclk 要走 "AUPLL ×64 -> ... -> 整数分频 /64" 才能精确出 12.288MHz(48k)
+	 * 和 11.2896MHz(44.1k)。驱动（patch 463）里按采样率把 AUPLL 设成 freq×64，
+	 * 并把 FRAC 那条链的 mux 指到 AUPLL、分频比设 1。
+	 * 分数分频器这条路在这版 clk 驱动上设不动（会退化成 /97 = 12.247MHz）。 */
+	clocks = <&cru MCLK_SAI1_8CH>, <&cru HCLK_SAI1_8CH>,
+		 <&cru MCLK_SAI1_8CH_SRC>,
+		 <&cru CLK_AUDIO_FRAC_0>, <&cru CLK_AUDIO_FRAC_1>;
+	clock-names = "mclk", "hclk", "mclk_src", "mclk_frac0", "mclk_frac1";
+
 	pinctrl-names = "default";
 	pinctrl-0 = <&sai1m0_mclk &sai1m0_lrck &sai1m0_sclk
 		     &sai1m0_sdi0 &sai1m0_sdo2>;
@@ -748,4 +768,9 @@
 
 
 
+};
+
+/* 板级使能硬件加密引擎（crypto v4）：AES/SHA/SM 给 TLS/IPsec 用 */
+&crypto {
+	status = "okay";
 };
