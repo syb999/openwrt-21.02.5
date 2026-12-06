@@ -2449,6 +2449,7 @@
 			status = "disabled";
 		};
 
+
 		sai1: sai@2a610000 {
 			compatible = "rockchip,rk3576-sai", "rockchip,sai-v1";
 			reg = <0x0 0x2a610000 0x0 0x1000>;

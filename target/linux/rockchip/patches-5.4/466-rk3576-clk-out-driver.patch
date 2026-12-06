@@ -1,0 +1,8 @@
+--- a/drivers/clk/rockchip/Makefile
++++ b/drivers/clk/rockchip/Makefile
+@@ -29,3 +29,5 @@
+ obj-y	+= clk-rk3568.o
+ obj-y	+= clk-rk3576.o
+ obj-y	+= rst-rk3576.o
++# MCLK 输出到 IO 引脚的 clk-out 门（音频 codec 的 mclk 要靠它真正输出）
++obj-y += clk-out.o

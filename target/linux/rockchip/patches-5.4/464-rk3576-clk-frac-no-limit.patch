@@ -1,0 +1,44 @@
+--- a/drivers/clk/rockchip/clk-rk3576.c
++++ b/drivers/clk/rockchip/clk-rk3576.c
+@@ -14,6 +14,14 @@
+ #include <dt-bindings/clock/rockchip,rk3576-cru.h>
+ #include "clk.h"
+ 
++/*
++ * Vendor 5.10 扩展：让分数分频器不受默认范围限制。
++ * 音频 mclk 需要 1188MHz÷97 = 12.288MHz 这类"超出默认档位"的比值，
++ * 没有这个标志时 frac 会退化成整数分频，mclk 出不来精确采样率时钟。
++ * （clk-rk3568.c 里也定义了同一个 BIT(2)，底层 frac 驱动已经支持。）
++ */
++#define CLK_FRAC_DIVIDER_NO_LIMIT	BIT(2)
++
+ #define RK3576_GRF_SOC_STATUS0		0x600
+ #define RK3576_PMU0_GRF_OSC_CON6	0x18
+ #define RK3576_VCCIO_IOC_MISC_CON0	0x6400
+@@ -461,22 +469,22 @@
+ 	MUX(CLK_AUDIO_FRAC_0_SRC, "clk_audio_frac_0_src", gpll_cpll_aupll_24m_p, 0,
+ 			RK3576_CLKSEL_CON(13), 0, 2, MFLAGS),
+ 	COMPOSITE_FRAC(CLK_AUDIO_FRAC_0, "clk_audio_frac_0", "clk_audio_frac_0_src", 0,
+-			RK3576_CLKSEL_CON(12), 0,
++			RK3576_CLKSEL_CON(12), CLK_FRAC_DIVIDER_NO_LIMIT,
+ 			RK3576_CLKGATE_CON(1), 10, GFLAGS),
+ 	MUX(CLK_AUDIO_FRAC_1_SRC, "clk_audio_frac_1_src", gpll_cpll_aupll_24m_p, 0,
+ 			RK3576_CLKSEL_CON(15), 0, 2, MFLAGS),
+ 	COMPOSITE_FRAC(CLK_AUDIO_FRAC_1, "clk_audio_frac_1", "clk_audio_frac_1_src", 0,
+-			RK3576_CLKSEL_CON(14), 0,
++			RK3576_CLKSEL_CON(14), CLK_FRAC_DIVIDER_NO_LIMIT,
+ 			RK3576_CLKGATE_CON(1), 11, GFLAGS),
+ 	MUX(CLK_AUDIO_FRAC_2_SRC, "clk_audio_frac_2_src", gpll_cpll_aupll_24m_p, 0,
+ 			RK3576_CLKSEL_CON(17), 0, 2, MFLAGS),
+ 	COMPOSITE_FRAC(CLK_AUDIO_FRAC_2, "clk_audio_frac_2", "clk_audio_frac_2_src", 0,
+-			RK3576_CLKSEL_CON(16), 0,
++			RK3576_CLKSEL_CON(16), CLK_FRAC_DIVIDER_NO_LIMIT,
+ 			RK3576_CLKGATE_CON(1), 12, GFLAGS),
+ 	MUX(CLK_AUDIO_FRAC_3_SRC, "clk_audio_frac_3_src", gpll_cpll_aupll_24m_p, 0,
+ 			RK3576_CLKSEL_CON(19), 0, 2, MFLAGS),
+ 	COMPOSITE_FRAC(CLK_AUDIO_FRAC_3, "clk_audio_frac_3", "clk_audio_frac_3_src", 0,
+-			RK3576_CLKSEL_CON(18), 0,
++			RK3576_CLKSEL_CON(18), CLK_FRAC_DIVIDER_NO_LIMIT,
+ 			RK3576_CLKGATE_CON(1), 13, GFLAGS),
+ 	MUX(0, "clk_uart_frac_0_src", gpll_cpll_aupll_24m_p, 0,
+ 			RK3576_CLKSEL_CON(22), 0, 2, MFLAGS),

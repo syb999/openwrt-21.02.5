@@ -141,7 +141,7 @@ define Device/rockchip_rk3576_test1
     kmod-brcmfmac kmod-mac80211 kmod-cfg80211 wpad-basic-openssl iw kmod-bluetooth \
     kmod-rk-vcodec librga rockchip-mpp \
     kmod-sound-soc-core kmod-sound-soc-es8328 kmod-sound-soc-simple-card \
-    kmod-sound-soc-rockchip-sai \
+    kmod-sound-soc-rockchip-sai kmod-sound-soc-rockchip-multicodecs \
     kmod-cryptodev kmod-dm lvm2 \
     kmod-ata-ahci-dwc \
     kmod-usb-net-qmi-wwan kmod-usb-net-cdc-mbim kmod-usb-serial-option \

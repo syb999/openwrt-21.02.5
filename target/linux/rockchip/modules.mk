@@ -230,3 +230,19 @@ define KernelPackage/sound-soc-rockchip-sai/description
 endef
 
 $(eval $(call KernelPackage,sound-soc-rockchip-sai))
+
+define KernelPackage/sound-soc-rockchip-multicodecs
+  SUBMENU:=Other modules
+  TITLE:=Rockchip multicodecs sound card (RK3576)
+  DEPENDS:=@TARGET_rockchip +kmod-sound-soc-core +kmod-sound-soc-rockchip-sai
+  KCONFIG:=CONFIG_SND_SOC_ROCKCHIP_MULTICODECS
+  FILES:=$(LINUX_DIR)/sound/soc/rockchip/snd-soc-rockchip-multicodecs.ko
+  AUTOLOAD:=$(call AutoLoad,66,snd-soc-rockchip-multicodecs)
+endef
+
+define KernelPackage/sound-soc-rockchip-multicodecs/description
+ Rockchip multicodecs card for RK3576 (ES8388): 支持 rockchip,mclk-rate-map
+ 按采样率映射绝对 mclk、spk-con-gpio 功放控制。
+endef
+
+$(eval $(call KernelPackage,sound-soc-rockchip-multicodecs))

@@ -1,0 +1,22 @@
+--- a/sound/soc/rockchip/Kconfig
++++ b/sound/soc/rockchip/Kconfig
+@@ -94,3 +94,11 @@
+ 	select SND_SOC_GENERIC_DMAENGINE_PCM
+ 	help
+ 	  Say Y or M if you want to add support for the Rockchip SAI controller.
++
++config SND_SOC_ROCKCHIP_MULTICODECS
++	tristate "Rockchip multicodecs card support"
++	depends on SND_SOC_ROCKCHIP && OF
++	help
++	  Rockchip multi-codec sound card (rk3576/rk3588 ES8388 等)。
++	  支持 rockchip,mclk-fs-map（按采样率给不同 mclk 倍数）、
++	  spk-con-gpio / hp-det-gpio、上下电时序。
+--- a/sound/soc/rockchip/Makefile
++++ b/sound/soc/rockchip/Makefile
+@@ -23,3 +23,5 @@
+ 
+ snd-soc-rockchip-sai-objs := rockchip_sai.o rockchip_utils.o
+ obj-$(CONFIG_SND_SOC_ROCKCHIP_SAI) += snd-soc-rockchip-sai.o
++snd-soc-rockchip-multicodecs-objs := rockchip_multicodecs.o
++obj-$(CONFIG_SND_SOC_ROCKCHIP_MULTICODECS) += snd-soc-rockchip-multicodecs.o

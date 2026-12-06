@@ -1,0 +1,20 @@
+--- a/drivers/clk/rockchip/clk.c
++++ b/drivers/clk/rockchip/clk.c
+@@ -239,8 +239,17 @@
+ 	div->reg = base + muxdiv_offset;
+ 	div->mshift = 16;
+ 	div->mwidth = 16;
++	/*
++	 * 必须把 mmask/nmask 算出来：clk_fd_set_rate() 用它们清旧值、
++	 * clk_fd_recalc_rate() 用它们读回 m/n。这里手工填结构体时漏了这两行，
++	 * 导致 frac 的 set_rate 返回成功但寄存器里的 m/n 永远读成 0，
++	 * 频率设不动（mclk 一直卡在父时钟/整数分频）。
++	 * 上游 6.1 的 rockchip_clk_register_frac_branch() 里就是有这两行的。
++	 */
++	div->mmask = GENMASK(div->mwidth - 1, 0) << div->mshift;
+ 	div->nshift = 0;
+ 	div->nwidth = 16;
++	div->nmask = GENMASK(div->nwidth - 1, 0) << div->nshift;
+ 	div->lock = lock;
+ 	div->approximation = rockchip_fractional_approximation;
+ 	div_ops = &clk_fractional_divider_ops;

@@ -490,7 +490,11 @@
 	status = "okay";
 
 	es8388: codec@10 {
-		compatible = "everest,es8323";
+		/* ★ 板上的芯片是 ES8388，不是 ES8323。
+		 * es8328-i2c.c 里这两个 compatible 走不同的 mux/寄存器配置，
+		 * 用 es8323 模式驱动 ES8388 会把输出选择器配错（实测：数字链路全对但没模拟输出）。
+		 * 原厂和主线都是 "everest,es8388" 在前。 */
+		compatible = "everest,es8388", "everest,es8328";
 		reg = <0x10>;
 		#sound-dai-cells = <0>;
 		/* simple-card 在声卡 INIT 时就用 clk_get_rate(mclk) 的值调 set_sysclk()，
@@ -502,10 +506,20 @@
 		 * 而 SAI 侧的 mclk 由驱动（patch 463）按采样率族切到分数分频时钟并设成同一频率，
 		 * 两边就一致了（48k→12.288M，44.1k→11.2896M）。
 		 */
+		/* 按主线 rk3576-evb1-v10.dts 的接法：mclk 直接用 SAI 输出到 IO 的那个真实时钟，
+		 * 而不是 fixed-clock 假时钟。codec 拿它做 master 产生 BCLK/LRCK。 */
+		/* simple-card 在卡初始化时用 clk_get_rate(mclk) 调 set_sysclk，
+		 * es8328 只认 11.2896/12.288MHz 这类精确值；而 618 那个 GATE_GRF
+		 * 时钟没有 CLK_SET_RATE_PARENT，改不动频率（实测开机恒为 12.000MHz）
+		 * ⇒ 这里仍用 fixed 12.288MHz，只为让 INIT 通过。
+		 * 真正的 MCLK 输出由 SAI 侧使能 618（见 &sai1 的 mclkout）。 */
 		clocks = <&codec_mclk>;
 		assigned-clocks = <&codec_mclk>;
 		assigned-clock-rates = <12288000>;
 		clock-names = "mclk";
+		/* MCLK 引脚归 codec 管（它要输出 MCLK 给 codec 做 master 的参考） */
+		pinctrl-names = "default";
+		pinctrl-0 = <&sai1m0_mclk>;
 		status = "okay";
 	};
 };
@@ -515,18 +529,17 @@
 	 * 不写这个属性数据不会出现在 sdo2 上，codec 只能听到杂音。 */
 	rockchip,sai-tx-route = <2 1 0 3>;
 
-	/* mclk 要走 "AUPLL ×64 -> ... -> 整数分频 /64" 才能精确出 12.288MHz(48k)
-	 * 和 11.2896MHz(44.1k)。驱动（patch 463）里按采样率把 AUPLL 设成 freq×64，
-	 * 并把 FRAC 那条链的 mux 指到 AUPLL、分频比设 1。
-	 * 分数分频器这条路在这版 clk 驱动上设不动（会退化成 /97 = 12.247MHz）。 */
+	/* mclkout = CLK_SAI1_MCLKOUT_TO_IO(618, CRU 的 GATE_GRF)：
+	 * 使能它才会写 GRF 0x26046400 的 bit1，MCLK 才真正输出到引脚；
+	 * 驱动在 start/stop 里显式开/关它。 */
 	clocks = <&cru MCLK_SAI1_8CH>, <&cru HCLK_SAI1_8CH>,
-		 <&cru MCLK_SAI1_8CH_SRC>,
-		 <&cru CLK_AUDIO_FRAC_0>, <&cru CLK_AUDIO_FRAC_1>;
-	clock-names = "mclk", "hclk", "mclk_src", "mclk_frac0", "mclk_frac1";
+		 <&cru CLK_SAI1_MCLKOUT_TO_IO>,
+		 <&cru MCLK_SAI1_8CH_SRC>, <&cru CLK_AUDIO_FRAC_1>;
+	clock-names = "mclk", "hclk", "mclkout", "mclk_src", "mclk_frac";
 
 	pinctrl-names = "default";
-	pinctrl-0 = <&sai1m0_mclk &sai1m0_lrck &sai1m0_sclk
-		     &sai1m0_sdi0 &sai1m0_sdo2>;
+	/* 去掉 mclk：它归 codec 节点（厂商做法），否则两个节点抢同一个脚 */
+	pinctrl-0 = <&sai1m0_lrck &sai1m0_sclk &sai1m0_sdi0 &sai1m0_sdo2>;
 	status = "okay";
 };
 
@@ -538,30 +551,35 @@
 		clock-frequency = <12288000>;
 	};
 
-	/* TPA3113D2 功放使能，一直开着（没有做耳机检测切换） */
-	vcc_speaker_amp: regulator-speaker-amp {
-		compatible = "regulator-fixed";
-		regulator-name = "speaker_amp";
-		gpio = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
-		enable-active-high;
-		regulator-always-on;
-		regulator-boot-on;
-	};
+	/* 注意：TPA3113D2 功放使能（gpio2_C6）现在由 multicodecs 卡的
+	 * spk-con-gpio 管理，不能再在这里建 regulator-fixed —— 同一个 GPIO
+	 * 被两处申请会让声卡 probe 返回 -EBUSY（踩过）。 */
 
-	es8388_sound: sound {
-		compatible = "simple-audio-card";
-		simple-audio-card,name = "es8388";
-		simple-audio-card,format = "i2s";
-		simple-audio-card,mclk-fs = <256>;
+	es8388_sound: es8388-sound {
+		compatible = "rockchip,multicodecs-card";
+		rockchip,card-name = "rk3576-es8388";
+		spk-con-gpio = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
+		rockchip,format = "i2s";
+		rockchip,mclk-fs = <256>;
+		rockchip,cpu = <&sai1>;
+		rockchip,codec = <&es8388>;
+		rockchip,audio-routing =
+			"Headphone", "LOUT1",
+			"Headphone", "ROUT1",
+			"Speaker", "LOUT2",
+			"Speaker", "ROUT2";
+		/*
+		 * ★ 关键：es8328 只认 11.2896/22.5792/12.288/24.576 MHz 这四个 mclk，
+		 * 而 simple-card 的 mclk-fs 是固定倍数，22.05k/8k 这类算出来不在白名单里。
+		 * multicodecs 支持按采样率直接映射绝对 mclk 值，两边（CPU 和 codec）
+		 * 都拿到同一个合法值，所以全采样率都能工作。
+		 */
+		rockchip,mclk-rate-map =
+			<8000 12288000>, <11025 11289600>, <16000 12288000>,
+			<22050 11289600>, <32000 12288000>, <44100 11289600>,
+			<48000 12288000>, <64000 12288000>, <88200 11289600>,
+			<96000 12288000>, <176400 11289600>, <192000 12288000>;
 		status = "okay";
-
-		simple-audio-card,cpu {
-			sound-dai = <&sai1>;
-		};
-
-		simple-audio-card,codec {
-			sound-dai = <&es8388>;
-		};
 	};
 };
 

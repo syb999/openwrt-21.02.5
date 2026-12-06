@@ -70,6 +70,13 @@ struct rk_sai_dev {
 	struct device *dev;
 	struct clk *hclk;
 	struct clk *mclk;
+	/* rk3576: 输出到 codec 的 MCLK 还经过一道 GRF 门（clk_sai1_mclkout_to_io）。
+	 * 不显式打开的话 codec 一颗时钟都收不到 —— 板级实测该门 enable 一直是 0。 */
+	struct clk *mclkout;
+	/* 上游分数分频时钟（CLK_AUDIO_FRAC_x）。SAI 的 mux 选它之后，
+	 * 需要直接给它设频率，否则分频比停在 1，mclk 由 SRC 的整数分频器凑。 */
+	struct clk *mclk_frac;
+	struct clk *mclk_src;
 	struct clk *mclk_root;
 	struct regmap *regmap;
 	struct reset_control *rst_h;
@@ -460,6 +467,11 @@ static void rockchip_sai_xfer_stop(struct rk_sai_dev *sai, int stream)
 
 static void rockchip_sai_start(struct rk_sai_dev *sai, int stream)
 {
+	/* 先把 MCLK 送到 codec，再启动流 */
+	if (sai->mclkout)
+		clk_prepare_enable(sai->mclkout);
+
+
 	rockchip_sai_fifo_level_wdt(sai, stream, 1);
 	rockchip_sai_dma_ctrl(sai, stream, 1);
 	rockchip_sai_xfer_start(sai, stream);
@@ -470,6 +482,10 @@ static void rockchip_sai_stop(struct rk_sai_dev *sai, int stream)
 	rockchip_sai_fifo_level_wdt(sai, stream, 0);
 	rockchip_sai_dma_ctrl(sai, stream, 0);
 	rockchip_sai_xfer_stop(sai, stream);
+	/* 流停了再关 MCLK 门 */
+	if (sai->mclkout)
+		clk_disable_unprepare(sai->mclkout);
+
 }
 
 static void rockchip_sai_fmt_create(struct rk_sai_dev *sai, unsigned int fmt)
@@ -543,14 +559,22 @@ static int rockchip_sai_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 
 	pm_runtime_get_sync(dai->dev);
 	mask = SAI_CKR_MSS_MASK;
+	/*
+	 * ★ 主从映射按 ASoC 标准（厂商原版这里是反的，他们自家 multicodecs-card
+	 *   传 fmt 的方向也相反，所以那边能工作；换成标准 simple-audio-card 后就暴露了）：
+	 *   CBM_CFM = codec 提供 bit/frame 时钟 ⇒ 本 CPU DAI 是从
+	 *   CBS_CFS = codec 从、CPU 主        ⇒ SAI 自己产生 BCLK/LRCK
+	 * 实测：映射反了时 SAI_CKR 的 MSS 位一直是 1(SLAVE)，
+	 *       FIFO 里有 DMA 灌进来的数据却移位不出去，播放表现就是 EIO。
+	 */
 	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
 	case SND_SOC_DAIFMT_CBM_CFM:
-		val = SAI_CKR_MSS_MASTER;
-		sai->is_master_mode = true;
-		break;
-	case SND_SOC_DAIFMT_CBS_CFS:
 		val = SAI_CKR_MSS_SLAVE;
 		sai->is_master_mode = false;
+		break;
+	case SND_SOC_DAIFMT_CBS_CFS:
+		val = SAI_CKR_MSS_MASTER;
+		sai->is_master_mode = true;
 		break;
 	default:
 		ret = -EINVAL;
@@ -1089,6 +1113,31 @@ static int rockchip_sai_set_sysclk(struct snd_soc_dai *dai, int clk_id,
 	if (ret) {
 		dev_err(sai->dev, "Failed to init mclk_root rate %d\n", ret);
 		return ret;
+	}
+
+	if (sai->mclk_frac) {
+		/* 把 SAI 的 mux 切到分数分频时钟，并直接给它设频率 */
+		int pret = clk_set_parent(sai->mclk_src, sai->mclk_frac);
+		int rret = clk_set_rate(sai->mclk_frac, freq);
+
+	}
+
+	/*
+	 * 让 mclk 走分数分频时钟：mclk_src 的 mux 切到 frac，并直接给 frac 设频率。
+	 * 这样 44.1k(11.2896M)/48k(12.288M)/22.05k(5.6448M) 都能精确，
+	 * 而不是落到 xin24m/2 = 12.000MHz 那种近似值。
+	 * （底层 frac 驱动的 mmask/nmask bug 已由 patches-5.4/465 修好，
+	 *   否则 clk_set_rate 会"返回成功但无效"。）
+	 */
+	if (sai->mclk_src && sai->mclk_frac) {
+		int pret;
+
+		pret = clk_set_parent(sai->mclk_src, sai->mclk_frac);
+		if (pret)
+			dev_warn(sai->dev, "set mclk parent failed: %d\n", pret);
+		pret = clk_set_rate(sai->mclk_frac, freq);
+		if (pret)
+			dev_warn(sai->dev, "set frac rate %u failed: %d\n", freq, pret);
 	}
 
 	if (!sai->no_set_mclk) {
@@ -2232,6 +2281,10 @@ static int rockchip_sai_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to get mclk\n");
 		return PTR_ERR(sai->mclk);
 	}
+
+	sai->mclkout = devm_clk_get_optional(&pdev->dev, "mclkout");
+	sai->mclk_frac = devm_clk_get_optional(&pdev->dev, "mclk_frac");
+	sai->mclk_src = devm_clk_get_optional(&pdev->dev, "mclk_src");
 
 	sai->hclk = devm_clk_get(&pdev->dev, "hclk");
 	if (IS_ERR(sai->hclk)) {
