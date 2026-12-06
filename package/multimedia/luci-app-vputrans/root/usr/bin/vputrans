@@ -394,6 +394,67 @@ decide_pipeline() { # $1=codec $2=pix_fmt ; sets P_MODE P_DEC P_REASON P_REASON_
 	#   (3 whole cores) => always prefer the hardware decoder when one exists.
 	# 10-bit / 4:2:2 / 4:4:4 sources stay on the software path: the VPU only
 	# takes 4:2:0.
+	#
+	# AV1 needs two checks, because unlike h264/hevc the ffmpeg wrapper exists on
+	# every SoC but the hardware block behind it does not:
+	#  1) does this SoC have an AV1 decoder at all?  Only RK3588 / RK3576 /
+	#     RK353[89] / RK3572 do (that list is vendor MPP's own capability table,
+	#     mpp/soc.cmake "/ o sal/mpp_soc.c"); RK3566/3568/3528/3562 have no AV1
+	#     block, and asking av1_rkmpp there just fails to create the decoder.
+	#  2) ffprobe in this build can never report AV1's pixel format (the native
+	#     "av1" decoder is a hwaccel-only stub -> "pix_fmt=unknown"), so a 4:4:4
+	#     stream cannot be recognised before decoding; MPP rejects it, so that
+	#     case has to go software as well.
+	# Software AV1 = libdav1d (the native decoder cannot do it without hwaccel).
+	soc_av1_capable() {
+		[ -r /proc/device-tree/compatible ] || return 1
+		_soc=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null |
+			sed -n 's/^rockchip,\(rk[0-9a-z]*\)$/\1/p' | head -n 1)
+		[ -n "$_soc" ] || _soc=$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null |
+			sed -n 's/^rockchip,\(rk[0-9][0-9a-z]*\)-.*/\1/p' | head -n 1)
+		case "$_soc" in
+			rk3576|rk3588|rk3588s|rk3538|rk3539|rk3572) return 0 ;;
+			*) return 1 ;;
+		esac
+	}
+
+	ffmpeg_has_dec() { # $1 = decoder name, e.g. libdav1d
+		"$FFMPEG_HW" -hide_banner -decoders 2>/dev/null | grep -q " $1 "
+	}
+
+	av1_soft() { # $1 = why: soc | pix ; $2 = pixel format (pix only)
+		if ffmpeg_has_dec libdav1d; then
+			P_MODE="sw"; P_DEC="libdav1d"
+			if [ "$1" = "soc" ]; then
+				P_REASON='This SoC has no AV1 hardware decoder: decoding in software (%s)'
+			else
+				P_REASON='Source pixel format is %s (the VPU only decodes 4:2:0), switching to software decode'
+				P_REASON_ARGS=$(tjoin "$2")
+			fi
+			[ "$1" = "soc" ] && P_REASON_ARGS=$(tjoin "libdav1d")
+		else
+			P_MODE="sw"; P_DEC=""
+			P_REASON='This firmware has no software AV1 decoder, and this SoC has no AV1 hardware decoder'
+			P_REASON_ARGS=""
+		fi
+	}
+
+	av1_case() { # $1 = pixel format
+		case "$1" in
+			yuv420p|yuvj420p|unknown|'')
+				if soc_av1_capable && ffmpeg_has_dec av1_rkmpp; then
+					P_MODE="hw"; P_DEC="av1_rkmpp"
+					P_REASON='Source is AV1: hardware decoding available (av1_rkmpp)'
+					P_REASON_ARGS=""
+				else
+					av1_soft soc
+				fi
+				;;
+			*)
+				av1_soft pix "$1"
+				;;
+		esac
+	}
 	case "$1" in
 		h264|hevc|vp8|vp9)
 			case "$2" in
@@ -408,6 +469,9 @@ decide_pipeline() { # $1=codec $2=pix_fmt ; sets P_MODE P_DEC P_REASON P_REASON_
 					P_REASON_ARGS=$(tjoin "$2")
 					;;
 			esac
+			;;
+		av1)
+			av1_case "$2"
 			;;
 		*)
 			P_MODE="sw"; P_DEC=""
@@ -1357,7 +1421,10 @@ do_worker() {
 	[ -n "$extra" ] && set -- "$@" $extra
 	[ -n "$RSIN" ] && set -- "$@" $RSIN
 	[ -n "$ssopt" ] && set -- "$@" $ssopt
-	if [ "$mode" = "hw" ] && [ -n "$dec" ]; then
+	# -c:v is applied on the software path too when a specific decoder was
+	# chosen (AV1 on SoCs without an AV1 block has to use libdav1d; letting
+	# ffmpeg pick by itself would select the hwaccel-only native "av1" stub)
+	if [ -n "$dec" ]; then
 		set -- "$@" -c:v "$dec"
 	fi
 	set -- "$@" -i "$in"
@@ -2017,7 +2084,7 @@ clu_encode() { # <in> <out> <prog> <ss> <dur> <quality> <qp> <br> <enc> <res> <s
 	# clone the network input options of the normal path for URL slices
 	case "$cin" in *://*) set -- "$@" $(net_in_opts "$(proto_of "$cin")") ;; esac
 	[ -n "$cssin" ] && set -- "$@" $cssin
-	[ "$cmode" = "hw" ] && [ -n "$cdec" ] && set -- "$@" -c:v "$cdec"
+	[ -n "$cdec" ] && set -- "$@" -c:v "$cdec"
 	set -- "$@" -i "$cin"
 	[ -n "$cssout" ] && set -- "$@" $cssout
 	set -- "$@" -c:v "$E"

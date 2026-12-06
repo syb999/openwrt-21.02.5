@@ -138,6 +138,7 @@ define Device/rockchip_rk3576_test1
     ntfs-3g kmod-fuse \
     kmod-usb-storage kmod-usb-storage-uas kmod-usb-storage-extras \
     kmod-usb-net-rtl8152 kmod-usb-net-cdc-ether kmod-usb-net-asix \
+    kmod-usb-net-asix-ax88179 \
     kmod-brcmfmac kmod-mac80211 kmod-cfg80211 wpad-basic-openssl iw kmod-bluetooth \
     kmod-rk-vcodec librga rockchip-mpp \
     kmod-sound-soc-core kmod-sound-soc-es8328 kmod-sound-soc-simple-card \

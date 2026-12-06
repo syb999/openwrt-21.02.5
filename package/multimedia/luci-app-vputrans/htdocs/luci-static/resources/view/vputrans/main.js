@@ -180,7 +180,7 @@ function stateText(s) {
  * the output encoder are different things - mixing them up is the classic
  * "H.265 does not work" misunderstanding).
  * H.264/H.265 are the hardware encoders on RK3566 (the SoC has no VP8/VP9
- * encoder), while H.264/HEVC/VP8/VP9 sources are all decoded by the VPU. */
+ * encoder), while H.264/HEVC/VP8/VP9/AV1 sources are all decoded by the VPU. */
 function encName(v) { return (v === 'hevc') ? 'hevc_rkmpp' : 'h264_rkmpp'; }
 function encLabel(v) { return (v === 'hevc') ? 'H.265 (hevc_rkmpp)' : 'H.264 (h264_rkmpp)'; }
 /* pipeline description, e.g. "HW decode -> HW encode hevc_rkmpp (zero copy)".
@@ -264,7 +264,7 @@ return view.extend({
 		]);
 		/* hardware-only by design - say so, so nobody looks for VP8/VP9 output */
 		var encHint = E('div', { 'class': 'vpu-dim', 'style': 'margin-top:4px' },
-			[ _('Sources are hardware-decoded (H.264/HEVC/VP8/VP9) and encoded by the H.264/H.265 hardware encoder - the output codecs are the only two this SoC encodes in hardware') ]);
+			[ _('Sources are hardware-decoded (H.264/HEVC/VP8/VP9/AV1) and encoded by the H.264/H.265 hardware encoder - the output codecs are the only two this SoC encodes in hardware') ]);
 		var resSel = E('select', selectOpts(), [
 			E('option', { value: 'source' }, [ _('Source size (no scaling)') ]),
 			E('option', { value: '240p' }, [ '240p' ]),
