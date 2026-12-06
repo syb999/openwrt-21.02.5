@@ -241,8 +241,23 @@ define KernelPackage/sound-soc-rockchip-multicodecs
 endef
 
 define KernelPackage/sound-soc-rockchip-multicodecs/description
- Rockchip multicodecs card for RK3576 (ES8388): 支持 rockchip,mclk-rate-map
- 按采样率映射绝对 mclk、spk-con-gpio 功放控制。
+ Rockchip multicodecs card for RK3576 (ES8388)
 endef
 
 $(eval $(call KernelPackage,sound-soc-rockchip-multicodecs))
+
+define KernelPackage/crypto-rockchip-v4
+  SUBMENU:=Other modules
+  TITLE:=Rockchip hardware crypto engine (v3/v4, RK3576)
+  DEPENDS:=@TARGET_rockchip
+  KCONFIG:=CONFIG_CRYPTO_DEV_ROCKCHIP_V3
+  FILES:=$(LINUX_DIR)/drivers/crypto/rockchip/rkcrypto/rk_crypto_v4.ko
+  AUTOLOAD:=$(call AutoLoad,09,rk_crypto_v4)
+endef
+
+define KernelPackage/crypto-rockchip-v4/description
+ Rockchip crypto v3/v4 engine (rk3576): AES/SM4/DES skcipher, SHA/MD5/SM3,
+ RSA/ECC/SM2
+endef
+
+$(eval $(call KernelPackage,crypto-rockchip-v4))

@@ -21,8 +21,27 @@
 
 #include <linux/extcon-provider.h>
 #include <linux/gpio.h>
+/*
+ * 这个板子没有用 ADC 做耳机/挂钩检测（DT 里没有 io-channels），
+ * 所以 IIO 是可选的：关掉时给一套桩函数，运行时 adc 拿到 -ENODEV，
+ * 走的就是驱动里"Has no ADC channel"的分支，功能不受影响。
+ * 这样整个驱动就不依赖 CONFIG_IIO，可以做成独立的 kmod 包。
+ */
+#if IS_ENABLED(CONFIG_IIO)
 #include <linux/iio/consumer.h>
 #include <linux/iio/iio.h>
+#else
+struct iio_channel;
+static inline int iio_read_channel_processed(struct iio_channel *ch, int *val)
+{
+	return -ENODEV;
+}
+static inline struct iio_channel *devm_iio_channel_get(struct device *dev,
+						       const char *name)
+{
+	return ERR_PTR(-ENODEV);
+}
+#endif
 #include <linux/input.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
@@ -737,8 +756,10 @@ static int rk_multicodecs_probe_keys(struct platform_device *pdev,
 	if (IS_ERR_OR_NULL(pdev))
 		return -EINVAL;
 
+#if IS_ENABLED(CONFIG_IIO)
 	if (mc_data->adc->channel->type != IIO_VOLTAGE)
 		return -EINVAL;
+#endif
 
 	if (device_property_read_u32(&pdev->dev, "keyup-threshold-microvolt",
 	    &mc_data->keyup_voltage)) {

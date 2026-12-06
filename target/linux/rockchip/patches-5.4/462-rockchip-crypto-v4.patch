@@ -1,15 +1,14 @@
 diff -ruN a/drivers/crypto/Kconfig b/drivers/crypto/Kconfig
 --- a/drivers/crypto/Kconfig	2026-12-05 10:28:56.402568297 +0800
 +++ b/drivers/crypto/Kconfig	2026-12-05 10:28:56.422569243 +0800
-@@ -700,6 +700,29 @@
+@@ -700,6 +700,28 @@
  	  This driver interfaces with the hardware crypto accelerator.
  	  Supporting cbc/ecb chainmode, and aes/des/des3_ede cipher mode.
  
 +
 +config CRYPTO_DEV_ROCKCHIP_V3
-+	bool "Rockchip crypto v3/v4 (RK3506/RK3528/RK3562/RK3576)"
-+	depends on CRYPTO_DEV_ROCKCHIP
-+	default y
++	tristate "Rockchip crypto v3/v4 (RK3506/RK3528/RK3562/RK3576)"
++	depends on ARCH_ROCKCHIP
 +	select CRYPTO_SKCIPHER
 +	select CRYPTO_AHASH
 +	select CRYPTO_AKCIPHER2

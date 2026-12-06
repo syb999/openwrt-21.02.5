@@ -1,0 +1,11 @@
+--- a/drivers/crypto/Makefile
++++ b/drivers/crypto/Makefile
+@@ -36,6 +36,8 @@
+ obj-$(CONFIG_CRYPTO_DEV_QCE) += qce/
+ obj-$(CONFIG_CRYPTO_DEV_QCOM_RNG) += qcom-rng.o
+ obj-$(CONFIG_CRYPTO_DEV_ROCKCHIP) += rockchip/
++# rk3576/rk3588 crypto v3/v4 独立模块，不依赖老符号 CRYPTO_DEV_ROCKCHIP
++obj-$(CONFIG_CRYPTO_DEV_ROCKCHIP_V3) += rockchip/
+ obj-$(CONFIG_CRYPTO_DEV_S5P) += s5p-sss.o
+ obj-$(CONFIG_CRYPTO_DEV_SAHARA) += sahara.o
+ obj-$(CONFIG_ARCH_STM32) += stm32/
