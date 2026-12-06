@@ -1,0 +1,14 @@
+--- a/sound/soc/codecs/es8328.c
++++ b/sound/soc/codecs/es8328.c
+@@ -809,6 +809,11 @@
+ 	snd_soc_component_write(component, ES8328_LOUT2VOL, 0x18);
+ 	snd_soc_component_write(component, ES8328_ROUT2VOL, 0x18);
+ 
++	/* DAC digital volume (the "PCM" control) also comes up at 0 = -96 dB; set
++	 * it to -6 dB so playback is audible out of the box. */
++	snd_soc_component_write(component, ES8328_LDACVOL, 0xb4);
++	snd_soc_component_write(component, ES8328_RDACVOL, 0xb4);
++
+ 	return 0;
+ 
+ clk_fail:

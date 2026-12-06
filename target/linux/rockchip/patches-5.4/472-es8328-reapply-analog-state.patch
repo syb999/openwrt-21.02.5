@@ -1,0 +1,102 @@
+--- a/sound/soc/codecs/es8328.c
++++ b/sound/soc/codecs/es8328.c
+@@ -79,6 +79,9 @@
+ struct es8328_priv {
+ 	struct regmap *regmap;
+ 	struct clk *clk;
++	struct snd_soc_component *component;
++	struct delayed_work resync_work;
++	int resync_left;
+ 	int playback_fs;
+ 	bool deemph;
+ 	int mclkdiv2;
+@@ -692,12 +695,68 @@
+ 	return 0;
+ }
+ 
++static void es8328_resync_work(struct work_struct *work)
++{
++	struct es8328_priv *es8328 =
++		container_of(work, struct es8328_priv, resync_work.work);
++	struct snd_soc_component *component;
++
++	component = es8328->component;
++	if (!component)
++		return;
++
++	/*
++	 * DAPM powers the codec at stream start but drops it again about one
++	 * second later (the card re-runs DAPM), which leaves the ES8388 with
++	 * CHIPPOWER=0 / DAC->mixer disconnected and playback silent.  Re-apply
++	 * the exact register values that were verified to give audio, after
++	 * that re-run.
++	 */
++	snd_soc_component_write(component, ES8328_CHIPPOWER, 0x55);
++	snd_soc_component_write(component, ES8328_DACPOWER, 0xfc);
++	snd_soc_component_write(component, ES8328_DACCONTROL17, 0xa0);
++	snd_soc_component_write(component, ES8328_DACCONTROL20, 0xa0);
++	snd_soc_component_write(component, ES8328_LDACVOL, 0xb4);
++	snd_soc_component_write(component, ES8328_RDACVOL, 0xb4);
++	snd_soc_component_write(component, ES8328_LOUT1VOL, 0x18);
++	snd_soc_component_write(component, ES8328_ROUT1VOL, 0x18);
++	snd_soc_component_write(component, ES8328_LOUT2VOL, 0x18);
++	snd_soc_component_write(component, ES8328_ROUT2VOL, 0x18);
++
++	if (--es8328->resync_left > 0)
++		schedule_delayed_work(&es8328->resync_work,
++				      msecs_to_jiffies(700));
++}
++
++static int es8328_trigger(struct snd_pcm_substream *substream, int cmd,
++			  struct snd_soc_dai *dai)
++{
++	struct es8328_priv *es8328 = snd_soc_component_get_drvdata(dai->component);
++
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++	case SNDRV_PCM_TRIGGER_RESUME:
++	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		es8328->resync_left = 3;
++		schedule_delayed_work(&es8328->resync_work,
++				      msecs_to_jiffies(1500));
++		break;
++	case SNDRV_PCM_TRIGGER_STOP:
++	case SNDRV_PCM_TRIGGER_SUSPEND:
++	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
++		cancel_delayed_work(&es8328->resync_work);
++		break;
++	}
++	return 0;
++}
++
+ static const struct snd_soc_dai_ops es8328_dai_ops = {
+ 	.startup	= es8328_startup,
+ 	.hw_params	= es8328_hw_params,
+ 	.digital_mute	= es8328_mute,
+ 	.set_sysclk	= es8328_set_sysclk,
+ 	.set_fmt	= es8328_set_dai_fmt,
++	.trigger	= es8328_trigger,
+ };
+ 
+ static struct snd_soc_dai_driver es8328_dai = {
+@@ -802,6 +861,20 @@
+ 	snd_soc_component_write(component, ES8328_LDACVOL, 0xb4);
+ 	snd_soc_component_write(component, ES8328_RDACVOL, 0xb4);
+ 
++	/* Output stages also come up muted (0); -12 dB default for both outputs. */
++	snd_soc_component_write(component, ES8328_LOUT1VOL, 0x18);
++	snd_soc_component_write(component, ES8328_ROUT1VOL, 0x18);
++	snd_soc_component_write(component, ES8328_LOUT2VOL, 0x18);
++	snd_soc_component_write(component, ES8328_ROUT2VOL, 0x18);
++
++	/* DAC digital volume (the "PCM" control) also comes up at 0 = -96 dB; set
++	 * it to -6 dB so playback is audible out of the box. */
++	snd_soc_component_write(component, ES8328_LDACVOL, 0xb4);
++	snd_soc_component_write(component, ES8328_RDACVOL, 0xb4);
++
++	es8328->component = component;
++	INIT_DELAYED_WORK(&es8328->resync_work, es8328_resync_work);
++
+ 	return 0;
+ 
+ clk_fail:

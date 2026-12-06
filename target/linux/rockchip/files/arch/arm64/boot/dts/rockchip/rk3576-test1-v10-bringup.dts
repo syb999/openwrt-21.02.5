@@ -551,16 +551,20 @@
 		clock-frequency = <12288000>;
 	};
 
-	/* 注意：TPA3113D2 功放使能（gpio2_C6）现在由 multicodecs 卡的
+	/* 注意：TPA3113D2 功放使能（gpio2_C6）由 multicodecs 卡的
 	 * spk-con-gpio 管理，不能再在这里建 regulator-fixed —— 同一个 GPIO
 	 * 被两处申请会让声卡 probe 返回 -EBUSY（踩过）。 */
 
 	es8388_sound: es8388-sound {
 		compatible = "rockchip,multicodecs-card";
 		rockchip,card-name = "rk3576-es8388";
-		spk-con-gpio = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
 		rockchip,format = "i2s";
 		rockchip,mclk-fs = <256>;
+		/* codec 当主（和 12-04 那版 simple-card 一致）：es8388 用固定 12.288M
+		 * MCLK 自己产生 BCLK/LRCK，SAI 当从。主从反过来时 codec 收不到有效时钟，
+		 * 寄存器看着全对但没有任何声音。 */
+		rockchip,bitclock-master = <&es8388>;
+		rockchip,frame-master = <&es8388>;
 		rockchip,cpu = <&sai1>;
 		rockchip,codec = <&es8388>;
 		rockchip,audio-routing =
@@ -568,12 +572,6 @@
 			"Headphone", "ROUT1",
 			"Speaker", "LOUT2",
 			"Speaker", "ROUT2";
-		/*
-		 * ★ 关键：es8328 只认 11.2896/22.5792/12.288/24.576 MHz 这四个 mclk，
-		 * 而 simple-card 的 mclk-fs 是固定倍数，22.05k/8k 这类算出来不在白名单里。
-		 * multicodecs 支持按采样率直接映射绝对 mclk 值，两边（CPU 和 codec）
-		 * 都拿到同一个合法值，所以全采样率都能工作。
-		 */
 		rockchip,mclk-rate-map =
 			<8000 12288000>, <11025 11289600>, <16000 12288000>,
 			<22050 11289600>, <32000 12288000>, <44100 11289600>,
@@ -593,6 +591,12 @@
  * 若模块上电时序要求"先复位再释放"，再改成 gpio-reset 或加延时。
  */
 &gpio2 {
+	speaker-amp-hog {
+		gpio-hog;
+		gpios = <RK_PC6 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "speaker-amp";
+	};
 	lte-power-en-hog {
 		gpio-hog;
 		gpios = <RK_PA7 GPIO_ACTIVE_HIGH>;
