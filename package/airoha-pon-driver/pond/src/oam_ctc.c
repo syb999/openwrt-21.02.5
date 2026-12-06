@@ -657,7 +657,18 @@ static int get_value(const struct ctc_session *s, uint8_t branch, uint16_t leaf,
 	case LEAF_VLAN:
 		if (!object || object->leaf != OBJECT_LEAF_PORT)
 			return BAD_PARAMETERS;
-		/* The HGU reports transparent mode and publishes Set rules for netifd. */
+		/*
+		 * Mirror what the OLT provisioned instead of a fixed transparent
+		 * mode: answering 0 for an object the OLT set to tagged made the two
+		 * sides disagree whenever the OLT re-read the attribute.
+		 */
+		if (s->has_vlan && s->vlan.raw_len) {
+			if (s->vlan.raw_len > out_cap)
+				return BAD_PARAMETERS;
+			memcpy(out, s->vlan.raw, s->vlan.raw_len);
+			*out_len = s->vlan.raw_len;
+			return 0;
+		}
 		if (out_cap < 1)
 			return BAD_PARAMETERS;
 		out[0] = 0;

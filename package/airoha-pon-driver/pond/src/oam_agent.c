@@ -20,6 +20,8 @@
 
 #define RECEIVE_BUFFER_LEN 2048
 #define SEND_BUFFER_LEN 2048
+/* 802.3ah: each OAM client emits its own Information PDU about once a second. */
+#define OAM_INFORMATION_INTERVAL_MS 1000
 
 /* Read the parent interface hardware address (the OAM source MAC). */
 static int parent_interface_mac(const char *interface, uint8_t mac[6])
@@ -72,6 +74,8 @@ int oam_run_agent(const char *interface, const struct oam_config *cfg, const cha
 	bool has_service_ready = false;
 	bool published_service_ready = false;
 	uint8_t buffer[RECEIVE_BUFFER_LEN];
+	uint8_t last_response[SEND_BUFFER_LEN];
+	int last_response_len = 0;
 
 	if (parent_interface_mac(interface, source_mac) < 0) {
 		fprintf(stderr, "cannot read the parent interface MAC of %s\n", interface);
@@ -126,10 +130,30 @@ int oam_run_agent(const char *interface, const struct oam_config *cfg, const cha
 
 	for (;;) {
 		uint8_t pkt_type = 0;
-		int n = pond_sock_recv(&sock, buffer, sizeof(buffer), &pkt_type);
 		struct oam_pdu pdu;
 		uint8_t response[SEND_BUFFER_LEN];
 		int response_len = 0;
+		int ready, n;
+
+		/*
+		 * Keep our own Information OAMPDU running when the peer is quiet.
+		 * Replying only to received PDUs let the local OAM client fall
+		 * silent the moment the OLT stopped transmitting.
+		 */
+		ready = pond_sock_wait(&sock, OAM_INFORMATION_INTERVAL_MS);
+		if (ready == 0) {
+			if (last_response_len &&
+			    pond_sock_send(&sock, last_response, (size_t)last_response_len) == 0)
+				oam_status_record_tx(&hub);
+			continue;
+		}
+		if (ready < 0) {
+			if (-ready == EINTR)
+				continue;
+			break;
+		}
+
+		n = pond_sock_recv(&sock, buffer, sizeof(buffer), &pkt_type);
 
 		if (n < 0) {
 			if (-n == EINTR)
@@ -243,6 +267,11 @@ int oam_run_agent(const char *interface, const struct oam_config *cfg, const cha
 				break;
 			}
 			oam_status_record_tx(&hub);
+			/* Keep the last frame so the idle timer can repeat it. */
+			if ((size_t)response_len <= sizeof(last_response)) {
+				memcpy(last_response, response, (size_t)response_len);
+				last_response_len = response_len;
+			}
 		}
 	}
 

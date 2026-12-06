@@ -11,6 +11,7 @@ struct airoha_xpon;
 struct seq_file;
 
 bool airoha_xpon_mode_is_epon(enum airoha_xpon_mode mode);
+int airoha_xpon_epon_recover_tx(struct airoha_xpon *xpon);
 int airoha_xpon_epon_start_rx(struct airoha_xpon *xpon);
 void airoha_xpon_epon_stop_rx(struct airoha_xpon *xpon);
 void airoha_xpon_epon_mask_irqs(struct airoha_xpon *xpon);

@@ -38,7 +38,7 @@ void airoha_xpon_set_data_path_link(struct airoha_xpon *xpon, bool ready)
 		netif_tx_wake_all_queues(xpon->pon_netdev);
 	} else {
 		netif_carrier_off(xpon->pon_netdev);
-		netif_tx_disable(xpon->pon_netdev);
+		netif_tx_stop_all_queues(xpon->pon_netdev);
 	}
 }
 
@@ -444,6 +444,15 @@ static void airoha_xpon_link_work(struct work_struct *work)
 	}
 	airoha_xpon_leds_update(xpon);
 
+	/*
+	 * An armed EPON MAC that keeps missing grants has a wedged burst path:
+	 * the optics answers on I2C while the fibre carries no light. Reloading
+	 * the provider firmware from link_work restarts the line itself.
+	 */
+	if (airoha_xpon_mode_is_epon(xpon->active_mode) &&
+	    airoha_xpon_epon_recover_tx(xpon))
+		goto out_requeue;
+
 	/* IRQ queues Deactivate; link_work commits the plain MAC reset under state_lock. */
 	if (!airoha_xpon_mode_is_epon(xpon->active_mode)) {
 		if (atomic_xchg(&xpon->mac_restart_pending, 0))
@@ -573,8 +582,6 @@ static int airoha_xpon_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct airoha_xpon *xpon;
 	int ret;
-
-	dev_dbg(dev, "XPONDBG probe entry\n");
 
 	xpon = devm_kzalloc(dev, sizeof(*xpon), GFP_KERNEL);
 	if (!xpon)
@@ -743,8 +750,8 @@ static int airoha_xpon_remove(struct platform_device *pdev)
 	airoha_xpon_debugfs_remove(xpon);
 	airoha_xpon_netlink_unregister(xpon);
 	airoha_eth_pon_unregister_controller(xpon->pon_netdev, xpon);
-	airoha_xpon_controller_stop(xpon);	return 0;
-
+	airoha_xpon_controller_stop(xpon);
+	return 0;
 }
 
 static const struct of_device_id airoha_xpon_of_match[] = {

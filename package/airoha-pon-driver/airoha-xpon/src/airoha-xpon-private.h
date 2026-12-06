@@ -73,10 +73,26 @@ struct airoha_xpon_epon {
 	bool llid_valid;
 	bool pcs_synced;
 	bool discovery_seen;
+	/*
+	 * The burst path has carried a Register Request to the OLT at least once
+	 * in this session. Only then does the TX-ready flag predict anything.
+	 */
+	bool ever_registered;
 	unsigned long denied_until;
 	/* Hard IRQ updates these values; readers use atomic_read(). */
 	atomic_t discovery_gate_count;
 	atomic_t register_request_count;
+	/*
+	 * Discovery Gates skipped because the optical TX path had not reported
+	 * ready yet. A Register Request sent into that window is lost and latches
+	 * the MAC discovery state machine, so the gate is deferred instead.
+	 */
+	unsigned int tx_deferrals;
+	/*
+	 * Register Requests sent since the OLT last answered with any MPCP
+	 * message. Silence across several requests is the cold-start wedge.
+	 */
+	unsigned int requests_since_message;
 	unsigned int register_message_count;
 	unsigned int register_ack_count;
 	unsigned int nack_count;
@@ -87,6 +103,22 @@ struct airoha_xpon_epon {
 	unsigned int sync_loss_count;
 	unsigned int recovery_count;
 	unsigned int full_reinit_count;
+	/*
+	 * Set by the MPCP timeout path when a registered MAC stops reaching the
+	 * OLT. link_work consumes it and reloads the optical frontend.
+	 */
+	bool frontend_reset_pending;
+	bool frontend_reset_forced;
+	bool frontend_reload_forced;
+	unsigned int registered_timeout_streak;
+	/*
+	 * Gate re-arms already spent on this wedge. Re-arming is repeated before
+	 * the firmware reload because the reload is the step that can come back
+	 * dark on this hardware.
+	 */
+	unsigned int tx_rearm_count;
+	unsigned int frontend_reset_count;
+	unsigned long frontend_reset_after;
 	unsigned long registered_since;
 	unsigned long last_registration_lifetime;
 	unsigned int mac_error_count;
@@ -290,7 +322,7 @@ struct airoha_xpon {
 #define AIROHA_XPON_LINK_POLL_MS         250
 #define AIROHA_XPON_RETRAIN_RETRY_MS     2000
 
-/* 连续恢复失败时对重试间隔做指数退避（最多 32 倍），避免无限刷屏 + 反复重置前端 */
+/* Exponential backoff for repeated recovery attempts (up to 32x). */
 static inline unsigned long airoha_xpon_retry_backoff_ms(u32 count,
                                                          unsigned long base_ms)
 {
@@ -300,7 +332,7 @@ static inline unsigned long airoha_xpon_retry_backoff_ms(u32 count,
 	return base_ms << shift;
 }
 
-/* 前 3 次 + 每 20 次打印一次即可，其余降到 dev_dbg，避免刷屏掩盖有用日志 */
+/* Print the first attempts and every twentieth one, the rest goes to dev_dbg. */
 static inline bool airoha_xpon_retry_log_visible(u32 count)
 {
 	return count <= 3 || !(count % 20);

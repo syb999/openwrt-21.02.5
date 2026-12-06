@@ -210,21 +210,36 @@ function loadProtocolStatus(section, unavailable, invalid) {
 	 * ACL, so a /usr/bin/pondctl symlink fails the ACL check and the status
 	 * read used to fail with an empty reply.
 	 */
+	function parseStatus(output) {
+		if (output == null || output === '')
+			return null;
+		try {
+			var values = JSON.parse(output);
+			return (values && values.protocol_version === 1) ? values : null;
+		} catch (exception) {
+			return null;
+		}
+	}
+
+	if (!section.line)
+		return Promise.resolve({ section: section, values: {}, error: unavailable });
+
 	var path = '/var/run/airoha-pond.%s.json'.format(section.line);
 
 	return L.resolveDefault(fs.read(path), null).then(function(output) {
-		if (output == null || output === '')
-			return { section: section, values: {}, error: unavailable };
-		try {
-			var values = JSON.parse(output);
-
-			if (values.protocol_version !== 1)
-				throw new Error('unsupported protocol');
-
+		var values = parseStatus(output);
+		if (values)
 			return { section: section, values: values, error: null };
-		} catch (exception) {
-			return { section: section, values: {}, error: invalid };
-		}
+
+		/* A torn or stale mirror still leaves the control socket readable. */
+		return L.resolveDefault(fs.exec_direct('/usr/bin/pondctl',
+			[ 'status', '--line', section.line ]), null).then(function(direct) {
+			var live = parseStatus(direct);
+			if (live)
+				return { section: section, values: live, error: null };
+			return { section: section, values: {},
+				error: (output == null && direct == null) ? unavailable : invalid };
+		});
 	});
 }
 
