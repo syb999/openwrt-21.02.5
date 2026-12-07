@@ -1,0 +1,83 @@
+--- a/drivers/iommu/dma-iommu.c
++++ b/drivers/iommu/dma-iommu.c
+@@ -17,6 +17,7 @@
+ #include <linux/huge_mm.h>
+ #include <linux/iommu.h>
+ #include <linux/iova.h>
++#include <linux/log2.h>
+ #include <linux/irq.h>
+ #include <linux/mm.h>
+ #include <linux/mutex.h>
+@@ -412,6 +413,42 @@
+ 	if (domain->geometry.force_aperture)
+ 		dma_limit = min(dma_limit, domain->geometry.aperture_end);
+ 
++	/*
++	 * alloc_iova_fast() requires the address to be aligned to the next
++	 * power of two, which for a 1.87 GiB buffer means a 2 GiB aligned
++	 * range - impossible once anything else sits in the 4 GiB aperture.
++	 * Fall back to a plain 4 KiB-aligned first-fit for such sizes.
++	 */
++	if (!is_power_of_2(iova_len)) {
++		struct iova *iovap;
++
++		/*
++		 * max32_alloc_size is a "don't bother again" cache: once an
++		 * allocation fails below dma_32bit_pfn, every later request of
++		 * that size or larger fails immediately in this domain.  With a
++		 * 32-bit aperture (the NPU) a single transient failure would
++		 * therefore poison the domain for good, so reset the heuristic
++		 * and let the tree be searched for real.
++		 */
++		iovad->max32_alloc_size = ULONG_MAX;
++		iovap = alloc_iova(iovad, iova_len, dma_limit >> shift, false);
++		if (!iovap) {
++			struct rb_node *n;
++			int dumped = 0;
++
++			pr_err("dma-iommu: alloc_iova(%lu pages) failed; start=%lx dma32=%lx max32=%lx cached32=%px\n",
++			       iova_len, iovad->start_pfn, iovad->dma_32bit_pfn,
++			       iovad->max32_alloc_size, iovad->cached32_node);
++			for (n = rb_first(&iovad->rbroot); n && dumped < 20; n = rb_next(n), dumped++) {
++				struct iova *iv = rb_entry(n, struct iova, node);
++
++				pr_err("  iova node %d: %lx-%lx (%lu pages)\n", dumped,
++				       iv->pfn_lo, iv->pfn_hi, iv->pfn_hi - iv->pfn_lo + 1);
++			}
++		}
++		return iovap ? (dma_addr_t)iovap->pfn_lo << shift : 0;
++	}
++
+ 	/* Try to get PCI devices a SAC address */
+ 	if (dma_limit > DMA_BIT_MASK(32) && dev_is_pci(dev))
+ 		iova = alloc_iova_fast(iovad, iova_len,
+@@ -865,15 +902,26 @@
+ 	}
+ 
+ 	iova = iommu_dma_alloc_iova(domain, iova_len, dma_get_mask(dev), dev);
+-	if (!iova)
++	if (!iova) {
++		pr_err("dma-iommu: %s iova alloc failed len=%zu mask=%llx\n",
++		       dev_name(dev), iova_len, (unsigned long long)dma_get_mask(dev));
+ 		goto out_restore_sg;
++	}
+ 
+ 	/*
+ 	 * We'll leave any physical concatenation to the IOMMU driver's
+ 	 * implementation - it knows better than we do.
+ 	 */
+-	if (iommu_map_sg(domain, iova, sg, nents, prot) < iova_len)
+-		goto out_free_iova;
++	{
++		size_t mapped = iommu_map_sg(domain, iova, sg, nents, prot);
++
++		if (mapped < iova_len) {
++			pr_err("dma-iommu: %s iommu_map_sg short %zu/%zu iova=%llx\n",
++			       dev_name(dev), mapped, iova_len,
++			       (unsigned long long)iova);
++			goto out_free_iova;
++		}
++	}
+ 
+ 	return __finalise_sg(dev, sg, nents, iova);
+ 

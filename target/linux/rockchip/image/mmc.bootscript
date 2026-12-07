@@ -59,10 +59,23 @@ fi
 
 # Two contiguous pools on the video boards:
 #
-#   cma=256M         the default CMA area - shared with everything else on the
-#                    box (RGA, network, other programs).  One 4K NV12 frame is
-#                    12.4 MB and MPP keeps 20+ of them, so a 4K stream needs
+#   cma=<size>       the default CMA area - shared with everything else on the
+#                    box (RGA, network, NPU, other programs).  One 4K NV12 frame
+#                    is 12.4 MB and MPP keeps 20+ of them, so a 4K stream needs
 #                    ~300 MB and this area alone cannot hold it reliably.
+#                    rk3576 also runs RKLLM on the NPU.  A 3B w4a16_g32 model
+#                    asks the system dma-heap for a ~1.87 GiB weight buffer
+#                    plus KV/scratch, so the generic pool needs ~2.5-3 GiB.
+#                    That does NOT fit below 4 GiB: ZONE_DMA32 only has
+#                    ~2 GiB free (0x80000000-0xffffffff) - 1536M+512M uses all
+#                    of it and 3072M ends in "cma: Failed to reserve", after
+#                    which the kernel silently falls back to its built-in 512M
+#                    while the rk_video_cma heaps stay registered against an
+#                    unreserved area - that corrupts memory at boot (seen:
+#                    misc_open Oops, misc_list pointer = -24).
+#                    So pin the generic area above 4 GiB (ZONE_NORMAL, ~5 GiB)
+#                    instead: cma=<size>@<base> skips the 32-bit DMA limit.
+#                    The video pool stays at 0x80000000 in low memory.
 #   rk_video_cma=512M  a dedicated area (patches-5.4/329) exposed as
 #                    /dev/dma_heap/{cma,cma-uncached}; libmpp prefers those
 #                    heaps, so the VPU works out of its own pool and other
@@ -78,13 +91,14 @@ elif test $soc = 'rk3568'; then
 	setenv video_cma 'rk_video_cma=512M';
 elif test $soc = 'rk3576'; then
 	setenv cma_size '512M';
-	setenv video_cma 'rk_video_cma=512M';
+	setenv video_cma 'rk_video_cma=256M';
+
 elif test $soc = 'rk3588'; then
 	setenv cma_size '256M';
 	setenv video_cma 'rk_video_cma=512M';
 else
 	setenv cma_size '128M';
-	setenv video_cma '';
+	setenv video_cma 'rk_video_cma=256M';
 fi
 setenv bootargs "console=${serial_port},1500000 earlycon=uart8250,mmio32${serial_addr} root=PARTUUID=${uuid} rw rootwait panic=5 iomem=relaxed cma=${cma_size} ${video_cma} r8168.aspm=0 r8168.dynamic_aspm=0 r8168.eee_enable=0 pcie_aspm=off"
 

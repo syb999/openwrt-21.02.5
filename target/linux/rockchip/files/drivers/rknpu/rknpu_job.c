@@ -299,6 +299,8 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 	unsigned long flags;
 
 	if (!task_obj) {
+		LOG_ERROR("submit: task_obj_addr=0 (start=%d num=%d flags=0x%x core=%d)\n",
+			  task_start, task_number, args->flags, core_index);
 		job->ret = -EINVAL;
 		return job->ret;
 	}
@@ -341,6 +343,7 @@ static inline int rknpu_job_subcore_commit_pc(struct rknpu_job *job,
 
 	first_task = &task_base[task_start];
 	last_task = &task_base[task_end];
+
 
 	if (rknpu_dev->config->pc_dma_ctrl) {
 		spin_lock_irqsave(&rknpu_dev->irq_lock, flags);

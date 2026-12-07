@@ -796,3 +796,12 @@
 &crypto {
 	status = "okay";
 };
+
+/* NPU 走 IOMMU：IPC 侧显式按 NPU 电源域顺序 resume/suspend MMU（见 478 补丁） */
+&rknpu_mmu {
+	status = "okay";
+};
+
+&npu {
+	iommus = <&rknpu_mmu>;
+};

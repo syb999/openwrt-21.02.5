@@ -1,0 +1,401 @@
+--- a/drivers/dma-buf/heaps/system_heap.c
++++ b/drivers/dma-buf/heaps/system_heap.c
+@@ -39,6 +39,7 @@
+ #include <linux/module.h>
+ #include <linux/sched/signal.h>
+ #include <linux/scatterlist.h>
++#include <asm/cacheflush.h>
+ #include <linux/slab.h>
+ #include <linux/vmalloc.h>
+ 
+@@ -72,8 +73,11 @@
+ 	int nents;
+ 
+ 	nents = dma_map_sg_attrs(dev, sgt->sgl, sgt->orig_nents, dir, attrs);
+-	if (!nents)
++	if (!nents) {
++		pr_err("system_heap: dma_map_sg_attrs(%s) mapped 0 of %u segs\n",
++		       dev_name(dev), sgt->orig_nents);
+ 		return -EINVAL;
++	}
+ 
+ 	sgt->nents = nents;
+ 	return 0;
+@@ -137,6 +141,10 @@
+ 	unsigned long len;
+ 	struct cma *cma;
+ 	struct page *cma_pages;
++	struct page **pages;	/* scattered-page buffers (system heaps) */
++	struct page **chunks;	/* allocation heads, for freeing */
++	unsigned char *chunk_orders;	/* order of each chunk */
++	unsigned int nchunks;
+ 	pgoff_t pagecount;
+ 	struct sg_table sg_table;
+ 	int vmap_cnt;
+@@ -150,6 +158,7 @@
+ 	struct sg_table *table;
+ 	struct list_head list;
+ 	bool mapped;
++	unsigned int refs;	/* attachments sharing this mapping */
+ 
+ 	bool uncached;
+ };
+@@ -183,17 +192,51 @@
+ 			      struct dma_buf_attachment *attachment)
+ {
+ 	struct system_heap_buffer *buffer = dmabuf->priv;
+-	struct dma_heap_attachment *a;
++	struct dma_heap_attachment *a, *existing;
+ 	struct sg_table *table;
+ 
++	/*
++	 * Share one mapping per device.  With a 1.9 GiB NPU buffer a second,
++	 * independent mapping does not fit into the 4 GiB IOVA aperture, and
++	 * userspace legitimately attaches the same dmabuf twice.
++	 */
++	mutex_lock(&buffer->lock);
++	list_for_each_entry(existing, &buffer->attachments, list) {
++		if (existing->dev == attachment->dev) {
++			existing->refs++;
++			attachment->priv = existing;
++			mutex_unlock(&buffer->lock);
++			return 0;
++		}
++	}
++	mutex_unlock(&buffer->lock);
++
+ 	a = kzalloc(sizeof(*a), GFP_KERNEL);
+ 	if (!a)
+ 		return -ENOMEM;
++	a->refs = 1;
+ 
+-	table = dup_sg_table(&buffer->sg_table);
+-	if (IS_ERR(table)) {
+-		kfree(a);
+-		return -ENOMEM;
++	if (buffer->pages) {
++		table = kzalloc(sizeof(*table), GFP_KERNEL);
++		if (!table) {
++			kfree(a);
++			return -ENOMEM;
++		}
++		if (sg_alloc_table_from_pages(table, buffer->pages,
++					      buffer->pagecount, 0,
++					      buffer->len, GFP_KERNEL)) {
++			pr_err("system_heap: attach sg build failed (%lu pages)\n",
++			       (unsigned long)buffer->pagecount);
++			kfree(table);
++			kfree(a);
++			return -ENOMEM;
++		}
++	} else {
++		table = dup_sg_table(&buffer->sg_table);
++		if (IS_ERR(table)) {
++			kfree(a);
++			return -ENOMEM;
++		}
+ 	}
+ 
+ 	a->table = table;
+@@ -217,9 +260,16 @@
+ 	struct dma_heap_attachment *a = attachment->priv;
+ 
+ 	mutex_lock(&buffer->lock);
++	if (--a->refs) {
++		/* another attachment still shares this mapping */
++		mutex_unlock(&buffer->lock);
++		return;
++	}
+ 	list_del(&a->list);
+ 	mutex_unlock(&buffer->lock);
+ 
++	if (a->mapped)
++		dma_unmap_sgtable(a->dev, a->table, DMA_BIDIRECTIONAL, 0);
+ 	sg_free_table(a->table);
+ 	kfree(a->table);
+ 	kfree(a);
+@@ -234,6 +284,9 @@
+ 	int attr = a->uncached ? DMA_ATTR_SKIP_CPU_SYNC : 0;
+ 	int ret;
+ 
++	if (a->mapped)
++		return table;
++
+ 	ret = dma_map_sgtable(attachment->dev, table, direction, attr);
+ 	if (ret)
+ 		return ERR_PTR(ret);
+@@ -391,19 +444,35 @@
+ 	mutex_unlock(&buffer->lock);
+ }
+ 
++static void system_heap_free_scattered(struct system_heap_buffer *buffer)
++{
++	unsigned int i;
++
++	for (i = 0; i < buffer->nchunks; i++)
++		__free_pages(buffer->chunks[i], buffer->chunk_orders[i]);
++	kvfree(buffer->chunk_orders);
++	kvfree(buffer->chunks);
++	kvfree(buffer->pages);
++	buffer->chunk_orders = NULL;
++	buffer->chunks = NULL;
++	buffer->pages = NULL;
++	buffer->nchunks = 0;
++}
++
+ static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
+ {
+ 	struct system_heap_buffer *buffer = dmabuf->priv;
+ 
+-	/*
+-	 * The whole buffer is a single contiguous CMA block, so hand it back to
+-	 * the CMA area in one go instead of walking a page list.
+-	 */
+-	cma_release(buffer->cma, buffer->cma_pages, buffer->pagecount);
++	if (buffer->pages)
++		system_heap_free_scattered(buffer);
++	else
++		cma_release(buffer->cma, buffer->cma_pages, buffer->pagecount);
++
+ 	sg_free_table(&buffer->sg_table);
+ 	kfree(buffer);
+ }
+ 
++
+ static const struct dma_buf_ops system_heap_buf_ops = {
+ 	.attach = system_heap_attach,
+ 	.detach = system_heap_detach,
+@@ -431,7 +500,7 @@
+ 	pgoff_t pagecount = size >> PAGE_SHIFT;
+ 	unsigned int align = min_t(unsigned int, get_order(size),
+ 				   CONFIG_CMA_ALIGNMENT);
+-	struct page *cma_pages;
++	struct page *cma_pages = NULL;
+ 	struct scatterlist *sg;
+ 	struct cma *cma = heap_cma(heap);
+ 	int ret = -ENOMEM;
+@@ -447,42 +516,111 @@
+ 	buffer->uncached = uncached;
+ 	buffer->cma = cma;
+ 
+-	cma_pages = cma_alloc(cma, pagecount, align, false);
+-	if (!cma_pages)
+-		goto free_buffer;
+-
+-	buffer->cma_pages = cma_pages;
+-	buffer->pagecount = pagecount;
+-
+-	/* cma_alloc() does not zero the memory it returns. */
+-	if (PageHighMem(cma_pages)) {
+-		pgoff_t pg;
+-
+-		for (pg = 0; pg < pagecount; pg++) {
+-			void *vaddr = kmap_atomic(&cma_pages[pg]);
++	if (cma == system_cma &&
++	    !(cma_pages = cma_alloc(cma, pagecount, align, false))) {
++		/*
++		 * "system"/"system-uncached" fallback: only when CMA cannot give
++		 * us one contiguous block (the 1.9 GiB NPU weights) use scattered
++		 * pages and let the NPU's IOMMU translate them.  Everything that
++		 * fits CMA stays a single-segment mapping like the vendor stack.
++		 */
++		pgoff_t i = 0;
++		gfp_t gfp = GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN;
++
++		buffer->pages = kvcalloc(pagecount, sizeof(struct page *),
++					 GFP_KERNEL);
++		/* worst case: every chunk falls back to a single page */
++		buffer->chunks = kvcalloc(pagecount,
++					  sizeof(struct page *), GFP_KERNEL);
++		buffer->chunk_orders = kvcalloc(pagecount, 1, GFP_KERNEL);
++		if (!buffer->pages || !buffer->chunks || !buffer->chunk_orders) {
++			ret = -ENOMEM;
++			goto free_buffer;
++		}
+ 
+-			memset(vaddr, 0, PAGE_SIZE);
+-			kunmap_atomic(vaddr);
++		/*
++		 * Use 2 MiB (order 9) chunks where possible and fall back to
++		 * order 0.  It cuts the sg list from ~490k entries to ~940 for
++		 * a 1.9 GiB buffer, which keeps both the DMA-IOMMU mapping and
++		 * the iommu page-table walk practical.
++		 */
++		while (i < pagecount) {
++			unsigned int order = 9, o;
++			pgoff_t n, k;
++			struct page *p = NULL;
++
++			if (pagecount - i < (1UL << order))
++				order = get_order((pagecount - i) << PAGE_SHIFT);
++
++			/* step down through the orders: a fragmented zone still
++			 * gives us a few big blocks instead of 490k single pages
++			 * (which the scatterlist machinery cannot describe). */
++			for (o = order + 1; o-- > 0; ) {
++				p = alloc_pages(gfp, o);
++				if (p)
++					break;
++			}
++			if (!p) {
++				pr_err("system_heap: page alloc failed at %lu/%lu\n",
++				       (unsigned long)i, (unsigned long)pagecount);
++				ret = -ENOMEM;
++				goto free_pages;
++			}
++			order = o;
++			n = 1UL << order;
++			buffer->chunk_orders[buffer->nchunks] = o;
++			buffer->chunks[buffer->nchunks++] = p;
++			for (k = 0; k < n; k++)
++				buffer->pages[i + k] = nth_page(p, k);
++			i += n;
++		}
+ 
+-			if (fatal_signal_pending(current))
+-				goto free_cma;
++		buffer->pagecount = pagecount;
++		table = &buffer->sg_table;
++		if (sg_alloc_table_from_pages(table, buffer->pages, pagecount,
++					      0, size, GFP_KERNEL)) {
++			pr_err("system_heap: sg build failed (%lu pages, %u chunks)\n",
++			       (unsigned long)pagecount, buffer->nchunks);
++			ret = -ENOMEM;
++			goto free_pages;
+ 		}
+ 	} else {
+-		memset(page_address(cma_pages), 0, size);
+-	}
++		if (!cma_pages)
++			cma_pages = cma_alloc(cma, pagecount, align, false);
++		if (!cma_pages)
++			goto free_buffer;
++
++		buffer->cma_pages = cma_pages;
++		buffer->pagecount = pagecount;
++
++		/* cma_alloc() does not zero the memory it returns. */
++		if (PageHighMem(cma_pages)) {
++			pgoff_t pg;
++
++			for (pg = 0; pg < pagecount; pg++) {
++				void *vaddr = kmap_atomic(&cma_pages[pg]);
++
++				memset(vaddr, 0, PAGE_SIZE);
++				kunmap_atomic(vaddr);
++
++				if (fatal_signal_pending(current))
++					goto free_pages;
++			}
++		} else {
++			memset(page_address(cma_pages), 0, size);
++		}
+ 
+-	/*
+-	 * Describe the whole physically contiguous CMA block with a single
+-	 * scatterlist entry.  The RKNPU driver takes the buffer base address
+-	 * from the last (here: only) sg entry, so keeping exactly one entry is
+-	 * what makes the NPU see the real, contiguous base address.
+-	 */
+-	table = &buffer->sg_table;
+-	if (sg_alloc_table(table, 1, GFP_KERNEL))
+-		goto free_cma;
++		/*
++		 * Describe the whole physically contiguous CMA block with a
++		 * single scatterlist entry.
++		 */
++		table = &buffer->sg_table;
++		if (sg_alloc_table(table, 1, GFP_KERNEL))
++			goto free_pages;
+ 
+-	sg = table->sgl;
+-	sg_set_page(sg, cma_pages, (unsigned int)size, 0);
++		sg = table->sgl;
++		sg_set_page(sg, cma_pages, (unsigned int)size, 0);
++	}
+ 
+ 	/* create the dmabuf */
+ 	exp_info.exp_name = dma_heap_get_name(heap);
+@@ -511,8 +649,11 @@
+ 
+ free_sg:
+ 	sg_free_table(table);
+-free_cma:
+-	cma_release(system_cma, cma_pages, pagecount);
++free_pages:
++	if (buffer->pages)
++		system_heap_free_scattered(buffer);
++	else
++		cma_release(system_cma, cma_pages, pagecount);
+ free_buffer:
+ 	kfree(buffer);
+ 
+@@ -650,3 +791,68 @@
+ }
+ module_init(system_heap_create);
+ MODULE_LICENSE("GPL v2");
++
++/*
++ * Range sync for the RKNPU driver.  5.4 has no DMABUF_PARTIAL, so the NPU
++ * driver can only ask the exporter for a whole-buffer sync; syncing the full
++ * 1.9 GiB object per operator costs ~14 ms and dominates inference time.
++ * Cache maintenance is done on the linear-map address of our own pages, so no
++ * IOVA translation is involved (translating an IOVA back with
++ * iommu_iova_to_phys() is what used to oops here).
++ */
++bool rk_system_heap_sync_range(struct dma_buf *dmabuf, u64 offset, u64 size,
++			       bool to_dev)
++{
++	struct system_heap_buffer *buffer;
++	u64 end, pos;
++	pgoff_t idx;
++
++	if (!dmabuf || dmabuf->ops != &system_heap_buf_ops)
++		return false;
++
++	buffer = dmabuf->priv;
++	if (!buffer || !size)
++		return false;
++
++	end = offset + size;
++	if (end > buffer->len)
++		end = buffer->len;
++	if (offset >= end)
++		return true;
++
++	if (buffer->pages) {
++		idx = offset >> PAGE_SHIFT;
++		pos = offset;
++		while (pos < end) {
++			struct page *pg = buffer->pages[idx];
++			u64 in_page = pos & ~PAGE_MASK;
++			u64 len = end - pos;
++
++			if (len > PAGE_SIZE - in_page)
++				len = PAGE_SIZE - in_page;
++			if (pg) {
++				void *va = page_address(pg) + in_page;
++
++				if (to_dev)
++					__clean_dcache_area_poc(va, len);
++				else
++					__inval_dcache_area(va, len);
++			}
++			pos += len;
++			idx++;
++		}
++	} else if (buffer->cma_pages) {
++		void *va = page_address(buffer->cma_pages) + offset;
++
++		if (to_dev)
++			__clean_dcache_area_poc(va, end - offset);
++		else
++			__inval_dcache_area(va, end - offset);
++	} else {
++		return false;
++	}
++
++	return true;
++}
++EXPORT_SYMBOL_GPL(rk_system_heap_sync_range);
++

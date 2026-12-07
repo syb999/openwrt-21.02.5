@@ -1,0 +1,10 @@
+--- a/drivers/rknpu/include/rknpu_drv.h
++++ b/drivers/rknpu/include/rknpu_drv.h
+@@ -142,6 +142,7 @@
+ 	void __iomem *bw_priority_base;
+ 	struct rknpu_fence_context *fence_ctx;
+ 	bool iommu_en;
++	struct device *iommu_dev;	/* IOMMU supplier, for explicit PM */
+ 	struct reset_control **srsts;
+ 	int num_srsts;
+ 	struct clk_bulk_data *clks;

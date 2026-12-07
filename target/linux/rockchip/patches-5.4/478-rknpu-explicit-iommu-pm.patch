@@ -1,0 +1,54 @@
+--- a/drivers/rknpu/rknpu_drv.c
++++ b/drivers/rknpu/rknpu_drv.c
+@@ -1035,6 +1035,13 @@
+ 			}
+ 		}
+ 	}
++	if (rknpu_dev->iommu_dev) {
++		ret = pm_runtime_get_sync(rknpu_dev->iommu_dev);
++		if (ret < 0)
++			LOG_DEV_ERROR(dev,
++				      "failed to resume iommu, ret: %d\n", ret);
++	}
++
+ 	ret = pm_runtime_get_sync(dev);
+ 	if (ret < 0) {
+ 		LOG_DEV_ERROR(dev,
+@@ -1066,6 +1073,10 @@
+ 
+ 	pm_runtime_put_sync(dev);
+ 
++	/* Bring the MMU down while the NPU PDs are still powered. */
++	if (rknpu_dev->iommu_dev)
++		pm_runtime_put_sync(rknpu_dev->iommu_dev);
++
+ 	if (rknpu_dev->multiple_domains) {
+ #ifndef FPGA_PLATFORM
+ 		/*
+@@ -1344,9 +1355,26 @@
+ 
+ 	rknpu_dev->iommu_en = rknpu_is_iommu_enable(dev);
+ 	if (rknpu_dev->iommu_en) {
++		struct device_node *iommu_np;
++
+ 		rknpu_dev->iommu_group = iommu_group_get(dev);
+ 		if (!rknpu_dev->iommu_group)
+ 			return -EINVAL;
++
++		/*
++		 * The MMU lives in the NPU power domain, so it must be resumed
++		 * after the PDs come up and suspended before they go down.
++		 * Keep a handle to the supplier so power_on/off can order that
++		 * explicitly (the device_link is stateless on purpose).
++		 */
++		iommu_np = of_parse_phandle(dev->of_node, "iommus", 0);
++		if (iommu_np) {
++			struct platform_device *iod = of_find_device_by_node(iommu_np);
++
++			if (iod)
++				rknpu_dev->iommu_dev = &iod->dev;
++			of_node_put(iommu_np);
++		}
+ 	} else {
+ 		/* Initialize reserved memory resources */
+ 		ret = of_reserved_mem_device_init(dev);

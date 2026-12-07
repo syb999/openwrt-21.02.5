@@ -11,10 +11,9 @@ rknpu-y += rknpu_drv.o
 rknpu-y += rknpu_reset.o
 rknpu-y += rknpu_job.o
 rknpu-y += rknpu_debugger.o
-# rknpu_iommu.o implements the IOMMU path against the Rockchip 5.10 dma-iommu
-# internals, which do not exist in this 5.4 kernel; the driver therefore runs
-# in its non-IOMMU mode and uses the small compat layer instead.
-rknpu-y += rknpu_iommu_compat.o
+# Real IOMMU path (vendor rknpu_iommu.c, ported to 5.4; only the two tiny
+# 5.4 shims dev_is_dma_coherent/dma-map-ops include were adapted).
+rknpu-y += rknpu_iommu.o
 # rknpu_devfreq.o needs the vendor OPP/DVFS + IPA + system-monitor frameworks
 # (leakage and pvtpll based voltage selection), none of which are part of this
 # port yet.  The locking/suspend helpers the rest of the driver calls are

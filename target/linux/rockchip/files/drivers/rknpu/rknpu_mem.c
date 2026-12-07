@@ -18,6 +18,10 @@
 
 #include "rknpu_drv.h"
 #include "rknpu_ioctl.h"
+
+/* implemented by drivers/dma-buf/heaps/system_heap.c */
+extern bool rk_system_heap_sync_range(struct dma_buf *dmabuf, u64 offset,
+				      u64 size, bool to_dev);
 #include "rknpu_mem.h"
 
 #ifdef CONFIG_ROCKCHIP_RKNPU_DMA_HEAP
@@ -111,29 +115,49 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 
 	attachment = dma_buf_attach(dmabuf, rknpu_dev->dev);
 	if (IS_ERR(attachment)) {
-		LOG_ERROR("dma_buf_attach failed\n");
+		LOG_ERROR("dma_buf_attach failed: %ld\n", PTR_ERR(attachment));
 		ret = PTR_ERR(attachment);
 		goto err_free_dma_buf;
 	}
 
 	table = dma_buf_map_attachment(attachment, DMA_BIDIRECTIONAL);
 	if (IS_ERR(table)) {
-		LOG_ERROR("dma_buf_attach failed\n");
+		LOG_ERROR("dma_buf_map_attachment failed: %ld\n", PTR_ERR(table));
 		dma_buf_detach(dmabuf, attachment);
 		ret = PTR_ERR(table);
 		goto err_free_dma_buf;
 	}
 
-	for_each_sgtable_sg(table, sgl, i) {
-		phys = sg_dma_address(sgl);
-		page = sg_page(sgl);
-		length = sg_dma_len(sgl);
-		LOG_DEBUG("%s, %d, phys: %pad, length: %u\n", __func__,
-			  __LINE__, &phys, length);
-	}
+	/*
+	 * Scattered (IOMMU-mapped) buffers: the mapping is one contiguous IOVA
+	 * range, so the buffer base is the FIRST entry's dma address.  Taking
+	 * the last entry (as the vendor loop did) works only for the single
+	 * entry CMA case.
+	 */
+	sgl = table->sgl;
+	phys = sg_dma_address(sgl);
+	page = sg_page(sgl);
+	length = sg_dma_len(sgl);
+	LOG_DEBUG("%s, %d, phys: %pad, length: %u\n", __func__,
+		  __LINE__, &phys, length);
 
 	if (args.flags & RKNPU_MEM_KERNEL_MAPPING) {
-		page_count = length >> PAGE_SHIFT;
+		struct scatterlist *s;
+		unsigned int idx = 0;
+
+		/*
+		 * The buffer can be a scatter list of many segments (IOMMU /
+		 * scattered pages).  Map *every* page, not just the first
+		 * segment: task_base points into this mapping and is written by
+		 * the CPU, so a truncated vmap leaves the NPU reading garbage
+		 * task descriptors (task counter stays 0 -> 6 s timeout).
+		 */
+		page_count = 0;
+		for_each_sgtable_sg(table, s, i)
+			page_count += sg_dma_len(s) >> PAGE_SHIFT;
+		if (page_count < (PAGE_ALIGN(args.size) >> PAGE_SHIFT))
+			page_count = PAGE_ALIGN(args.size) >> PAGE_SHIFT;
+
 		pages = vmalloc(page_count * sizeof(struct page));
 		if (!pages) {
 			LOG_ERROR("alloc pages failed\n");
@@ -141,8 +165,13 @@ int rknpu_mem_create_ioctl(struct rknpu_device *rknpu_dev, struct file *file,
 			goto err_detach_dma_buf;
 		}
 
-		for (i = 0; i < page_count; i++)
-			pages[i] = &page[i];
+		for_each_sgtable_sg(table, s, i) {
+			unsigned int n = sg_dma_len(s) >> PAGE_SHIFT, j;
+			struct page *sp = sg_page(s);
+
+			for (j = 0; j < n && idx < page_count; j++)
+				pages[idx++] = nth_page(sp, j);
+		}
 
 		rknpu_obj->kv_addr =
 			vmap(pages, page_count, VM_MAP, PAGE_KERNEL);
@@ -366,11 +395,21 @@ int rknpu_mem_sync_ioctl(struct rknpu_device *rknpu_dev, unsigned long data)
 	 * args.offset/args.size cannot be expressed, so the buffer is synced
 	 * as a whole.
 	 */
+	/* range sync first: keeps per-op cost proportional to the slice */
+	if ((args.flags & RKNPU_MEM_SYNC_TO_DEVICE) &&
+	    rk_system_heap_sync_range(dmabuf, args.offset, args.size, true))
+		return 0;
+
+	if ((args.flags & RKNPU_MEM_SYNC_FROM_DEVICE) &&
+	    rk_system_heap_sync_range(dmabuf, args.offset, args.size, false))
+		return 0;
+
 	if (args.flags & RKNPU_MEM_SYNC_TO_DEVICE)
 		dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
 
 	if (args.flags & RKNPU_MEM_SYNC_FROM_DEVICE)
 		dma_buf_begin_cpu_access(dmabuf, DMA_FROM_DEVICE);
+
 #else
 	if (args.flags & RKNPU_MEM_SYNC_TO_DEVICE) {
 		dmabuf->ops->end_cpu_access_partial(dmabuf, DMA_TO_DEVICE,
