@@ -652,10 +652,12 @@
  * NPU (RK3566, 0.8 TOPS).  The vendor driver is back-ported to this 5.4
  * kernel with two deliberate limitations, both reflected here:
  *
- *  - no IOMMU: the vendor rknpu_iommu.c builds on the DMA-IOMMU internals
- *    that Rockchip patches into their 5.10 tree; mainline 5.4 has none of
- *    them.  The driver therefore runs in its non-IOMMU mode, so the "iommus"
- *    phandle is dropped here and the MMU node stays disabled.
+ *  - IOMMU IS used now: files/drivers/rknpu/rknpu_iommu.c is the vendor 6.1
+ *    implementation ported to 5.4 (built unconditionally by the Makefile),
+ *    together with 475-dma-iommu-large-np2-iova.patch,
+ *    478-rknpu-explicit-iommu-pm.patch and 473-dma-heap-system-scattered-pages.
+ *    The earlier "mainline 5.4 has no DMA-IOMMU internals" limitation is gone,
+ *    so the iommus phandle from rk3568.dtsi is kept and the MMU is enabled.
  *  - no DVFS: the vendor OPP/leakage/pvtpll framework is not part of the
  *    port, so no operating-points table is referenced and the NPU keeps the
  *    clock rate the SoC dtsi assigns (600 MHz) with vdd_npu as a fixed rail.
@@ -671,8 +673,16 @@
  * The SCMI clock from the vendor dtsi is dropped as well - this kernel has no
  * SCMI clock driver - which leaves the three CRU clocks.
  */
+/* 硬件加密引擎（AES/SHA/RNG）：TLS/IPsec/磁盘加密都用它 */
+&crypto {
+	status = "okay";
+};
+
+&rknpu_mmu {
+	status = "okay";
+};
+
 &rknpu {
-	/delete-property/ iommus;
 	/delete-property/ operating-points-v2;
 	power-domains = <&power RK3568_PD_NPU>;
 	clocks = <&cru CLK_NPU>, <&cru ACLK_NPU>, <&cru HCLK_NPU>;
@@ -952,8 +962,11 @@
 	status = "okay";
 };
 
+&rkvenc_mmu {
+	status = "okay";
+};
+
 &rkvenc {
-	/delete-property/ iommus;
 	status = "okay";
 };
 

@@ -85,7 +85,9 @@ fi
 # Older/smaller SoCs keep the single 128M area.
 if test $soc = 'rk3566'; then
 	setenv cma_size '512M';
-	setenv video_cma 'rk_video_cma=512M';
+	# 视频编解码走 IOMMU（rkvdec/rkvenc/vdpu 都开了 MMU）+ libmpp 优先用
+	# video-scattered 堆，帧缓冲走散页，不再需要专用 CMA 池。
+	setenv video_cma '';
 elif test $soc = 'rk3568'; then
 	setenv cma_size '512M';
 	setenv video_cma 'rk_video_cma=512M';
