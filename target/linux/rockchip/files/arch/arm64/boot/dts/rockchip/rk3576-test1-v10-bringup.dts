@@ -805,3 +805,27 @@
 &npu {
 	iommus = <&rknpu_mmu>;
 };
+
+/*
+ * 视频解码走 IOMMU：vdec_mmu 已在 dtsi 里（27b00800），只需给 MPP 的 rkvdec
+ * 挂上 iommus —— 之前不挂，MPP 只能拿物理地址，4K 就要几百 MB 连续 CMA。
+ * RCB（行列缓冲）用一个固定 IOVA，和厂商一致。
+ */
+&vdec_mmu {
+	status = "okay";
+};
+
+&rkvenc0 {
+	iommus = <&rkvenc0_mmu>;
+};
+
+&rkvenc1 {
+	iommus = <&rkvenc1_mmu>;
+};
+
+&rkvdec {
+	iommus = <&vdec_mmu>;
+	rockchip,rcb-iova = <0x10000000 0x78000>;
+	rockchip,rcb-min-width = <512>;
+};
+

@@ -1449,6 +1449,36 @@
 			#iommu-cells = <0>;
 		};
 
+		rkvenc0_mmu: iommu@27a0f000 {
+			compatible = "rockchip,iommu-v2";
+			reg = <0x0 0x27a0f000 0x0 0x40>;
+			interrupts = <GIC_SPI 311 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "irq_vepu0_mmu";
+			clocks = <&cru ACLK_VEPU0>, <&cru HCLK_VEPU0>;
+			clock-names = "aclk", "iface";
+			#iommu-cells = <0>;
+			rockchip,disable-mmu-reset;
+			rockchip,enable-cmd-retry;
+			rockchip,shootdown-entire;
+			power-domains = <&power RK3576_PD_VEPU0>;
+			status = "okay";
+		};
+
+		rkvenc1_mmu: iommu@27a1f000 {
+			compatible = "rockchip,iommu-v2";
+			reg = <0x0 0x27a1f000 0x0 0x40>;
+			interrupts = <GIC_SPI 388 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "irq_vepu1_mmu";
+			clocks = <&cru ACLK_VEPU1>, <&cru HCLK_VEPU1>;
+			clock-names = "aclk", "iface";
+			#iommu-cells = <0>;
+			rockchip,disable-mmu-reset;
+			rockchip,enable-cmd-retry;
+			rockchip,shootdown-entire;
+			power-domains = <&power RK3576_PD_VEPU1>;
+			status = "okay";
+		};
+
 		vicap: video-capture@27c10000 {
 			compatible = "rockchip,rk3576-vicap";
 			reg = <0x0 0x27c10000 0x0 0x800>;

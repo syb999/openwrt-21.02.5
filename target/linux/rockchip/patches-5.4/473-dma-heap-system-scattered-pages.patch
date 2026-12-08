@@ -21,7 +21,16 @@
  
  	sgt->nents = nents;
  	return 0;
-@@ -137,6 +141,10 @@
+@@ -101,6 +105,8 @@
+ static struct dma_heap *sys_uncached_heap;
+ static struct dma_heap *video_heap;
+ static struct dma_heap *video_cached_heap;
++static struct dma_heap *scattered_heap;
++static struct dma_heap *scattered_uncached_heap;
+ 
+ /*
+  * Default CMA area (the one created from the "cma=..." cmdline / DT
+@@ -137,6 +143,10 @@
  	unsigned long len;
  	struct cma *cma;
  	struct page *cma_pages;
@@ -32,7 +41,7 @@
  	pgoff_t pagecount;
  	struct sg_table sg_table;
  	int vmap_cnt;
-@@ -150,6 +158,7 @@
+@@ -150,6 +160,7 @@
  	struct sg_table *table;
  	struct list_head list;
  	bool mapped;
@@ -40,7 +49,7 @@
  
  	bool uncached;
  };
-@@ -183,17 +192,51 @@
+@@ -183,17 +194,51 @@
  			      struct dma_buf_attachment *attachment)
  {
  	struct system_heap_buffer *buffer = dmabuf->priv;
@@ -97,7 +106,7 @@
  	}
  
  	a->table = table;
-@@ -217,9 +260,16 @@
+@@ -217,9 +262,16 @@
  	struct dma_heap_attachment *a = attachment->priv;
  
  	mutex_lock(&buffer->lock);
@@ -114,7 +123,7 @@
  	sg_free_table(a->table);
  	kfree(a->table);
  	kfree(a);
-@@ -234,6 +284,9 @@
+@@ -234,6 +286,9 @@
  	int attr = a->uncached ? DMA_ATTR_SKIP_CPU_SYNC : 0;
  	int ret;
  
@@ -124,7 +133,7 @@
  	ret = dma_map_sgtable(attachment->dev, table, direction, attr);
  	if (ret)
  		return ERR_PTR(ret);
-@@ -391,19 +444,35 @@
+@@ -391,19 +446,35 @@
  	mutex_unlock(&buffer->lock);
  }
  
@@ -165,7 +174,7 @@
  static const struct dma_buf_ops system_heap_buf_ops = {
  	.attach = system_heap_attach,
  	.detach = system_heap_detach,
-@@ -431,7 +500,7 @@
+@@ -431,7 +502,7 @@
  	pgoff_t pagecount = size >> PAGE_SHIFT;
  	unsigned int align = min_t(unsigned int, get_order(size),
  				   CONFIG_CMA_ALIGNMENT);
@@ -174,7 +183,7 @@
  	struct scatterlist *sg;
  	struct cma *cma = heap_cma(heap);
  	int ret = -ENOMEM;
-@@ -447,42 +516,111 @@
+@@ -447,42 +518,132 @@
  	buffer->uncached = uncached;
  	buffer->cma = cma;
  
@@ -188,11 +197,31 @@
 -	/* cma_alloc() does not zero the memory it returns. */
 -	if (PageHighMem(cma_pages)) {
 -		pgoff_t pg;
--
++	/*
++	 * CMA for everything up to 256 MiB -- the NPU's task buffers (up to
++	 * ~173 MiB) must stay physically contiguous, a scattered task buffer
++	 * breaks PC-DMA ("failed to submit", task counter 0).  Only the really
++	 * big ones (the ~484 MiB workspace and the 1.9 GiB weights) go to
++	 * scattered pages; the 484 MiB one can never fit next to the video
++	 * pool, so skipping CMA there also stops mm/cma.c from logging
++	 * "cma_alloc: alloc failed" on every model load.
++	 */
++	/*
++	 * Heaps whose name contains "scattered" never touch CMA: the video
++	 * pipeline (rkvdec/rkvenc) maps them through its own IOMMU, so plain
++	 * pages are enough and the NPU's CMA stays untouched.
++	 */
++	{
++		const char *hname = dma_heap_get_name(heap);
+ 
 -		for (pg = 0; pg < pagecount; pg++) {
 -			void *vaddr = kmap_atomic(&cma_pages[pg]);
-+	if (cma == system_cma &&
-+	    !(cma_pages = cma_alloc(cma, pagecount, align, false))) {
++		if (!(hname && strstr(hname, "scattered")) &&
++		    cma == system_cma && size <= SZ_256M)
++			cma_pages = cma_alloc(cma, pagecount, align, false);
++	}
++
++	if (!cma_pages && cma == system_cma) {
 +		/*
 +		 * "system"/"system-uncached" fallback: only when CMA cannot give
 +		 * us one contiguous block (the 1.9 GiB NPU weights) use scattered
@@ -316,7 +345,7 @@
  
  	/* create the dmabuf */
  	exp_info.exp_name = dma_heap_get_name(heap);
-@@ -511,8 +649,11 @@
+@@ -511,8 +672,11 @@
  
  free_sg:
  	sg_free_table(table);
@@ -330,7 +359,38 @@
  free_buffer:
  	kfree(buffer);
  
-@@ -650,3 +791,68 @@
+@@ -633,6 +797,30 @@
+ 		set_heap_dev_dma(dma_heap_get_dev(video_heap));
+ 	}
+ 
++	/*
++	 * Scattered variants for the video pipeline: same op set, no CMA.
++	 * libmpp prefers these over the cma* heaps when they exist.
++	 */
++	exp_info.name = "video-scattered-uncached";
++	exp_info.ops = &system_uncached_heap_ops;
++	exp_info.priv = NULL;
++
++	scattered_uncached_heap = dma_heap_add(&exp_info);
++	if (!IS_ERR(scattered_uncached_heap))
++		set_heap_dev_dma(dma_heap_get_dev(scattered_uncached_heap));
++	else
++		scattered_uncached_heap = NULL;
++
++	exp_info.name = "video-scattered";
++	exp_info.ops = &system_heap_ops;
++	exp_info.priv = NULL;
++
++	scattered_heap = dma_heap_add(&exp_info);
++	if (!IS_ERR(scattered_heap))
++		set_heap_dev_dma(dma_heap_get_dev(scattered_heap));
++	else
++		scattered_heap = NULL;
++
+ 	exp_info.name = "cma";
+ 	exp_info.ops = &system_heap_ops;
+ 	exp_info.priv = rk_video_cma_area;
+@@ -650,3 +838,68 @@
  }
  module_init(system_heap_create);
  MODULE_LICENSE("GPL v2");

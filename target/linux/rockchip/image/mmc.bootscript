@@ -91,7 +91,9 @@ elif test $soc = 'rk3568'; then
 	setenv video_cma 'rk_video_cma=512M';
 elif test $soc = 'rk3576'; then
 	setenv cma_size '512M';
-	setenv video_cma 'rk_video_cma=256M';
+	# 视频编解码已走 IOMMU（vdec/venc 各自 MMU），不再需要专用 CMA 池：
+	# libmpp 找不到 /dev/dma_heap/cma* 时会退回 system 堆，散页由 IOMMU 映射。
+	setenv video_cma '';
 
 elif test $soc = 'rk3588'; then
 	setenv cma_size '256M';
