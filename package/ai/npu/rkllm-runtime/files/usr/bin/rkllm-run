@@ -1,0 +1,29 @@
+#!/bin/sh
+#
+# RKLLM 运行时（librkllmrt.so）是 Rockchip 的 glibc 闭源库，本系统是 musl，
+# 不能直接链接/dlopen —— 必须用迷你 glibc 加载器（由 rk35xx-npu-runtime 提供）
+# 启动。库搜索路径除了 /opt/glibc 还要带上 /opt/rkllm/lib（librkllmrt.so 在那）。
+#
+# 用法：
+#   rkllm-run rkllm-demo /path/model.rkllm "你好"
+#   rkllm-run /opt/rkllm/bin/your_glibc_app 参数...
+#
+# 说明：你自己的 RKLLM 程序也要用 glibc 工具链（aarch64-linux-gnu-gcc）编。
+#
+[ $# -ge 1 ] || {
+	echo "usage: rkllm-run <binary|程序名> [args...]"
+	echo "example: rkllm-run rkllm-demo /root/qwen2.5-1.5b.rkllm \"你好\""
+	exit 1
+}
+
+bin="$1"; shift
+case "$bin" in
+	/*) ;;
+	*)  bin="/opt/rkllm/bin/$bin" ;;
+esac
+
+[ -x "$bin" ] || { echo "rkllm-run: $bin 不存在或不可执行"; exit 1; }
+
+exec /opt/glibc/ld-linux-aarch64.so.1 \
+	--library-path /opt/glibc:/opt/rkllm/lib \
+	"$bin" "$@"

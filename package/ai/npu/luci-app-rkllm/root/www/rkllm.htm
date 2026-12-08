@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#161c25">
+<title>NPU 助手</title>
+<style>
+  :root{
+    --bg:#161c25; --panel:#232b35; --panel2:#2c3541; --border:#3a4553;
+    --text:#eef3fa; --dim:#bcc7d6; --dim2:#96a2b2;
+    --accent:#5aa9ff; --accent2:#3d8ae8; --ok:#4ecb62; --warn:#e0a92f; --err:#ff6b63;
+    --radius:14px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  [hidden]{display:none!important}
+  html,body{margin:0;height:100%;color:var(--text);
+    background:radial-gradient(1100px 520px at 50% -18%, #1c2939 0%, transparent 55%), var(--bg);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  #app{display:flex;flex-direction:column;height:100dvh;max-width:880px;margin:0 auto}
+
+  header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:10px 16px calc(10px);border-bottom:1px solid var(--border);
+    background:rgba(21,27,35,.88);backdrop-filter:blur(12px);position:sticky;top:0;z-index:5}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:16.5px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim2);flex:0 0 auto;
+    box-shadow:0 0 0 3px rgba(95,107,122,.16);transition:.3s}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(78,203,98,.18)}
+  .dot.busy{background:var(--warn);box-shadow:0 0 0 3px rgba(224,169,47,.18);animation:pulse 1.2s infinite}
+  .dot.err{background:var(--err);box-shadow:0 0 0 3px rgba(255,107,99,.18)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  .meta{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim)}
+  .tag{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:8px;
+    background:var(--panel2);border:1px solid var(--border);color:var(--dim);
+    max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tag b{color:var(--text);font-weight:500}
+  .npu{font-variant-numeric:tabular-nums;color:var(--dim2)}
+  .ibtn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;
+    border-radius:9px;background:var(--panel2);border:1px solid var(--border);color:var(--dim);cursor:pointer;transition:.16s}
+  .ibtn:hover{border-color:#4a5768;color:var(--text)}
+  .ibtn:active{transform:scale(.94)}
+  .ibtn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+  #chat{flex:1;overflow-y:auto;padding:18px 16px 8px;scroll-behavior:smooth}
+  .row{display:flex;margin:0 0 16px}
+  .row.user{justify-content:flex-end}
+  .bub{max-width:86%;padding:11px 14px;border-radius:var(--radius);border:1px solid var(--border);
+    background:var(--panel);overflow-wrap:anywhere}
+  .row.user .bub{background:linear-gradient(180deg,#2e3d51,#283648);border-color:#3d4c60}
+  .bub .who{font-size:11.5px;color:var(--dim2);margin-bottom:3px;letter-spacing:.4px}
+  .bub p{margin:.35em 0}
+  .bub h1,.bub h2,.bub h3{margin:.5em 0 .25em;font-size:1.05em}
+  .bub ul,.bub ol{margin:.3em 0 .3em 1.2em;padding:0}
+  .bub li{margin:.12em 0}
+  .bub code{background:#1b222c;border:1px solid #333d4b;border-radius:5px;padding:1px 5px;
+    font:.9em ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe3ff}
+  .bub pre{position:relative;background:#151b23;border:1px solid #333d4b;border-radius:10px;
+    padding:10px 12px;overflow:auto;margin:.5em 0}
+  .bub pre code{background:none;border:0;padding:0;color:#dbe7f7;font-size:.86em;line-height:1.6}
+  .bub pre.math{background:#f5f5f5;color:#263238;border-left:3px solid #90a4ae}
+  .bub pre .copy{position:absolute;top:6px;right:6px;font-size:11px;padding:2px 7px;border-radius:6px;
+    background:#2a3441;border:1px solid #3b4757;color:var(--dim);cursor:pointer}
+  .bub a{color:var(--accent)}
+  .caret{display:inline-block;width:7px;height:1.05em;background:var(--accent);
+    vertical-align:-.16em;margin-left:2px;animation:pulse 1s infinite}
+  .errline{color:var(--err)}
+  .sysnote{color:var(--dim2);font-size:12.5px;text-align:center;margin:12px 0}
+
+  footer{padding:8px 12px calc(10px + env(safe-area-inset-bottom));
+    border-top:1px solid var(--border);background:rgba(21,27,35,.9);backdrop-filter:blur(12px)}
+  .inbox{display:flex;align-items:flex-end;gap:8px;background:var(--panel);border:1px solid var(--border);
+    border-radius:14px;padding:8px 8px 8px 12px;transition:border-color .16s}
+  .inbox:focus-within{border-color:#4a5f7d}
+  textarea{flex:1;resize:none;border:0;outline:0;background:transparent;color:var(--text);
+    font:inherit;line-height:1.6;max-height:38vh;min-height:24px;padding:2px 0}
+  textarea::placeholder{color:#7d879a}
+  #send,#stop{width:38px;height:38px;border-radius:11px;border:0;cursor:pointer;flex:0 0 auto;
+    display:flex;align-items:center;justify-content:center;transition:.16s}
+  #send{background:linear-gradient(180deg,var(--accent),var(--accent2));color:#fff}
+  #send:disabled{opacity:.4;cursor:default}
+  #stop{background:#3a2326;border:1px solid #5d3236;color:#ff8b84}
+  #send svg,#stop svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .foot{display:flex;align-items:center;gap:10px;margin-top:6px;padding:0 4px;font-size:12px;color:var(--dim2)}
+  .tps{margin-left:auto;font-variant-numeric:tabular-nums}
+
+  #mask{position:fixed;inset:0;background:rgba(8,11,16,.66);display:flex;align-items:center;
+    justify-content:center;z-index:50;backdrop-filter:blur(3px)}
+  .modal{width:min(92vw,380px);background:var(--panel);border:1px solid var(--border);
+    border-radius:16px;padding:18px}
+  .modal h3{margin:0 0 8px;font-size:15.5px}
+  .modal p{margin:0 0 12px;color:var(--dim);font-size:13.5px}
+  .modal input{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);
+    background:#1b222c;color:var(--text);font:inherit;outline:0}
+  .modal .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+  .modal button{padding:8px 16px;border-radius:9px;border:1px solid var(--border);background:var(--panel2);
+    color:var(--text);font:inherit;font-size:13.5px;cursor:pointer}
+  .modal button.pri{background:var(--accent2);border-color:var(--accent2);color:#fff}
+  #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#2b3542;
+    border:1px solid #44506363;color:var(--text);font-size:13px;padding:8px 14px;border-radius:10px;
+    opacity:0;pointer-events:none;transition:.2s;z-index:60;max-width:86vw}
+  #toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand"><span class="dot" id="dot"></span>NPU 助手</div>
+    <div class="meta">
+      <span class="npu" id="npu"></span>
+      <span class="tag" id="tag"><b id="model">…</b></span>
+      <button class="ibtn" id="keyBtn" title="访问口令">
+        <svg viewBox="0 0 24 24"><path d="M15 7a4 4 0 1 0-3.6 4L10 12l-1 1 1 1-1 1 1 1H8l-2 2H3v-3l7.4-5A4 4 0 0 0 15 7z"/></svg>
+      </button>
+      <button class="ibtn" id="newBtn" title="新对话">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="chat"></div>
+
+  <footer>
+    <div class="inbox">
+      <textarea id="input" rows="1" placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+      <button id="send" title="发送">
+        <svg viewBox="0 0 24 24"><path d="M4 12l16-7-7 16-2.2-6.2L4 12z"/></svg>
+      </button>
+      <button id="stop" hidden title="停止">
+        <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+      </button>
+    </div>
+    <div class="foot"><span id="hint">推理跑在 RK3576 NPU（双核）上，速度受 32 位 DDR 带宽限制</span><span class="tps" id="tps"></span></div>
+  </footer>
+</div>
+
+<div id="mask" hidden>
+  <div class="modal">
+    <h3>需要访问口令</h3>
+    <p>服务开启了 API key，输入一次后保存在本机浏览器。</p>
+    <input id="keyInput" type="password" placeholder="访问口令" autocomplete="off">
+    <div class="btns"><button id="keyCancel">取消</button><button class="pri" id="keyOk">确定</button></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+(function(){
+"use strict";
+
+var CFG = null;                  // {port, model, need_key, enabled}
+var API = "";
+var KEY = localStorage.getItem("rkllm.key") || "";
+var HIST = [];                   // [{role, content}]
+var SYS = "你是一个乐于助人的 AI 助手。用与用户提问相同的语言回答（用户用英文就问英文答）；回答准确、简洁，能用列表就用列表。禁止使用任何 LaTeX 记号：不要写 $、$$、\\frac、\\binom、\\text、\\times，数学算式直接用普通字符，例如 3/5 x 45 = 27、C(8,2)=28。";
+var busy = false, ctrl = null;
+var stick = true;
+
+var $ = function(id){ return document.getElementById(id); };
+var chat = $("chat"), input = $("input"), sendBtn = $("send"), stopBtn = $("stop");
+var dot = $("dot"), tps = $("tps"), npuEl = $("npu");
+
+/* ---------- 基础 ---------- */
+function esc(s){
+  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+         .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function toast(msg, ms){
+  var t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(function(){ t.classList.remove("show"); }, ms || 2800);
+}
+function authHeaders(h){
+  h = h || {};
+  if (KEY) h["Authorization"] = "Bearer " + KEY;
+  return h;
+}
+function setDot(cls){ dot.className = "dot " + cls; }
+function setBusy(b){
+  busy = b;
+  sendBtn.hidden = b; stopBtn.hidden = !b;
+  sendBtn.disabled = b;
+}
+
+/* ---------- Markdown 轻量渲染 ---------- */
+function inline(s){
+  s = esc(s);
+  s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  /* 行内 $x$（LaTeX 兜底）：模型偶尔还是会用，至少别把排版撑坏 */
+  s = s.replace(/\$([^$\n]{1,60})\$/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+  s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<i>$2</i>");
+  s = s.replace(/(https?:\/\/[^\s<）)]+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>');
+  return s;
+}
+function render(text){
+  /* 先把独立的 $$...$$ 公式块摘出来，按等宽块显示（不解析 LaTeX，但不至于把气泡撑乱） */
+  var src = String(text || "");
+  var segs = src.split(/(\$\$[\s\S]*?\$\$)/);
+  var out = "";
+  for (var k = 0; k < segs.length; k++){
+    var seg = segs[k];
+    if (/^\$\$[\s\S]*\$\$$/.test(seg)){
+      var mb = seg.slice(2, -2).trim();
+      out += '<pre class="math"><button class="copy">复制</button><code>' + esc(mb) + "</code></pre>";
+      continue;
+    }
+    out += renderText(seg);
+  }
+  return out;
+}
+function renderText(text){
+  var parts = String(text || "").split(/```/);
+  var out = "";
+  for (var i = 0; i < parts.length; i++){
+    if (i % 2 === 1){
+      var body = parts[i].replace(/^[a-zA-Z0-9_+.-]*\n/, "").replace(/\n$/, "");
+      out += '<pre><button class="copy">复制</button><code>' + esc(body) + "</code></pre>";
+    } else {
+      var lines = parts[i].split("\n"), html = "", list = null;
+      for (var j = 0; j < lines.length; j++){
+        var L = lines[j];
+        var ol = L.match(/^\s*(\d+)[.)]\s+(.*)$/), ul = L.match(/^\s*[-*]\s+(.*)$/);
+        if (ol || ul){
+          var tag = ol ? "ol" : "ul";
+          if (list !== tag){ if (list) html += "</" + list + ">"; html += "<" + tag + ">"; list = tag; }
+          html += "<li>" + inline(ol ? ol[2] : ul[1]) + "</li>";
+          continue;
+        }
+        if (list){ html += "</" + list + ">"; list = null; }
+        if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(L)){ html += "<hr>"; continue; }
+        var h = L.match(/^(#{1,3})\s+(.*)$/);
+        if (h) html += "<h" + h[1].length + ">" + inline(h[2]) + "</h" + h[1].length + ">";
+        else if (L.trim() === "") html += "<p></p>";
+        else html += "<p>" + inline(L) + "</p>";
+      }
+      if (list) html += "</" + list + ">";
+      out += html;
+    }
+  }
+  return out;
+}
+window.render = render;          /* 方便控制台/回归调试 */
+function plainText(s){
+  /* 有些来源（把 JSON 原文粘进来、或模型自己输出了转义序列）会带 \uXXXX，
+   * 复制时还原成真正的字符，免得粘贴出来是一串反斜杠 u。 */
+  return String(s || "").replace(/\\u([0-9a-fA-F]{4})/g, function(_, h){
+    return String.fromCharCode(parseInt(h, 16));
+  });
+}
+function copyText(t){
+  /* http:// 不是安全上下文，Chrome 不提供 navigator.clipboard，
+   * 所以必须保留 textarea + execCommand 的兜底。 */
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t).then(function(){ toast("已复制"); },
+                                          function(){ legacyCopy(t); });
+  } else {
+    legacyCopy(t);
+  }
+}
+function legacyCopy(t){
+  var ta = document.createElement("textarea");
+  ta.value = t;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "-1000px";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, t.length);
+  var ok = false;
+  try { ok = document.execCommand("copy"); } catch(e){ ok = false; }
+  document.body.removeChild(ta);
+  toast(ok ? "已复制" : "复制失败，请长按选择");
+}
+chat.addEventListener("click", function(e){
+  var b = e.target.closest && e.target.closest("pre .copy");
+  if (!b) return;
+  var code = b.parentNode.querySelector("code");
+  copyText(plainText(code ? code.textContent : ""));
+});
+
+/* ---------- 消息 ---------- */
+function addRow(role, html, plain){
+  var row = document.createElement("div");
+  row.className = "row " + role;
+  var b = document.createElement("div");
+  b.className = "bub";
+  b.innerHTML = '<div class="who">' + (role === "user" ? "我" : "NPU") + "</div>" +
+                '<div class="body">' + html + "</div>";
+  row.appendChild(b);
+  chat.appendChild(row);
+  if (plain != null){
+    row.dataset.plain = plain;
+  }
+  scrollDown();
+  return b.querySelector(".body");
+}
+function nearBottom(){ return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90; }
+var prog = false;
+function scrollDown(force){
+  if (!force && !stick) return;
+  prog = true; chat.scrollTop = chat.scrollHeight;
+  requestAnimationFrame(function(){ prog = false; });
+}
+chat.addEventListener("scroll", function(){
+  if (prog) return;
+  stick = nearBottom();
+});
+
+/* ---------- 历史 ---------- */
+/* 和 luci-app-llama 一致：刷新页面就清空历史，不落 localStorage。
+   （只保留访问口令 rkllm.key，免得每次都要重新填） */
+function saveHist(){ /* 不再持久化 */ }
+function loadHist(){
+  try { localStorage.removeItem("rkllm.hist"); } catch(e){}
+  HIST = [];
+}
+function newChat(){
+  HIST = []; saveHist(); chat.innerHTML = "";
+  addSys("新对话。");
+  input.focus();
+}
+function addSys(t){
+  var d = document.createElement("div");
+  d.className = "sysnote"; d.textContent = t; chat.appendChild(d);
+}
+
+/* ---------- 配置 ---------- */
+function loadCfg(){
+  return fetch("/cgi-bin/rkllm?_=" + Date.now(), {cache:"no-store"})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (!j.ok){ throw new Error(j.error || "配置读取失败"); }
+      CFG = j;
+      $("model").textContent = j.model || "rkllm";
+      if (!j.port) throw new Error("没有配置端口（/etc/config/rkllm）");
+      API = location.protocol + "//" + location.hostname + ":" + j.port;
+      $("hint").textContent = j.enabled == 1 ? "模型跑在 RK3576 NPU 上" : "服务未启用（uci set rkllm.main.enabled=1）";
+    });
+}
+
+function pollStat(){
+  fetch("/cgi-bin/rkllm?stat=1&_=" + Date.now(), {cache:"no-store"})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (!j.ok) return;
+      var m = (j.npu || "").replace(/\s+/g, " ").replace("NPU load:", "NPU 双核").trim();
+      var f = j.freq ? (j.freq / 1e6).toFixed(0) + "MHz" : "";
+      npuEl.textContent = (m ? m : "") + (f ? " · " + f : "");
+    }).catch(function(){});
+}
+
+/* ---------- 发送 ---------- */
+/* 只带最近 4 条、总计不超过 1200 字的历史：prefill 约 14-18 tok/s，
+   历史越长等得越久（8 条 232 token 要 12.6 秒才开始出字）。 */
+function recentHist(){
+  var out = [], chars = 0;
+  for (var i = HIST.length - 1; i >= 0 && out.length < 4; i--){
+    var m = HIST[i], n = (m.content || "").length;
+    if (chars + n > 1200 && out.length) break;
+    out.unshift(m); chars += n;
+  }
+  return out;
+}
+function wantTokens(text){
+  /* 预算 = 字数*1.4+256，但不低于 LuCI 里的「单次最大生成」(max_tokens)，
+   * 且不超过 上下文-256（要给提示留位置）。这样上限可以随时调大。 */
+  var n = Math.round(text.length * 1.4) + 256;
+  var floor = (CFG && CFG.max_tokens) ? parseInt(CFG.max_tokens, 10) : 512;
+  if (!(floor > 0)) floor = 512;
+  var cap = (CFG && CFG.ctx) ? Math.max(512, parseInt(CFG.ctx, 10) - 256) : 3072;
+  if (!(cap > 0)) cap = 3072;
+  return Math.max(Math.min(floor, cap), Math.min(cap, n));
+}
+function send(){
+  var text = input.value.trim();
+  if (!text || busy || !CFG) return;
+
+  input.value = ""; input.style.height = "auto";
+  HIST.push({role:"user", content:text});
+  saveHist();
+  addRow("user", render(text), text);
+
+  var body = addRow("assistant", "");
+  var acc = "", nChunks = 0, t0 = 0, fr = "";
+
+  var msgs = [{role:"system", content:SYS}].concat(recentHist());
+  var payload = {
+    messages: msgs, stream: true,
+    max_tokens: wantTokens(text),
+    /* 采样参数由 LuCI 的「服务设置」决定，浏览器端不再写死 */
+    temperature: (CFG && CFG.temperature) ? parseFloat(CFG.temperature) : 0.7,
+    top_p:       (CFG && CFG.top_p) ? parseFloat(CFG.top_p) : 0.9,
+    top_k:       (CFG && CFG.top_k) ? parseInt(CFG.top_k, 10) : 1,
+    repeat_penalty: (CFG && CFG.repeat_penalty) ? parseFloat(CFG.repeat_penalty) : 1.1
+  };
+
+  setBusy(true); setDot("busy"); tps.textContent = "";
+  ctrl = ("AbortController" in window) ? new AbortController() : null;
+  var timer = setInterval(pollStat, 2000); pollStat();
+
+  fetch(API + "/v1/chat/completions", {
+    method: "POST",
+    headers: authHeaders({"Content-Type":"application/json"}),
+    body: JSON.stringify(payload),
+    signal: ctrl ? ctrl.signal : undefined
+  }).then(function(resp){
+    if (resp.status === 401) throw new Error("401");
+    if (!resp.ok || !resp.body) throw new Error("HTTP " + resp.status);
+    var reader = resp.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
+    function pump(){
+      return reader.read().then(function(r){
+        if (r.done) return;
+        buf += dec.decode(r.value, {stream:true});
+        var lines = buf.split("\n"); buf = lines.pop();
+        for (var i = 0; i < lines.length; i++){
+          var line = lines[i].trim();
+          if (line.indexOf("data:") !== 0) continue;
+          var p = line.slice(5).trim();
+          if (p === "[DONE]") continue;
+          var j; try { j = JSON.parse(p); } catch(e){ continue; }
+          var ch = j.choices && j.choices[0]; if (!ch) continue;
+          if (ch.finish_reason) fr = ch.finish_reason;
+          var piece = (ch.delta && ch.delta.content) || "";
+          if (piece){
+            if (!t0) t0 = performance.now();
+            acc += piece; nChunks++;
+            body.innerHTML = render(acc) + '<span class="caret"></span>';
+            if (stick) scrollDown();
+            if (nChunks % 8 === 0 && t0){
+              var s = (performance.now() - t0) / 1000;
+              if (s > 0.4) tps.textContent = (nChunks / s).toFixed(1) + " tok/s";
+            }
+          }
+        }
+        return pump();
+      });
+    }
+    return pump();
+  }).then(function(){
+    finish(null);
+  }).catch(function(e){
+    if (e && e.name === "AbortError") return finish("__stop__");
+    finish(e && e.message ? e.message : "请求失败");
+  });
+
+  function finish(err){
+    clearInterval(timer);
+    setBusy(false); ctrl = null;
+    if (acc){ HIST.push({role:"assistant", content:acc}); saveHist(); }
+    if (acc){ body.innerHTML = render(acc); }
+    else if (err === "401"){
+      body.innerHTML = '<span class="errline">需要访问口令，请点右上角钥匙</span>';
+      askKey();
+    } else {
+      body.innerHTML = '<span class="errline">' +
+        (err === "__stop__" ? "已停止" : ("出错：" + err)) + "</span>";
+    }
+    if (t0 && nChunks){
+      var s = (performance.now() - t0) / 1000;
+      if (s > 0.5) tps.textContent = (acc.length / s).toFixed(1) + " 字/s";
+    }
+    if (fr === "length") toast("输出达到长度上限被截断，可以说「继续」接着写", 4200);
+    setDot(err ? "err" : "ok");
+    if (!busy) input.focus();
+    if (stick) scrollDown();
+  }
+}
+
+function askKey(){
+  $("keyInput").value = "";
+  $("mask").hidden = false;
+  setTimeout(function(){ $("keyInput").focus(); }, 60);
+}
+$("keyBtn").onclick = askKey;
+$("keyCancel").onclick = function(){ $("mask").hidden = true; };
+$("keyOk").onclick = function(){
+  KEY = $("keyInput").value.trim();
+  if (KEY) localStorage.setItem("rkllm.key", KEY);
+  else localStorage.removeItem("rkllm.key");
+  $("mask").hidden = true;
+  toast(KEY ? "口令已保存" : "已清除口令");
+};
+$("keyInput").addEventListener("keydown", function(e){ if (e.key === "Enter") $("keyOk").click(); });
+$("newBtn").onclick = function(){ if (!busy) newChat(); };
+
+/* ---------- 输入框 ---------- */
+input.addEventListener("input", function(){
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, window.innerHeight * 0.38) + "px";
+});
+input.addEventListener("keydown", function(e){
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
+});
+sendBtn.onclick = send;
+stopBtn.onclick = function(){ if (ctrl) ctrl.abort(); };
+
+/* ---------- 启动 ---------- */
+loadCfg().then(function(){
+  setDot("ok");
+  if (HIST.length === 0) addSys("本地模型跑在这台设备的 NPU 上，不联网。");
+  pollStat(); setInterval(pollStat, 6000);
+  input.focus();
+}).catch(function(e){
+  setDot("err");
+  $("model").textContent = "未配置";
+  addSys("配置读取失败：" + (e && e.message ? e.message : e));
+});
+loadHist();
+
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<%+header%>
+
+<style type="text/css">
+.rc-guide{max-width:920px}
+.rc-guide h2{margin:18px 0 8px;font-size:1.15em;border-bottom:1px solid #ddd;padding-bottom:6px}
+.rc-guide h3{margin:14px 0 6px;font-size:1em;color:#37474f}
+.rc-guide p,.rc-guide li{line-height:1.65;color:#333}
+.rc-guide pre{background:#263238;color:#eceff1;padding:10px 12px;border-radius:6px;
+  overflow-x:auto;font-size:12.5px;line-height:1.5;margin:8px 0;
+  -webkit-user-select:all;user-select:all}
+.rc-guide code{background:#eceff1;color:#c62828;padding:1px 4px;border-radius:3px;font-size:12.5px}
+.rc-guide .box{background:#fff8e1;border-left:4px solid #ffb300;padding:10px 12px;
+  border-radius:4px;margin:10px 0}
+.rc-guide .box.warn{background:#ffebee;border-left-color:#e53935}
+.rc-guide .box.ok{background:#e8f5e9;border-left-color:#43a047}
+.rc-guide table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+.rc-guide th,.rc-guide td{border:1px solid #e0e0e0;padding:6px 8px;text-align:left;vertical-align:top}
+.rc-guide th{background:#f5f5f5}
+</style>
+
+<div class="cbi-map rc-guide">
+<h2 name="content">RKLLM 模型转换说明</h2>
+<div class="cbi-map-descr">
+  在<b>另一台 x86_64 Linux 机器</b>上把 HuggingFace / GGUF 模型转成 <code>.rkllm</code>，再拷到本设备。
+  本设备（RK3576，musl rootfs、无编译器、8G 内存）<b>不适合</b>做转换。
+</div>
+
+<div class="box">
+  <b>本设备自带转换脚本</b>：<code>/opt/rkllm/convert/</code>（convert.py / download_model.py /
+  data_quant.json / run.sh），整个目录拷到转换机：
+  <pre>scp -r root@&lt;本机IP&gt;:/opt/rkllm/convert ~/rkllm-convert</pre>
+</div>
+
+<h2>零、先看约束（选型第一步，别跳过）</h2>
+<table>
+  <tr><th>约束</th><th>数值</th><th>含义</th></tr>
+  <tr><td>NPU 地址窗口</td><td><b>4 GB</b>（32 位 IOVA）</td>
+      <td>模型权重 + 工作区 + KV cache 全部要放进去。
+      4bit 权重：3B≈1.9G、4B≈2.6G、7B≈4.4G → <b>7B/8B 装不下，4B 是上限</b></td></tr>
+  <tr><td>DDR 带宽</td><td>实测 6.8 GB/s</td>
+      <td>每生成 1 个 token 要把权重全读一遍，所以速度 ≈ 带宽 ÷ 权重体积。
+      3B 约 3.2 tok/s、4B 约 2.7、1.7B 约 5。想更快只能换更小的模型</td></tr>
+  <tr><td>CMA</td><td>512 MB</td>
+      <td>NPU 的 task 缓冲必须物理连续，占约 340 MB。别把 cma= 调小</td></tr>
+</table>
+<div class="box">
+  <b>文件大小 ≠ NPU 缓冲</b>：<code>.rkllm</code> 里含 F16 embedding 和容器开销，文件 4.4G 的
+  Qwen3-4B 实际只占约 2.6G 缓冲。所以<b>别拿文件大小判断装不装得下</b>，看参数量和 4bit 权重体积。
+</div>
+
+<h2>一、转换机环境（可直接复制）</h2>
+<table>
+  <tr><th>项目</th><th>要求</th></tr>
+  <tr><td>CPU 架构</td><td>x86_64 —— rkllm-toolkit 只发 x86_64 轮子（cp310/cp311/cp312），ARM 装不上</td></tr>
+  <tr><td>Python</td><td>3.10 ~ 3.12（本包提供的轮子实测可用；toolkit 1.2.0 起官方也支持 3.9）</td></tr>
+  <tr><td>磁盘</td><td>≥ 20 G（源模型 + 输出 + 临时）</td></tr>
+  <tr><td>内存</td><td>走 HF 权重：3B 约 12 G、4B 约 16 G、7B 约 28 G（CPU 上只能用 float32）<br>
+      走 Q4_0 GGUF：约等于文件大小 × 2~3，3B/4B 只要 8 G 以内</td></tr>
+</table>
+
+<pre># 1) 虚拟环境
+python3 -m venv ~/rkllm-venv &amp;&amp; . ~/rkllm-venv/bin/activate
+
+# 2) 依赖（清华源）
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --upgrade pip
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple \
+    torch transformers modelscope numpy protobuf
+
+# 3) rkllm-toolkit（版本必须 ≤ 设备上 librkllmrt 的版本，本机是 1.3.1）
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple rkllm-toolkit==1.3.1
+
+# 4) 验证
+python3 -c "from rkllm.api import RKLLM; print('toolkit ok')"</pre>
+
+<div class="box">
+  如果 pip 源里没有 <code>rkllm-toolkit</code>：到瑞芯微官方发布页下载 whl
+  <code>https://console.zbox.filez.com/l/I00fc3</code>（密码 <code>rknn</code>），
+  选 <code>rkllm_toolkit-1.3.1-cpXX-cpXX-linux_x86_64.whl</code>，然后
+  <code>pip install ./rkllm_toolkit-*.whl</code>。
+</div>
+
+<h2>二、拿到模型</h2>
+
+<h3>方式 A：HF 原始权重（质量最好，吃内存）</h3>
+<pre>python3 -c "from modelscope import snapshot_download; \
+snapshot_download('Qwen/Qwen2.5-3B-Instruct', cache_dir='.')"
+# 目录落在 ./models/Qwen--Qwen2.5-3B-Instruct/snapshots/master/</pre>
+
+<h3>方式 B：Q4_0 的 GGUF（内存省，但要检查 embedding 类型）</h3>
+<pre>python3 -c "from modelscope import snapshot_download; \
+snapshot_download('Qwen/Qwen2.5-3B-Instruct-GGUF', \
+allow_patterns=['*q4_0.gguf'], cache_dir='.')
+
+# 下载路径是 ./models/&lt;org&gt;--&lt;repo&gt;/snapshots/master/xxx.gguf，用 find 最稳：
+F=$(find . -name "*q4_0.gguf" | head -1); echo "$F"; ls -lh "$F"</pre>
+
+<table>
+  <tr><th>模型</th><th>来源</th><th>备注</th></tr>
+  <tr><td>Qwen2.5-3B-Instruct</td><td>ModelScope <code>Qwen/Qwen2.5-3B-Instruct</code></td>
+      <td>HF 权重；4bit 权重 1.9G，实测 3.2 tok/s</td></tr>
+  <tr><td>Qwen3-4B / 1.7B</td><td>ModelScope <code>Qwen/Qwen3-4B</code> / <code>Qwen3-1.7B</code></td>
+      <td>Qwen3 需要 toolkit ≥ 1.2.1（本机 1.3.1 支持）。4B 实测 2.7 tok/s、质量明显更好；
+      1.7B 约 5 tok/s 但多步推理会算错，仅供参考</td></tr>
+  <tr><td>Qwen2.5/3 的 GGUF</td><td><code>Qwen/Qwen2.5-3B-Instruct-GGUF</code>、
+      <code>unsloth/Qwen3-4B-GGUF</code></td>
+      <td>取 <code>q4_0</code> 文件。<b>Q8_0 / Q4_K_M 不能直接用</b>，见下一节</td></tr>
+  <tr><td>7B / 8B</td><td>任意</td>
+      <td><b>本设备装不下</b>（4bit 权重 4.4G+ &gt; 4G 地址窗口），别再试了</td></tr>
+</table>
+
+<h3>GGUF 类型陷阱（最容易卡的一步）</h3>
+<p>toolkit 的 GGUF 入口只认三种张量类型：<code>F16</code>、<code>Q4_0</code>、<code>F32</code>，
+并且<b>要求 token_embd 是 F16</b>。而 unsloth 等发布的 Q4_0 往往是混合量化：
+embedding 用 Q6_K，直接喂会报</p>
+<pre>ERROR: Found unsupported GGMLQuantizationType: token_embd.weight -&gt; Q6_K!
+       we only support these types: ['F16', 'Q4_0', 'F32']</pre>
+<p>解决：用 llama.cpp 的 <code>llama-quantize</code> 重做一遍。最好拿 <b>Q8_0</b> 当源（近无损），
+输出 Q4_0 但 embedding/输出层保持 F16：</p>
+<pre># 在 x86 上自己编一个 llama.cpp（只要 llama-quantize 这个工具）
+git clone https://github.com/ggml-org/llama.cpp &amp;&amp; cd llama.cpp
+cmake -B build &amp;&amp; cmake --build build -j --target llama-quantize
+
+# Q8_0 源 → Q4_0（embedding 保持 F16）
+./build/bin/llama-quantize \
+    --allow-requantize --leave-output-tensor --token-embedding-type f16 \
+    model-Q8_0.gguf model-Q4_0-rk.gguf Q4_0</pre>
+<div class="box warn">
+  <code>--allow-requantize</code> 不能少，否则报
+  <code>requantizing from type q8_0 is disabled</code>。
+  转出来的文件会含 F16 embedding，比纯 Q4_0 略大（4B 约 2.7G），这是正常的。
+</div>
+
+<h2>三、转换</h2>
+<pre>cd ~/rkllm-convert
+
+# 方式 A：HF 目录
+python3 convert.py -m ./Qwen2.5-3B-Instruct \
+    -o qwen2.5-3b_w4a16_rk3576.rkllm \
+    --dtype-q w4a16_g32 --algo grq --npu-core 2 --ctx 4096
+
+# 方式 B：GGUF（先按上节处理过 embedding）
+sh run.sh model-Q4_0-rk.gguf qwen3-4b_w4a16_rk3576.rkllm 4096
+#   run.sh 参数：$1 模型、$2 输出名（可省）、$3 ctx（可省，默认 4096）</pre>
+
+<div class="box warn">
+  <b>HF 权重在 CPU 上只能用 float32</b>：toolkit 会提示
+  <code>cpu device not support float16/bfloat16, switch to float32</code>。
+  3B 约 12 G、4B 约 16 G 内存，不够就卡在换页或直接 Killed →
+  加 swap，或者改用 GGUF 方式。
+</div>
+
+<h2>四、参数含义</h2>
+<table>
+  <tr><th>参数</th><th>说明</th></tr>
+  <tr><td><code>--dtype-q w4a16_g32</code></td>
+      <td>4bit 权重 + 16bit 激活，group 32；RK3576 上速度/质量最好的一档。
+      还有 <code>w4a16</code>（不指定 group，用工具默认）、<code>w4a16_g64/g128</code>、<code>w8a8</code>（8bit：质量更好，但体积翻倍、速度更慢）</td></tr>
+  <tr><td><code>--algo grq</code></td>
+      <td>官方推荐的 4bit 量化算法（只支持 4bit）；不填默认也是 grq</td></tr>
+  <tr><td><code>--npu-core 2</code></td>
+      <td>用 NPU 两个核心（1 或 2）。双核吞吐更高，单核留给并发场景</td></tr>
+  <tr><td><code>--ctx 4096</code></td>
+      <td>上下文长度，<b>转换时写死进模型</b>，之后改 UCI 的 ctx 无效。
+      toolkit ≥1.2.0 最大支持 16384。KV cache 大小按模型算：<br>
+      2 × 层数 × KV头数 × head_dim × 2B / token<br>
+      Qwen2.5-3B（36层/2头/128）≈36 KB/token → 4096≈147MB、8192≈295MB；<br>
+      Qwen3-4B（36层/8头/128）≈147 KB/token → 4096≈590MB、8192≈1.2G。<br>
+      这些都要算进 4G 地址窗口，而且 ctx 越大 prefill 越慢</td></tr>
+  <tr><td><code>--hybrid-rate</code></td>
+      <td>混合推理比例（部分层放 CPU），一般不用；本机没用过</td></tr>
+</table>
+
+<h2>五、拷到本设备并启用</h2>
+<pre># 1) 拷到持久目录（/tmp 是内存盘，重启就没了）
+scp xxx_w4a16_rk3576.rkllm root@&lt;本机IP&gt;:/root/models/
+
+# 2) 在「RKLLM 推理 → 设置」里选中保存（自动重启），或命令行：
+uci set rkllm.main.model='/root/models/xxx_w4a16_rk3576.rkllm'
+uci commit rkllm &amp;&amp; /etc/init.d/rkllm restart
+
+# 3) 验证：加载 5~25 秒（1.7B 约 6 秒，4B 约 20 秒）
+curl -s http://127.0.0.1:8095/health      # 看 model 是否为新模型
+curl -s http://127.0.0.1:8095/v1/models
+tail -3 /tmp/rkllm.log                    # loaded in Xs, listening on :8095
+dmesg | grep -c "failed to malloc"        # 应为 0</pre>
+
+<h2>六、常见错误</h2>
+<table>
+  <tr><th>现象</th><th>原因 / 处理</th></tr>
+  <tr><td><code>unsupported GGMLQuantizationType: token_embd.weight -&gt; Q6_K</code></td>
+      <td>GGUF 的 embedding 不是 F16：用 <code>llama-quantize --leave-output-tensor
+      --token-embedding-type f16</code> 重做（见第二节）</td></tr>
+  <tr><td><code>Not support GGMLQuantizationType: MOSTLY_Q8_0</code></td>
+      <td>toolkit 的 GGUF 入口只吃 Q4_0 / F16：先降到 Q4_0</td></tr>
+  <tr><td><code>requantizing from type q8_0 is disabled</code></td>
+      <td>llama-quantize 少了 <code>--allow-requantize</code></td></tr>
+  <tr><td>转换卡住 / Killed</td>
+      <td>HF 权重走了 float32，内存不够：加 swap 或改 GGUF 方式</td></tr>
+  <tr><td><code>cpu device not support float16! switch to float32!</code></td>
+      <td>正常提示，注意内存</td></tr>
+  <tr><td>服务起不来 / <code>load model file error</code></td>
+      <td>路径不对或文件不全（比对 md5）；放 /tmp 里重启就丢</td></tr>
+  <tr><td><code>failed to malloc npu memory, size: X</code></td>
+      <td>X &gt; 4G 就是窗口装不下（换更小模型）；否则是已加载了一份，先停服务再测</td></tr>
+  <tr><td>能加载但回答乱 / 自说自话</td>
+      <td>prompt 模板不对：本服务按 ChatML 拼，Qwen3 需 <code>/no_think</code>（已内置开关）</td></tr>
+  <tr><td>Qwen3 回答前有一大段推理</td>
+      <td>思考模式没关：设置页「思考模式」保持关闭，或 UCI <code>thinking=0</code></td></tr>
+</table>
+
+<div class="box ok">
+  实测速度（w4a16）：Qwen3-1.7B 5.0、Qwen2.5-3B 3.2、Qwen3-4B 2.7 tok/s。
+  瓶颈是 32 位 DDR 带宽，不是 NPU 算力。
+  转完先在本机 <code>/health</code> 看 <code>requests</code> 递增、页面问一句"你好"再接入应用。
+</div>
+</div>
+
+<%+footer%>

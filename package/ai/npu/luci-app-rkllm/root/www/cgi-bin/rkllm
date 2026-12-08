@@ -1,0 +1,54 @@
+#!/bin/sh
+# /cgi-bin/rkllm —— NPU 助手页面的配置/状态接口
+#
+#   GET ?            -> {"ok":1,"enabled":..,"port":..,"model":..,"need_key":..}
+#   GET ?stat=1      -> {"ok":1,"npu":"Core0:  0%, Core1:  0%,","freq":786432037,
+#                        "mem_total":..,"mem_avail":..}
+#
+# 配置只信 /etc/config/rkllm；这里不做任何默认值兜底，缺项就让前端报错，
+# 免得页面和 UCI 各说各话。口令（key_file 内容）永远不出现在响应里。
+
+. /lib/functions.sh
+
+config_load rkllm
+config_get_bool enabled main enabled 0
+config_get port     main port
+config_get model    main model
+config_get key_file main key_file
+config_get max_tokens main max_tokens 512
+config_get ctx        main ctx 4096
+config_get temperature main temperature 0.7
+config_get top_p       main top_p 0.9
+config_get top_k       main top_k 1
+config_get repeat_penalty main repeat_penalty 1.1
+
+printf 'Content-Type: application/json\r\n'
+printf 'Cache-Control: no-store\r\n'
+printf 'Access-Control-Allow-Origin: *\r\n'
+printf '\r\n'
+
+# 页面请求带防缓存参数（stat=1&_=<ts>），所以按前缀匹配，不能等值比较
+case "$QUERY_STRING" in
+stat=1*)
+	npu="$(cat /sys/kernel/debug/rknpu/load 2>/dev/null | tr -d '\n')"
+	# 这块板子没有 devfreq（DMC/NPU 都没挂），频率从 rknpu 的 debugfs 取
+	freq="$(cat /sys/kernel/debug/rknpu/freq 2>/dev/null || cat /sys/class/devfreq/*.npu/cur_freq 2>/dev/null | head -1)"
+	mt="$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+	ma="$(awk '/MemAvailable/{print $2}' /proc/meminfo)"
+	printf '{"ok":1,"npu":"%s","freq":%s,"mem_total":%s,"mem_avail":%s}\n' \
+		"$npu" "${freq:-0}" "${mt:-0}" "${ma:-0}"
+	exit 0
+	;;
+esac
+
+model="${model##*/}"
+model="${model%.rkllm}"
+model=$(printf '%s' "$model" | tr -d '\\"')
+
+need_key=0
+[ -n "$key_file" ] && [ -s "$key_file" ] && need_key=1
+
+printf '{"ok":1,"enabled":%s,"port":"%s","model":"%s","need_key":%s,"max_tokens":%s,"ctx":%s,"temperature":%s,"top_p":%s,"top_k":%s,"repeat_penalty":%s}\n' \
+	"$([ "$enabled" = "1" ] && echo 1 || echo 0)" \
+	"$port" "$model" "$need_key" "${max_tokens:-512}" "${ctx:-4096}" \
+	"${temperature:-0.7}" "${top_p:-0.9}" "${top_k:-1}" "${repeat_penalty:-1.1}"

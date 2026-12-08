@@ -1,0 +1,5 @@
+#!/bin/sh
+# rkllm-server 的 glibc 加载器包装（librkllmrt.so 是 glibc 闭源库）
+exec /opt/glibc/ld-linux-aarch64.so.1 \
+	--library-path /opt/glibc:/opt/rkllm/lib \
+	/opt/rkllm/bin/rkllm-server "$@"

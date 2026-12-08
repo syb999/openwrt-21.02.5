@@ -1,0 +1,13 @@
+--- a/sound/soc/codecs/es8328.c	2026-12-08 22:30:57.220172286 +0800
++++ b/sound/soc/codecs/es8328.c	2026-12-08 22:30:57.224172500 +0800
+@@ -737,9 +737,7 @@
+ 	case SNDRV_PCM_TRIGGER_START:
+ 	case SNDRV_PCM_TRIGGER_RESUME:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
+-		es8328->resync_left = 3;
+-		schedule_delayed_work(&es8328->resync_work,
+-				      msecs_to_jiffies(1500));
++		/* 不再任何寄存器重写：DAPM 自己会正确上电，反复写反而把电源块按住 */
+ 		break;
+ 	case SNDRV_PCM_TRIGGER_STOP:
+ 	case SNDRV_PCM_TRIGGER_SUSPEND:

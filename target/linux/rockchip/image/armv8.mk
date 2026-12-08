@@ -151,7 +151,7 @@ define Device/rockchip_rk3576_test1
     usbutils mount-utils badblocks \
     alsa-utils -urngd \
     rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime \
-    rkllm-runtime \
+    rkllm-runtime luci-app-rkllm \
     rk35xx-yolov5n luci-app-rk35xx-yolov5n \
     luci-app-vputrans
 endef
