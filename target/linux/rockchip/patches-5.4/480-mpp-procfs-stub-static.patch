@@ -1,0 +1,12 @@
+--- a/drivers/video/rockchip/mpp/mpp_common.h	2026-12-08 20:45:44.084565809 +0800
++++ b/drivers/video/rockchip/mpp/mpp_common.h	2026-12-08 20:45:44.084565809 +0800
+@@ -841,7 +841,8 @@
+ {
+ 	return 0;
+ }
+-void mpp_procfs_create_common(struct proc_dir_entry *parent, struct mpp_dev *mpp)
++static inline void mpp_procfs_create_common(struct proc_dir_entry *parent,
++					    struct mpp_dev *mpp)
+ {
+ }
+ #endif
