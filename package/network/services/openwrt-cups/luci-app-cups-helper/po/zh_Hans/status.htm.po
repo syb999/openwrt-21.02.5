@@ -35,6 +35,12 @@ msgstr "（未设置）"
 msgid "Client address"
 msgstr "客户端地址"
 
+msgid "Linux, macOS, Android"
+msgstr "Linux、macOS、Android"
+
+msgid "Windows - select a shared printer by name"
+msgstr "Windows —— 按名称选择共享打印机时填这个"
+
 msgid "raw queues"
 msgstr "raw 队列"
 

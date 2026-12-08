@@ -89,8 +89,22 @@
 		<tr><td><%:Default printer%></td>
 		    <td><%= dflt or translate("(none)") %></td></tr>
 		<tr><td><%:Client address%></td>
-		    <td><code>ipp://<%=ip%>:631/printers/&lt;name&gt;</code>　
-		        <code>socket://<%=ip%>:9100</code> <small>(<%:raw queues%>)</small></td></tr>
+		<%
+			-- 客户端要填的地址: 用真实队列名, 不写 <name> 占位符。
+			-- ipp:// 给 Linux/macOS/Android; Windows 的"按名称选择共享打印机"只认 http://
+			-- (它内部转 IPP), 填 ipp:// 会被向导直接拒掉。
+			-- socket://…:9100 只有 p910nd 真在监听时才给 —— 本构建 CUPS 用 libusb 后端,
+			-- 与 p910nd 互斥, 没装 p910nd 时 9100 是死端口, 写出来就是坑。
+			local q0 = dflt or (printers[1] and printers[1].name)
+			local l9100 = (sh("netstat -tln 2>/dev/null | grep -c ':9100 '") ~= "0")
+		%>
+		    <td><% if q0 then %><code>ipp://<%=ip%>:631/printers/<%=pcdata(q0)%></code>
+		        <small>(<%:Linux, macOS, Android%>)</small><br>
+		        <code>http://<%=ip%>:631/printers/<%=pcdata(q0)%></code>
+		        <small>(<%:Windows - select a shared printer by name%>)</small>
+		        <% else %><code>ipp://<%=ip%>:631/printers/&lt;queue&gt;</code><br>
+		        <code>http://<%=ip%>:631/printers/&lt;queue&gt;</code><% end %>
+		        <% if l9100 then %><br><code>socket://<%=ip%>:9100</code> <small>(<%:raw queues%>)</small><% end %></td></tr>
 	</table>
 	<div style="margin-top:10px">
 		<% local acts = { {"start", "Start"}, {"restart", "Restart"},
@@ -121,7 +135,8 @@
 		<% for _, p in ipairs(printers) do %>
 		<tr>
 			<td><%=pcdata(p.name)%><% if dflt == p.name then %>
-				<small style="color:#146c2e">(<%:default%>)</small><% end %></td>
+				<small style="color:#146c2e">(<%:default%>)</small><% end %>
+				<br><small><code>ipp://<%=ip%>:631/printers/<%=pcdata(p.name)%></code></small></td>
 			<td><% if p.disabled then %><span style="color:#b00"><%=p.state%></span>
 				<% else %><%=p.state%><% end %></td>
 			<td><code><%=pcdata(p.uri)%></code></td>

@@ -10,6 +10,14 @@ start() {
 	mkdir -m 0755 -p /var/run/cups
 	# CUPS 2.x 以非特权账号运行（cups-files.conf 里 User lp）
 	chown -R lp:lp /var/cache/cups /var/cups /var/spool/cups /var/run/cups 2>/dev/null
+	# 过滤链由 cupsd 以 lp 用户 exec，过滤器必须 0755。
+	# 若某个包把它装成 754（历史镜像的 bug），作业会全部
+	# execv failed: Permission denied / status 113 → 后端 Sent 0 bytes。
+	# 每次启动纠正一次，代价可忽略，且只动 filter（backend 的 0700 是
+	# cups 用来判断"以 root 跑"的标记，不能改）。
+	for f in /usr/lib/cups/filter/*; do
+		[ -f "$f" ] && chmod 0755 "$f" 2>/dev/null
+	done
 	service_start /usr/sbin/cupsd
 }
 
