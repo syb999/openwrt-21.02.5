@@ -7,6 +7,14 @@
 ONLY_MDNS=0
 [ "$1" = "mdns" ] && ONLY_MDNS=1
 
+# CUPS 拒绝执行 group-writable 目录里的 filter：
+#   "Directory /usr/lib/cups/filter has insecure permissions" -> "Unable to start filter pdftopdf"
+# 打包时目录权限若被留成 0775（老版本包就是这样），所有打印作业会直接失败，
+# 界面上表现为"点测试页没反应"。每次 apply 都覆盖一遍，任何来源的 0775 都能自愈。
+for d in /usr/lib/cups /usr/lib/cups/filter /usr/lib/cups/backend; do
+	[ -d "$d" ] && [ "$(stat -c %a "$d" 2>/dev/null)" != "755" ] && chmod 755 "$d"
+done
+
 CONF=cups_helper.main
 CUPSD_CONF=/etc/cups/cupsd.conf
 PPD_DIR=/etc/cups/ppd
