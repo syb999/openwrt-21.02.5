@@ -2768,8 +2768,21 @@ static int doc_pages(const char *t) {
     return 0;
 }
 
+static const char *doc_style(const char *t) {
+    if (!t) return "project";
+    if (strstr(t, "教程") || strstr(t, "教学") || strstr(t, "入门") || strstr(t, "指南")
+        || strstr(t, "上手") || strstr(t, "步骤") || strstr(t, "怎么") || strstr(t, "如何")
+        || strstr(t, "tutorial") || strstr(t, "Tutorial") || strstr(t, "howto"))
+        return "tutorial";
+    if (strstr(t, "艺术") || strstr(t, "创意") || strstr(t, "设计感") || strstr(t, "海报")
+        || strstr(t, "文艺") || strstr(t, "视觉叙事"))
+        return "art";
+    return "project";
+}
+
 static char *gen_doc_md(const char *topic, int parts, int ppt, int per_part,
-                        int chars_each, const char *host, int port, const char *model) {
+                        int chars_each, const char *host, int port, const char *model,
+                        const char *style) {
     char *all = calloc(1, 40000);
     if (!all) return NULL;
     size_t used = 0;
@@ -2792,14 +2805,27 @@ static char *gen_doc_md(const char *topic, int parts, int ppt, int per_part,
         }
 
         /* 系统提示里不放引号：这段是直接拼进 JSON 字符串的，少一层转义少一个坑 */
-        const char *sysp = ppt
-            ? "你是文档撰写助手。只输出 Markdown：每页以一行「# 标题」开始，"
-              "标题写实质内容，绝对不要写「第1页」这种占位标题；"
-              "标题下面列 3 到 5 条「- 要点」，要点必须具体（术语、数字、步骤、配置项）。"
-              "第 1 页是封面，标题就是主题本身。"
-              "不要目录、不要解释、不要任何前后缀。"
-            : "你是文档撰写助手。只输出 Markdown 正文：用「## 小标题」分节，"
-              "小标题写实质内容，每节一个完整段落，不要目录、不要解释、不要标注字数。";
+        const char *sysp;
+        if (!ppt)
+            sysp = "你是文档撰写助手。只输出 Markdown 正文：用「## 小标题」分节，"
+                   "小标题写实质内容，每节一个完整段落，不要目录、不要解释、不要标注字数。";
+        else if (!strcmp(style, "tutorial"))
+            sysp = "你是教程作者。只输出 Markdown：每页以「# 标题」开始，标题写这一步要做什么，"
+                   "不要写「第1页」；每页列 2 到 4 条「- 要点」，要点必须是可执行的动作、命令或参数。"
+                   "第 1 页是封面，标题写读者学完能做什么；第 2 页标题写「你将学会」，列 3 到 4 条能力；"
+                   "最后一页标题写「检查表」，列 4 到 6 条验收项。"
+                   "命令用 ``` 代码块包住，一行一条。容易出错的点单独一页，标题以「注意：」开头。"
+                   "不要解释、不要前后缀。";
+        else if (!strcmp(style, "art"))
+            sysp = "你是视觉叙事作者。只输出 Markdown：每页以「# 标题」开始，标题是一句有画面感的短句，"
+                   "不超过 20 字，不要写「第1页」；每页最多 2 条「- 要点」，每条不超过 20 字。"
+                   "第 1 页是封面，标题就是主题。不要解释、不要前后缀。";
+        else
+            sysp = "你是提案撰写助手。只输出 Markdown：每页以「# 标题」开始，"
+                   "标题写实质内容，绝对不要写「第1页」这种占位标题；"
+                   "标题下面列 3 到 5 条「- 要点」，要点必须具体（术语、数字、步骤、配置项）。"
+                   "第 1 页是封面，标题就是主题本身；第 2 页标题写「目录」，列 4 到 6 个章节名。"
+                   "不要解释、不要任何前后缀。";
 
         if (all[0])
             snprintf(body, BIG,
@@ -2885,9 +2911,11 @@ static int try_write_doc(const char *task, const char *host, int port, const cha
         if (parts > 12) parts = 12;
     }
 
-    printf("（文档生成：%s，%d 个%s）\n", ppt ? "PPT" : (pdf ? "PDF" : "Word"),
+    const char *style = ppt ? doc_style(task) : "";
+    printf("（文档生成：%s%s，%d 个%s）\n", ppt ? "PPT" : (pdf ? "PDF" : "Word"),
+           (ppt && strcmp(style, "project")) ? (strcmp(style, "tutorial") ? "·艺术" : "·教程") : "",
            parts, ppt ? "页面" : "小节");
-    char *md = gen_doc_md(task, parts, ppt, per_part, chars_each, host, port, model);
+    char *md = gen_doc_md(task, parts, ppt, per_part, chars_each, host, port, model, style);
     if (!md) { printf("（模型没给出内容，改走正常流程）\n"); return 0; }
 
     char outdir[256], outp[512];
@@ -2903,8 +2931,13 @@ static int try_write_doc(const char *task, const char *host, int port, const cha
     if (!me || !call) { free(me); free(call); free(md); return 0; }
     jesc(md, me, mcap);
     free(md);
-    snprintf(call, mcap + 256,
-        "{\"op\":\"%s\",\"path\":\"%s\",\"markdown\":\"%s\"}", ext, outp, me);
+    if (ppt && style[0])
+        snprintf(call, mcap + 256,
+            "{\"op\":\"%s\",\"path\":\"%s\",\"markdown\":\"%s\",\"style\":\"%s\"}",
+            ext, outp, me, style);
+    else
+        snprintf(call, mcap + 256,
+            "{\"op\":\"%s\",\"path\":\"%s\",\"markdown\":\"%s\"}", ext, outp, me);
     free(me);
 
     printf("【插件 doc 开始工作】\n");
@@ -3269,9 +3302,12 @@ int main(int argc, char **argv) {
          "用户：看看最近 20 行日志\n→ {\"tool\":\"owrt\",\"op\":\"logread\",\"lines\":20}\n"},
         {"net", "ping port resolve route arp stat link wifi trace hostname", ""},
         {"math", "calc solve system stat num（应用题给 task 让插件自己判题型）", ""},
-        {"doc", "docx xlsx pptx pdf text（Office/PDF 读写，必须有 path）",
+        {"doc", "docx xlsx pptx pdf text（必需 path；pptx 带 style=project/tutorial/art，"
+                "分别对应 项目介绍/教程/艺术）",
          "用户：把这段内容导出成 docx\n→ {\"tool\":\"doc\",\"op\":\"docx\","
-         "\"path\":\"/tmp/llama_agent/gen/a.docx\",\"content\":\"...\"}\n"},
+         "\"path\":\"/tmp/llama_agent/gen/a.docx\",\"content\":\"...\"}\n"
+         "用户：写一份教程类的 PPT\n→ {\"tool\":\"doc\",\"op\":\"pptx\",\"style\":\"tutorial\","
+         "\"path\":\"/tmp/llama_agent/gen/a.pptx\",\"markdown\":\"# 页标题\\n- 要点\"}\n"},
         {"jq", "probe get query csv table keys（JSON）", ""},
         {"table", "sort（文本表格排序）", ""},
         {"browser", "probe autologin hunt drag captcha cookie shot", ""},

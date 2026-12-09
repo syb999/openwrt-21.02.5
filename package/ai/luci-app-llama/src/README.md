@@ -802,6 +802,22 @@ EOF
 加 PPT 版式、改 Excel 样式都在这一步做——`python-pptx` / `openpyxl`
 的排版能力用 C 重写不值得。
 
+### PPT 三种风格（pptx）
+
+`do_pptx` 按 `style` 选版式和配色，不传默认 `project`，中文风格名也认：
+
+| style | 中文 | 版式 | 主题 |
+|---|---|---|---|
+| `project` | 项目介绍 | cover / agenda / bullets / two_col / data / table / timeline / team / quote / closing | 商务深蓝、科技青、暖橙、墨紫、暗夜 |
+| `tutorial` | 教程 | tut_cover / objectives / steps / code / tip / checklist / tut_closing | 讲堂青、讲义橙、极客石墨 |
+| `art` | 艺术 | art_cover / statement / art_list / hero / gallery / split / art_quote / art_closing | 午夜霓虹、赤陶、水墨、鸢尾 |
+
+- 入口：`{"op":"pptx","style":"tutorial","slides":[...]}` 或 `markdown`。
+- `markdown` 通道认 `# 页标题`、`- 要点`、`1. 步骤`、`> 提示/警告`、围栏代码块（进 code 页）。
+- `_guess_layout` 按 style 选版式：教程认 code/checklist/「注意」，艺术按字数走大字页或大序号列表。
+- agent 的 PPT 直连（`try_write_doc`）从任务词判断风格，并把 `style` 一起交给 doc。
+- 字号用 `_fit()` 按框宽高自动收缩，长标题不会压到装饰元素上。
+
 ## 几个关键设计
 
 **任务分块**（`CHUNKS[]`）

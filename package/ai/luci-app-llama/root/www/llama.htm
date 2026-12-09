@@ -2631,14 +2631,20 @@
     },
 
     doc: {
-      what: "文档读写。读：PDF / Word / Excel / PPT / 纯文本 → 纯文本；写：生成或修改 docx / xlsx / pptx / pdf。",
+      what: "文档读写。读：PDF / Word / Excel / PPT / 纯文本 → 纯文本；写：生成或修改 docx / xlsx / pptx / pdf。PPT 有三种风格：项目介绍 / 教程 / 艺术。",
       ops: [
         {n: "read", d: "读文档内容。PDF 走 pypdf，Office 走对应库，输出纯文本。",
          c: '{"op":"read","path":"/tmp/报告.pdf"}'},
         {n: "write", d: "生成文档，按文件扩展名自动选格式（.docx / .xlsx / .pptx / .pdf / .md）。",
-         c: '{"op":"write","path":"/tmp/报告.docx","content":"# 标题\\n正文内容"}'}
+         c: '{"op":"write","path":"/tmp/报告.docx","content":"# 标题\\n正文内容"}'},
+        {n: "项目介绍 PPT", d: "商务提案风格：封面、目录、痛点、方案双栏、指标、对比表、里程碑、团队、收尾。",
+         c: '{"op":"pptx","path":"/tmp/方案.pptx","style":"project","slides":[{"title":"项目名","subtitle":"一句话价值"},{"title":"目录","bullets":["背景","方案","数据"]}]}'},
+        {n: "教程 PPT", d: "分步教学风格：学习目标、步骤清单、深色代码卡、注意页、检查表、练习。",
+         c: '{"op":"pptx","path":"/tmp/教程.pptx","style":"tutorial","slides":[{"title":"30 分钟跑通","subtitle":"以 RK3566 为例"},{"title":"你将学会","bullets":["编译并部署","托管服务"]},{"title":"第一步：确认环境","code":"$ uname -m\\n$ free -m"}]}'},
+        {n: "艺术 PPT", d: "大字海报风格：整屏大字、引文、拼贴、斜切色块，适合表达概念和情绪。",
+         c: '{"op":"pptx","path":"/tmp/海报.pptx","style":"art","slides":[{"title":"光在边缘处熄灭","subtitle":"一组观察"},{"title":"每一台离线的机器，都是一座小岛。","statement":"每一台离线的机器，都是一座小岛。"}]}'}
       ],
-      note: "读 PDF 只出文本，不保留排版；扫描件没有文字层，读出来是空的。写 xlsx 时用 | 分隔的表格文本会更省事。"
+      note: "style 不传默认 project（项目介绍）；也接受 markdown 字段（每页 # 标题 + - 要点，代码用 ``` 包住）。表格用 rows、指标用 stats、里程碑用 timeline、团队用 team。"
     },
 
     batch: {
