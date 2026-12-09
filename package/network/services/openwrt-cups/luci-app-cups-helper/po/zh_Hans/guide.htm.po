@@ -1,0 +1,120 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Add the printer: client setup"
+msgstr "添加打印机：客户端流程"
+
+msgid "Print server"
+msgstr "打印服务器"
+
+msgid "Default queue"
+msgstr "默认队列"
+
+msgid "Queue"
+msgstr "队列"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Client driver"
+msgstr "客户端驱动"
+
+msgid "Download PPD"
+msgstr "下载 PPD"
+
+msgid "raw queue (no PPD, data is passed through as-is)"
+msgstr "raw 队列（没有 PPD，数据原样透传）"
+
+msgid "The downloaded PPD is exactly the one this queue uses. Installing the same PPD on the client gives identical output."
+msgstr "下载到的 PPD 就是这条队列正在用的那一份。客户端装同一份 PPD，打印效果与盒子一致。"
+
+msgid "Windows 10 / 11"
+msgstr "Windows 10 / 11"
+
+msgid "Option A (SMB share, double-click install)"
+msgstr "方式 A（SMB 共享，双击安装）"
+
+msgid "Type this in the Explorer address bar:"
+msgstr "在资源管理器地址栏输入："
+
+msgid "Pick the local driver \"HP LaserJet Professional P1106\" when asked; if it is missing, run Windows Update once."
+msgstr "弹出驱动选择时选本机的「HP LaserJet Professional P1106」；列表里没有就点 Windows Update 拉一次。"
+
+msgid "Option B (IPP port, most reliable)"
+msgstr "方式 B（IPP 端口，最稳）"
+
+msgid "Settings -> Bluetooth & devices -> Printers & scanners -> Add device"
+msgstr "设置 -> 蓝牙和其他设备 -> 打印机和扫描仪 -> 添加设备"
+
+msgid "Click \"The printer that I want isn't listed\" -> \"Select a shared printer by name\""
+msgstr "点「我需要的打印机不在列表中」->「按名称选择共享打印机」"
+
+msgid "Enter this URL, then pick the local HP driver:"
+msgstr "填这个地址，下一步后选本地 HP 驱动："
+
+msgid "Note:"
+msgstr "注意："
+
+msgid "Windows discovers printers over WSD, not mDNS. Even if iPhone or macOS find it automatically, Windows will not - use one of the two methods above."
+msgstr "Windows 的“搜索打印机”走 WSD、不认 mDNS —— 即使 iPhone/macOS 能自动看到，Windows 也搜不到，必须用上面两种方式之一添加。"
+
+msgid "If adding fails with 0xC00000E5 or 1219 that is a stale Windows session: run"
+msgstr "添加时报 0xC00000E5 或 1219 是 Windows 端的旧会话缓存，执行"
+
+msgid "or reboot the PC and try again."
+msgstr "或重启电脑后再试。"
+
+msgid "Windows 7"
+msgstr "Windows 7"
+
+msgid "Control Panel -> Devices and Printers -> Add a printer -> Add a local printer"
+msgstr "控制面板 -> 设备和打印机 -> 添加打印机 -> 添加本地打印机"
+
+msgid "Create a new port -> port type \"Local Port\" -> port name:"
+msgstr "创建新端口 -> 端口类型选「Local Port」-> 端口名填："
+
+msgid "Vendor HP, model \"HP LaserJet Professional P1106\" (use the local driver, not the server driver list)."
+msgstr "厂商选 HP，型号选「HP LaserJet Professional P1106」（用本机驱动，不要用服务器的驱动列表）。"
+
+msgid "Linux (Mint / Ubuntu / Debian)"
+msgstr "Linux（Mint / Ubuntu / Debian）"
+
+msgid "Option A: use the PPD downloaded here (client renders, all options available)"
+msgstr "方式 A：用本页下载的 PPD（客户端渲染，选项最全）"
+
+msgid "Option B: let the router render (no driver needed on the client)"
+msgstr "方式 B：让盒子渲染（客户端不用装驱动）"
+
+msgid "Option C: graphical UI"
+msgstr "方式 C：图形界面"
+
+msgid "Settings -> Printers -> Add, pick \"queue @ host\" from the network list. In the driver step choose \"Provide PPD file\" and point it at the downloaded .ppd (GNOME may skip the driver page and use driverless - that works too, the router renders)."
+msgstr "设置 -> 打印机 -> 添加，网络列表里选「队列名 @ 盒子主机名」；驱动那一步选「提供 PPD 文件」并指向下载的 .ppd（GNOME 有时会跳过驱动页直接用 driverless，那样也能打，渲染交给盒子）。"
+
+msgid "Test:"
+msgstr "测试："
+
+msgid "If the client has foo2zjs it renders the PDF itself; the zjs-smart filter on the router recognises already-rendered data and passes it through untouched."
+msgstr "客户端自带的 foo2zjs 会把 PDF 自己渲染成打印机语言；盒子上的 zjs-smart 过滤器认得出这种已渲染数据，会原样透传、不再二次渲染。"
+
+msgid "macOS / iPhone / iPad"
+msgstr "macOS / iPhone / iPad"
+
+msgid "On the same LAN, \"Add printer\" shows \"queue @ host\" automatically via Bonjour; select it (AirPrint, the router renders the PDF)."
+msgstr "同一局域网下打开「添加打印机」，会通过 Bonjour 自动出现「队列名 @ 盒子主机名」，选择即可（AirPrint，盒子负责渲染 PDF）。"
+
+msgid "Nothing prints / jobs get stuck"
+msgstr "打不出来 / 作业卡住"
+
+msgid "After a paper jam or a USB disconnect \"printing hangs\": open the status page and press [Recover (jam / stuck)] on that queue - it cancels stuck jobs, re-enables the queue and sends a PJL RESET so the printer drops the half-received job. If it still does not print, power-cycle the printer once."
+msgstr "卡纸或 USB 掉线之后“再打就卡住”：回到状态页，点该队列的【Recover (jam / stuck)】—— 它会取消卡住的作业、重新启用队列，并给打印机发 PJL RESET 冲掉打印机里残留的半截作业。仍然不出纸就把打印机断电重开一次。"
+
+msgid "Did the job reach the printer?"
+msgstr "作业到底有没有送出去？"
+
+msgid "a line ending with total N (N greater than 0) means it was sent to the printer."
+msgstr "出现以 total N 结尾（N>0）的那一行，说明已经送给打印机。"
+
+msgid "Client keeps spinning: the job failed inside the router queue (see /var/log/cups/error_log) or the queue was disabled by CUPS (the status page shows \"disabled\" next to the name)."
+msgstr "客户端一直转圈：多半是作业在盒子队列里失败（看 /var/log/cups/error_log），或队列被 CUPS 停用（状态页队列名后会显示 disabled）。"

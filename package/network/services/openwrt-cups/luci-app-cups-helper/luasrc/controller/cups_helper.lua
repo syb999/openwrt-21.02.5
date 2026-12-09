@@ -13,10 +13,41 @@ function index()
 	      template("cups_helper/status"), _("CUPS Helper"), 63)
 	entry({"admin", "services", "cups-helper", "add"},
 	      template("cups_helper/add"), nil).leaf = true
+	entry({"admin", "services", "cups-helper", "guide"},
+	      template("cups_helper/guide"), _("Client setup guide"), 90).leaf = true
 	entry({"admin", "services", "cups-helper", "settings"},
 	      cbi("cups_helper/settings"), nil).leaf = true
 	entry({"admin", "services", "cups-helper", "op"},
 	      call("op"), nil).leaf = true
+	-- 下载某条队列当前在用的 PPD（客户端装打印机时用同一份 PPD 才不会打乱码）
+	entry({"admin", "services", "cups-helper", "ppd"},
+	      call("action_ppd"), nil).leaf = true
+end
+
+-- /cgi-bin/luci/admin/services/cups-helper/ppd?name=<队列>
+function action_ppd()
+	-- 内联校验（safe_name 定义在本文件后面，这里用不到它）
+	local name = http.formvalue("name") or ""
+	if not name:match("^[%w_%.%-]+$") then
+		http.status(400, "Bad Request")
+		http.prepare_content("text/plain")
+		http.write("bad queue name\n")
+		return
+	end
+	local path = "/etc/cups/ppd/" .. name .. ".ppd"
+	local f = io.open(path, "rb")
+	if not f then
+		http.status(404, "Not Found")
+		http.prepare_content("text/plain")
+		http.write("no PPD for this queue (raw queue?)\n")
+		return
+	end
+	local data = f:read("*a")
+	f:close()
+	http.header("Content-Disposition",
+		string.format('attachment; filename="%s.ppd"', name))
+	http.prepare_content("application/octet-stream")
+	http.write(data)
 end
 
 -- run a shell command and capture its combined output.
@@ -142,6 +173,16 @@ function op()
 			end
 			msg = ok == 0 and (translate("Queue deleted: ") .. name)
 				or (translate("Failed to delete: ") .. out)
+		end
+
+	elseif a == "recover" then
+		-- 卡纸/USB 掉线后一键恢复: 清掉卡住的作业 + 重新 enable + 给打印机发 PJL RESET
+		-- （只做 cupsenable 不清作业、不清打印机内部残料，再打还是不动）
+		if not name then
+			msg = translate("Invalid queue name")
+		else
+			local _, out = sh("/usr/lib/cups-helper/recover.sh " .. name)
+			msg = translate("Recovery sent: ") .. name
 		end
 
 	elseif a == "enableq" then

@@ -124,6 +124,25 @@ fi
 
 fi
 
+# ---------- 1.5 让 PPD 队列走智能分流过滤器 zjs-smart ----------
+# 客户端若按同一份 PPD 先渲染过(Mint 用 -P 建的队列就是), 发来的是 ESC%-12345X…PJL,
+# 盒子再跑一遍 foomatic-rip 就会 "Unknown filetype" / Sent 0 bytes, 客户端一直等。
+# zjs-smart 只在 %PDF/%!PS 时才调 foomatic-rip, 设备语言原样透传。
+SMART=/usr/lib/cups/filter/zjs-smart
+if [ -x "$SMART" ]; then
+	for ppd in "$PPD_DIR"/*.ppd; do
+		[ -f "$ppd" ] || continue
+		grep -q '^[*]cupsFilter:.*zjs-smart' "$ppd" && continue
+		sed -i 's|^[*]cupsFilter:.*|*cupsFilter: "application/vnd.cups-postscript 0 zjs-smart"|' "$ppd"
+	done
+fi
+
+# 卡纸/USB 掉线：默认 ErrorPolicy=stop-printer 会把队列停在 disabled + 一堆 holding 作业，
+# 客户端只会"一直等"。改成 abort-job：失败的作业立即结束，队列保持可用。
+for q in $(lpstat -v 2>/dev/null | sed -n 's/^device for \(.*\): .*/\1/p'); do
+	lpadmin -p "$q" -o printer-error-policy=abort-job >/dev/null 2>&1
+done
+
 # ---------- 2. mDNS publication ----------
 rm -f "$AVAHI_DIR"/cups-helper-*.service 2>/dev/null
 

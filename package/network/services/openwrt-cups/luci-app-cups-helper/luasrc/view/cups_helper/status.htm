@@ -142,7 +142,11 @@
 			<td><code><%=pcdata(p.uri)%></code></td>
 			<td style="white-space:nowrap">
 				<a class="cbi-button" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/add')%>?edit=<%=pcdata(p.name)%>"><%:Edit%></a>
+				<% if fs.access("/etc/cups/ppd/" .. p.name .. ".ppd") then %>
+				<a class="cbi-button" href="<%=pcdata(luci.dispatcher.build_url('admin/services/cups-helper/ppd') .. '?name=' .. p.name)%>"><%:PPD%></a>
+				<% end %>
 				<% local btns = { {"test", "Test page", "cbi-button-action"},
+				                  {"recover", "Recover (jam / stuck)", ""},
 				                  {"setdefault", "Set default", ""},
 				                  {"del", "Delete", "cbi-button-negative"} } %>
 				<% if p.disabled then %>

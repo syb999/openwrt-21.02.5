@@ -1,0 +1,132 @@
+<%+header%>
+<%
+	local sys  = require "luci.sys"
+	local http = require "luci.http"
+	local fs   = require "nixio.fs"
+
+	local ip = http.getenv("SERVER_ADDR") or "device-ip"
+
+	-- queue list + whether each queue has a PPD (raw queues have none)
+	local queues = {}
+	for line in (sys.exec("lpstat -v 2>/dev/null") or ""):gmatch("[^\n]+") do
+		local n, u = line:match("^device for (.-):%s*(.+)$")
+		if n then
+			queues[#queues + 1] = {
+				name = n,
+				uri  = (u:gsub("%s+$", "")),
+				ppd  = fs.access("/etc/cups/ppd/" .. n .. ".ppd") and true or false
+			}
+		end
+	end
+	local function ppd_link(q)
+		return luci.dispatcher.build_url("admin/services/cups-helper/ppd") .. "?name=" .. q
+	end
+	local dflt = (sys.exec("lpstat -d 2>/dev/null") or ""):match("destination:%s*(%S+)")
+	-- example queue name for the command lines: default > first queue > placeholder
+	local example = dflt or (queues[1] and queues[1].name) or "queue"
+%>
+
+<h2 name="content"><%:Add the printer: client setup%></h2>
+
+<div class="cbi-map">
+	<div class="cbi-section">
+		<p>
+			<%:Print server%>: <code>http://<%=pcdata(ip)%>:631</code>　
+			<%:Default queue%>: <code><%=pcdata(dflt or "-")%></code>
+		</p>
+		<table class="cbi-section-table">
+			<tr class="cbi-section-table-titles">
+				<th class="cbi-section-table-cell"><%:Queue%></th>
+				<th class="cbi-section-table-cell"><%:Device%></th>
+				<th class="cbi-section-table-cell"><%:Client driver%></th>
+			</tr>
+			<% for _, q in ipairs(queues) do %>
+			<tr class="cbi-section-table-row">
+				<td class="cbi-value-field"><strong><%=pcdata(q.name)%></strong></td>
+				<td class="cbi-value-field"><code><%=pcdata(q.uri)%></code></td>
+				<td class="cbi-value-field">
+					<% if q.ppd then %>
+					<a class="cbi-button cbi-button-action"
+					   href="<%=pcdata(ppd_link(q.name))%>"><%:Download PPD%></a>
+					<% else %>
+					<span><%:raw queue (no PPD, data is passed through as-is)%></span>
+					<% end %>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+		<p class="cbi-value-description">
+			<%:The downloaded PPD is exactly the one this queue uses. Installing the same PPD on the client gives identical output.%>
+		</p>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:Windows 10 / 11%></h3>
+		<p><strong><%:Option A (SMB share, double-click install)%></strong></p>
+		<ol>
+			<li><%:Type this in the Explorer address bar:%> <code>\\<%=pcdata(ip)%>\<%=pcdata(example)%></code></li>
+			<li><%:Pick the local driver "HP LaserJet Professional P1106" when asked; if it is missing, run Windows Update once.%></li>
+		</ol>
+		<p><strong><%:Option B (IPP port, most reliable)%></strong></p>
+		<ol>
+			<li><%:Settings -> Bluetooth & devices -> Printers & scanners -> Add device%></li>
+			<li><%:Click "The printer that I want isn't listed" -> "Select a shared printer by name"%></li>
+			<li><%:Enter this URL, then pick the local HP driver:%> <code>http://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%></code></li>
+		</ol>
+		<p>
+			<strong><%:Note:%></strong>
+			<%:Windows discovers printers over WSD, not mDNS. Even if iPhone or macOS find it automatically, Windows will not - use one of the two methods above.%>
+		</p>
+		<p>
+			<%:If adding fails with 0xC00000E5 or 1219 that is a stale Windows session: run%>
+			<code>net use \\<%=pcdata(ip)%> /delete /y</code>
+			<%:or reboot the PC and try again.%>
+		</p>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:Windows 7%></h3>
+		<ol>
+			<li><%:Control Panel -> Devices and Printers -> Add a printer -> Add a local printer%></li>
+			<li><%:Create a new port -> port type "Local Port" -> port name:%> <code>\\<%=pcdata(ip)%>\<%=pcdata(example)%></code></li>
+			<li><%:Vendor HP, model "HP LaserJet Professional P1106" (use the local driver, not the server driver list).%></li>
+		</ol>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:Linux (Mint / Ubuntu / Debian)%></h3>
+		<p><strong><%:Option A: use the PPD downloaded here (client renders, all options available)%></strong></p>
+		<pre>curl -o ~/printer.ppd "http://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%>.ppd"
+sudo lpadmin -p Router-Printer -E -v ipp://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%> -P ~/printer.ppd
+sudo lpadmin -d Router-Printer</pre>
+		<p><strong><%:Option B: let the router render (no driver needed on the client)%></strong></p>
+		<pre>sudo lpadmin -p Router-Printer -E -v ipp://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%> -m raw
+sudo lpadmin -d Router-Printer</pre>
+		<p><strong><%:Option C: graphical UI%></strong> -
+			<%:Settings -> Printers -> Add, pick "queue @ host" from the network list. In the driver step choose "Provide PPD file" and point it at the downloaded .ppd (GNOME may skip the driver page and use driverless - that works too, the router renders).%>
+		</p>
+		<p><%:Test:%> <code>lp -d Router-Printer /usr/share/cups/data/default-testpage.pdf</code></p>
+		<p>
+			<%:If the client has foo2zjs it renders the PDF itself; the zjs-smart filter on the router recognises already-rendered data and passes it through untouched.%>
+		</p>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:macOS / iPhone / iPad%></h3>
+		<p>
+			<%:On the same LAN, "Add printer" shows "queue @ host" automatically via Bonjour; select it (AirPrint, the router renders the PDF).%>
+		</p>
+	</div>
+
+	<div class="cbi-section">
+		<h3><%:Nothing prints / jobs get stuck%></h3>
+		<ul>
+			<li><%:After a paper jam or a USB disconnect "printing hangs": open the status page and press [Recover (jam / stuck)] on that queue - it cancels stuck jobs, re-enables the queue and sends a PJL RESET so the printer drops the half-received job. If it still does not print, power-cycle the printer once.%></li>
+			<li><%:Did the job reach the printer?%> <code>tail /var/log/cups/page_log</code> -
+				<%:a line ending with total N (N greater than 0) means it was sent to the printer.%></li>
+			<li><%:Client keeps spinning: the job failed inside the router queue (see /var/log/cups/error_log) or the queue was disabled by CUPS (the status page shows "disabled" next to the name).%></li>
+		</ul>
+	</div>
+</div>
+
+<%+footer%>

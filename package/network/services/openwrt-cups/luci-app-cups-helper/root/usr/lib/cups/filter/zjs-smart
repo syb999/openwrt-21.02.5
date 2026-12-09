@@ -1,0 +1,31 @@
+#!/bin/sh
+# CUPS PPD filter: 智能分流（busybox ash，只用 dd/cat/pdftops/foomatic-rip）
+#   首字节 ESC (PJL/PCL/ZjStream 等设备语言) 或 JZJZ  -> 原样透传
+#   %PDF-                                            -> pdftops 转 PS 后 foomatic-rip
+#   其它（%!PS…）                                     -> foomatic-rip 按 PPD 渲染
+# CUPS 调用: <filter> job-id user title copies options [file]
+job="$1"; user="$2"; title="$3"; copies="$4"; opts="$5"; F="$6"
+FRIP=/usr/lib/cups/filter/foomatic-rip
+PDT=/usr/lib/cups/filter/pdftops
+TMP=
+if [ -z "$F" ] || [ "$F" = "-" ]; then
+	TMP=/tmp/zjs-smart.$$
+	cat > "$TMP" || exit 1
+	F="$TMP"
+fi
+ESC=$(printf '\033')
+M=$(dd if="$F" bs=1 count=8 2>/dev/null)
+case "$M" in
+"${ESC}"*|"JZJZ"*)
+	cat "$F"; rc=$?
+	;;
+"%PDF-"*)
+	"$PDT" "$job" "$user" "$title" "$copies" "$opts" "$F" 2>/dev/null | \
+		"$FRIP" "$job" "$user" "$title" "$copies" "$opts"; rc=$?
+	;;
+*)
+	"$FRIP" "$job" "$user" "$title" "$copies" "$opts" < "$F"; rc=$?
+	;;
+esac
+[ -n "$TMP" ] && rm -f "$TMP"
+exit ${rc:-0}

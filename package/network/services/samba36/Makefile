@@ -61,6 +61,8 @@ define Package/samba36-server/description
  to as the LanManager or Netbios protocol.
 endef
 
+# 兜底: 没选 PACKAGE_SAMBA_MAX_DEBUG_LEVEL 时 kconfig 不写这个符号, 原来的写法会展开成
+# 裸的 -DMAX_DEBUG_LEVEL= ⇒ 空宏 ⇒ 编译直接报错(报错点看起来和打印/PROPS 无关, 很容易误判)
 SAMBA_MAX_DEBUG_LEVEL:=$(if $(CONFIG_PACKAGE_SAMBA_MAX_DEBUG_LEVEL),$(CONFIG_PACKAGE_SAMBA_MAX_DEBUG_LEVEL),-1)
 TARGET_CFLAGS += -DMAX_DEBUG_LEVEL=$(SAMBA_MAX_DEBUG_LEVEL) -D__location__=\\\"\\\" -ffunction-sections -fdata-sections
 TARGET_LDFLAGS += -Wl,--gc-sections

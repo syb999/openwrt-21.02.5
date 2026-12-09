@@ -87,10 +87,64 @@ smb_add_share() {
 	[ -n "$browseable" ] && echo -e "\tbrowseable = $browseable" >> /var/etc/smb.conf
 }
 
+
+
+# 把本机 CUPS 队列发布成 SMB 打印共享 (Windows 用自己的 HP 驱动, 作业原样交给 CUPS)
+smb_add_print_share() {
+	local q n
+	[ -x /usr/bin/lp ] || return 0
+	mkdir -p /var/spool/samba
+	chmod 1777 /var/spool/samba
+	# 关键: Samba 把每个队列的打印数据库放在 cache_path("printing/") 下,
+	# 这个目录不存在时 tdb_open(O_CREAT) 直接失败, 客户端看到的就是
+	# NT_STATUS_INTERNAL_DB_CORRUPTION (0xC00000E5) "无法连接到打印机"
+	# lp_cachedir() 在没显式配置时可能返回空串 -> 打印 tdb 变成相对路径, 必然打不开
+	mkdir -p /var/cache/samba/printing
+	chmod 700 /var/cache/samba /var/cache/samba/printing
+	mkdir -p /var/lock/printing
+	chmod 700 /var/lock/printing
+
+	# 不要在这里写 /etc/printcap: cupsd 会周期性地把它重写成自己的格式
+	# (HP-P1106:rm=host:rp=HP-P1106，一个指向自己的"远程打印机")，
+	# 谁赢取决于 samba 启动那一刻文件里的内容 —— 表现就是"重启后打印时好时坏"。
+	# 我们只用具名共享，printcap 全程不参与，所以保持 load printers = no。
+
+	# 补上 printing/cache/rpc 参数（模板里已有 "load printers = no"，保持不动）
+	n=$(grep -n '^\[homes\]' /var/etc/smb.conf | head -1 | cut -d: -f1)
+	[ -n "$n" ] || n=$(wc -l < /var/etc/smb.conf)
+	cp /var/etc/smb.conf /var/etc/smb.conf.g
+	{
+		head -n $((n - 1)) /var/etc/smb.conf.g
+		printf '	printing = sysv\n	printcap name = /etc/printcap\n	cache directory = /var/cache/samba\n	rpc_server:spoolss = embedded\n	rpc_server:winreg = embedded\n\n'
+		tail -n +$n /var/etc/smb.conf.g
+	} > /var/etc/smb.conf
+	rm -f /var/etc/smb.conf.g
+
+	# 每个队列一个具名打印共享
+	lpstat -v 2>/dev/null | sed -n 's/^device for \(.*\): .*/\1/p' | while read -r q; do
+		[ -n "$q" ] || continue
+		cat >> /var/etc/smb.conf <<EOF
+
+[$q]
+	comment = CUPS printer $q
+	path = /var/spool/samba
+	printable = yes
+	browseable = yes
+	guest ok = yes
+	use client driver = yes
+	printing = sysv
+	print command = /usr/bin/lp -d $q %s; rm -f %s
+	lpq command = /usr/bin/lpstat -o $q
+	lprm command = /usr/bin/cancel $q-%j
+EOF
+	done
+}
+
 init_config() {
 	config_load samba
 	config_foreach smb_header samba
 	config_foreach smb_add_share sambashare
+	smb_add_print_share
 }
 
 reload_service() {
