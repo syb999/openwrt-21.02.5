@@ -4,9 +4,9 @@
 	local http = require "luci.http"
 	local fs   = require "nixio.fs"
 
-	local ip = http.getenv("SERVER_ADDR") or "device-ip"
+	local ip = ((http.getenv("SERVER_ADDR") or "") ~= "" and http.getenv("SERVER_ADDR")) or (((http.getenv("HTTP_HOST") or ""):gsub(":%d+$", ""))) or "device-ip"
 
-	-- queue list + whether each queue has a PPD (raw queues have none)
+	-- ---- 队列清单 + 每个队列有没有 PPD（raw 队列没有） ----
 	local queues = {}
 	for line in (sys.exec("lpstat -v 2>/dev/null") or ""):gmatch("[^\n]+") do
 		local n, u = line:match("^device for (.-):%s*(.+)$")
@@ -22,18 +22,138 @@
 		return luci.dispatcher.build_url("admin/services/cups-helper/ppd") .. "?name=" .. q
 	end
 	local dflt = (sys.exec("lpstat -d 2>/dev/null") or ""):match("destination:%s*(%S+)")
-	-- example queue name for the command lines: default > first queue > placeholder
 	local example = dflt or (queues[1] and queues[1].name) or "queue"
+
+	-- 示例队列的真实驱动信息：从它的 PPD 里读，页面不写死任何型号
+	-- NickName 形如 `厂商 型号 Foomatic/<驱动名> (recommended)`
+	local function ppd_info(q)
+		local out = { model = "", driver = "" }
+		if not q then return out end
+		local f = io.open("/etc/cups/ppd/" .. q .. ".ppd", "r")
+		if not f then return out end
+		for line in f:lines() do
+			local nk = line:match('^%*NickName:%s*"(.*)"%s*$')
+			if nk then
+				out.model = nk:gsub("%s*Foomatic/.*$", ""):gsub("%s*%(recommended%)%s*$", "")
+				out.driver = (nk:match("Foomatic/([%w%._%-]+)") or "")
+			end
+		end
+		f:close()
+		return out
+	end
+	local info     = ppd_info(example)
+	local c_model  = (info.model ~= "" and info.model) or example
+	local c_driver = (info.driver ~= "" and info.driver) or "driver"
+	-- 厂商：usb://<厂商>/<型号>?serial=...
+	local c_mfg = ""
+	for _, q in ipairs(queues) do
+		if q.name == example then
+			c_mfg = (q.uri:match("^usb://([^/%?]+)") or "")
+			c_mfg = c_mfg:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+		end
+	end
+	if c_mfg == "" then c_mfg = (c_model:match("^(%a+)%s") or "") end
+
+	-- ---- cupsd.conf 里允许的网段 + 本页访问者的来源 IP 是否在名单内 ----
+	-- Windows 用 http://IP:631/printers/<队列>、Linux 用 ipp://… 都是直接连 cupsd 的 631，
+	-- 来源网段没写进 <Location> 的 Allow 里就是 403（表现是"页面/添加都失败"），
+	-- 所以这里把名单和判定结果直接摆出来。
+	-- cupsd.conf 里每个 <Location> 都有一份 Allow，去重后展示
+	local allows, seen = {}, {}
+	for line in (fs.readfile("/etc/cups/cupsd.conf") or ""):gmatch("[^\n]+") do
+		local a = line:match("^%s*Allow%s+from%s+(%S+)%s*$")
+		if a and not seen[a] then
+			seen[a] = true
+			allows[#allows + 1] = a
+		end
+	end
+	local client = http.getenv("REMOTE_ADDR") or ""
+	local function ipnum(s)
+		local a, b, c, d = tostring(s):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+		if not a then return nil end
+		return ((tonumber(a) * 256 + tonumber(b)) * 256 + tonumber(c)) * 256 + tonumber(d)
+	end
+	local function in_net(addr, cidr)
+		local base, bits = tostring(cidr):match("^([%d%.]+)/(%d+)$")
+		if not base then base, bits = tostring(cidr), "32" end
+		local i, n, p = ipnum(addr), ipnum(base), tonumber(bits)
+		if not i or not n or not p or p < 0 or p > 32 then return false end
+		local size = 2 ^ (32 - p)
+		return math.floor(i / size) == math.floor(n / size)
+	end
+	local allowed = false
+	for _, a in ipairs(allows) do
+		if in_net(client, a) then allowed = true break end
+	end
+
+	-- ---- samba 打印共享状态（共享名 = 队列名） ----
+	local smbd = ((sys.exec("pidof smbd 2>/dev/null") or ""):gsub("%s+$", "") ~= "")
+	local shares = {}
+	if smbd then
+		for line in (sys.exec("smbclient -L 127.0.0.1 -N 2>/dev/null") or ""):gmatch("[^\n]+") do
+			local n = line:match("^%s*(%S+)%s+Printer")
+			if n then shares[n] = true end
+		end
+	end
+	for _, q in ipairs(queues) do q.smb = (shares[q.name] == true) end
 %>
 
+<div class="cups-nav">
+	<a class="cups-nav-item" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/status')%>"><%:Basic settings%></a>
+	<a class="cups-nav-item cups-nav-on" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/guide')%>"><%:Setup guide%></a>
+</div>
 <h2 name="content"><%:Add the printer: client setup%></h2>
+
+<style>
+	.cups-guide ol { list-style: decimal outside; margin: 4px 0 4px 22px; }
+	.cups-guide ul { list-style: disc outside; margin: 4px 0 4px 22px; }
+	.cups-guide ol > li { list-style-type: decimal; margin: 2px 0; }
+	.cups-guide ul > li { list-style-type: disc; margin: 2px 0; }
+	.cups-guide table { table-layout: fixed; width: 100%; }
+	.cups-guide table td, .cups-guide table th {
+		vertical-align: top; word-break: break-word; overflow-wrap: anywhere;
+	}
+	.cups-guide table code { word-break: break-all; white-space: normal; }
+	.cups-guide pre { white-space: pre-wrap; word-break: break-all; }
+	/* 本页用自绘 tab 导航，隐藏主题自带的那一行，避免两行重复 */
+	#tabmenu { display: none !important; }
+	.cups-nav { border-bottom: 1px solid #d0d0d0; margin: 0 0 14px; }
+	.cups-nav .cups-nav-item {
+		display: inline-block; padding: 6px 16px; margin-right: 4px;
+		border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0;
+		color: #2b6cb0; text-decoration: none; font-size: 14px;
+	}
+	.cups-nav .cups-nav-item:hover { background: #eef3f8; }
+	.cups-nav .cups-nav-item.cups-nav-on {
+		background: #fff; border-color: #d0d0d0; color: #222;
+		font-weight: 600; position: relative; top: 1px;
+	}
+</style>
+<div class="cups-guide">
 
 <div class="cbi-map">
 	<div class="cbi-section">
 		<p>
-			<%:Print server%>: <code>http://<%=pcdata(ip)%>:631</code>　
+			<%:Print server%>: <code>http://<%=pcdata(ip)%>:631</code>
+			<span class="cbi-value-description"><%:(address of the page you are on right now - with several LANs use the one your clients can reach)%></span>　
 			<%:Default queue%>: <code><%=pcdata(dflt or "-")%></code>
 		</p>
+
+		<p>
+			<%:Allowed subnets%>:
+			<code><%=pcdata(table.concat(allows, ", "))%></code>
+			<% if client ~= "" then %><br><%:Your source IP%>: <code><%=pcdata(client)%></code>
+				<% if allowed then %>
+				<span style="color:#146c2e"><%:- allowed, IPP/HTTP printing works from here%></span>
+				<% else %>
+				<span style="color:#b00"><%:- NOT allowed, CUPS will answer 403. Add this subnet under Settings -> Allowed subnets and press Apply.%></span>
+				<% end %>
+			<% end %>
+		</p>
+		<p class="cbi-value-description">
+			<%:Windows (http://IP:631) and Linux (ipp://IP:631) talk to cupsd directly, so every client subnet must be listed in Allow above - otherwise adding the printer fails with 403 even though the page opens from here.%>
+		</p>
+
 		<table class="cbi-section-table">
 			<tr class="cbi-section-table-titles">
 				<th class="cbi-section-table-cell"><%:Queue%></th>
@@ -61,11 +181,24 @@
 	</div>
 
 	<div class="cbi-section">
+		<h3><%:Which printer / which driver%></h3>
+		<ul>
+			<li><%:Any foo2zjs / foo2xqx / foo2lava / foo2qpdl / hpcups / gutenprint / brlaser / epson-escpr PPD works. The router only turns PDF or PostScript into the language the PPD describes, so the printer model does not matter to the server.%></li>
+			<li><%:This queue uses%> <code><%=pcdata(c_model)%></code> (<code><%=pcdata(c_driver)%></code>).
+				<%:Pick the PPD of the same family and model: a PPD from another protocol family renders into the wrong printer language and nothing comes out.%></li>
+			<li><%:PostScript / PCL printers keep their own PPD (or driverless): the queue filter is left untouched.%></li>
+			<li><%:Paper-jam recovery sends a PJL reset only to HP/PCL queues; other brands are just cancelled and re-enabled.%></li>
+		</ul>
+	</div>
+
+	<div class="cbi-section">
 		<h3><%:Windows 10 / 11%></h3>
-		<p><strong><%:Option A (SMB share, double-click install)%></strong></p>
+		<p><strong><%:Option A (SMB share, double-click install)%></strong>
+			- <%:needs samba running on the router, see the SMB section below.%></p>
 		<ol>
 			<li><%:Type this in the Explorer address bar:%> <code>\\<%=pcdata(ip)%>\<%=pcdata(example)%></code></li>
-			<li><%:Pick the local driver "HP LaserJet Professional P1106" when asked; if it is missing, run Windows Update once.%></li>
+			<li><%:Pick the local driver%> <code><%=pcdata(c_model)%></code>
+				<%:when asked; if it is missing, run Windows Update once.%></li>
 		</ol>
 		<p><strong><%:Option B (IPP port, most reliable)%></strong></p>
 		<ol>
@@ -85,29 +218,98 @@
 	</div>
 
 	<div class="cbi-section">
+		<h3><%:SMB / Samba share (Windows, Linux, macOS)%></h3>
+		<p>
+			<%:Prerequisite: samba is installed on the router and the queue is exported as a print share (the share name equals the queue name).%>
+			<% if not smbd then %>
+			<br><span style="color:#b00"><%:samba is not running - install/enable samba36-server to use this method, or use the IPP option instead.%></span>
+			<% end %>
+		</p>
+		<table class="cbi-section-table">
+			<tr class="cbi-section-table-titles">
+				<th class="cbi-section-table-cell"><%:Queue%></th>
+				<th class="cbi-section-table-cell"><%:SMB path%></th>
+				<th class="cbi-section-table-cell"><%:Share status%></th>
+			</tr>
+			<% for _, q in ipairs(queues) do %>
+			<tr class="cbi-section-table-row">
+				<td class="cbi-value-field"><strong><%=pcdata(q.name)%></strong></td>
+				<td class="cbi-value-field"><code>\\<%=pcdata(ip)%>\<%=pcdata(q.name)%></code><br>
+					<small><code>smb://<%=pcdata(ip)%>/<%=pcdata(q.name)%></code></small></td>
+				<td class="cbi-value-field">
+					<% if q.smb then %>
+					<span style="color:#146c2e"><%:share present%></span>
+					<% else %>
+					<span style="color:#b00"><%:share missing - run /etc/init.d/samba reload (queues are exported only when samba starts)%></span>
+					<% end %>
+				</td>
+			</tr>
+			<% end %>
+		</table>
+		<p>
+			<strong><%:Linux (SMB)%></strong>:
+			<%:in the print dialog choose "Windows Printer via SAMBA" and enter the smb:// address above; the driver stays local (pick%>
+			<code><%=pcdata(c_model)%></code> <%:or load the PPD downloaded on this page%>).
+		</p>
+		<p>
+			<strong><%:macOS (SMB)%></strong>:
+			<%:Add printer -> Windows tab -> smb:// address above, then pick the HP driver.%>
+		</p>
+		<p class="cbi-value-description">
+			<%:Add or remove a queue and samba must be reloaded before the new share appears; the Add/Edit/Delete buttons on the status page do that automatically.%>
+		</p>
+	</div>
+
+	<div class="cbi-section">
 		<h3><%:Windows 7%></h3>
 		<ol>
 			<li><%:Control Panel -> Devices and Printers -> Add a printer -> Add a local printer%></li>
 			<li><%:Create a new port -> port type "Local Port" -> port name:%> <code>\\<%=pcdata(ip)%>\<%=pcdata(example)%></code></li>
-			<li><%:Vendor HP, model "HP LaserJet Professional P1106" (use the local driver, not the server driver list).%></li>
+			<li><%:Vendor%> <code><%=pcdata(c_mfg)%></code>, <%:model%> <code><%=pcdata(c_model)%></code>
+				(<%:use the local driver, not the server driver list%>).</li>
 		</ol>
 	</div>
 
 	<div class="cbi-section">
 		<h3><%:Linux (Mint / Ubuntu / Debian)%></h3>
-		<p><strong><%:Option A: use the PPD downloaded here (client renders, all options available)%></strong></p>
-		<pre>curl -o ~/printer.ppd "http://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%>.ppd"
-sudo lpadmin -p Router-Printer -E -v ipp://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%> -P ~/printer.ppd
-sudo lpadmin -d Router-Printer</pre>
-		<p><strong><%:Option B: let the router render (no driver needed on the client)%></strong></p>
-		<pre>sudo lpadmin -p Router-Printer -E -v ipp://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%> -m raw
-sudo lpadmin -d Router-Printer</pre>
-		<p><strong><%:Option C: graphical UI%></strong> -
-			<%:Settings -> Printers -> Add, pick "queue @ host" from the network list. In the driver step choose "Provide PPD file" and point it at the downloaded .ppd (GNOME may skip the driver page and use driverless - that works too, the router renders).%>
+		<p><strong><%:Step 0: make sure the tools exist%></strong>
+			<%:(Mint/Ubuntu normally ship them; lpadmin/lpstat come from cups-client)%></p>
+		<pre>which lpadmin lpstat || sudo apt install cups-client</pre>
+
+		<p><strong><%:Step 1 (recommended): three commands on the client%></strong></p>
+		<pre><%:# 1) download the PPD this queue is using%>
+curl -o ~/printer.ppd "http://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%>.ppd"
+
+<%:# 2) create the queue: the client renders, the router passes the stream through%>
+sudo lpadmin -p <%=pcdata(example)%> -E -v ipp://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%> -P ~/printer.ppd
+
+<%:# 3) make it the default queue%>
+sudo lpadmin -d <%=pcdata(example)%></pre>
+		<p><strong><%:Step 2: verify and print a test page%></strong></p>
+		<pre>lpstat -l -p <%=pcdata(example)%>              <%:# the description must contain Foomatic/%><%=pcdata(c_driver)%>
+lp -d <%=pcdata(example)%> /usr/share/cups/data/default-testpage.pdf</pre>
+		<p class="cbi-value-description">
+			<%:If a broken queue with the same name already exists, delete it first:%>
+			<code>sudo lpadmin -x <%=pcdata(example)%></code>
+			<%:then repeat step 1.%>
 		</p>
-		<p><%:Test:%> <code>lp -d Router-Printer /usr/share/cups/data/default-testpage.pdf</code></p>
+
+		<p><strong><%:Alternative: let the router render (no foo2zjs on the client, one command)%></strong></p>
+		<pre>sudo lpadmin -p <%=pcdata(example)%>-raw -E -v ipp://<%=pcdata(ip)%>:631/printers/<%=pcdata(example)%> -m raw
+sudo lpadmin -d <%=pcdata(example)%>-raw</pre>
+
+		<p><strong><%:Graphical UI (Mint 21.3 "Printers" / system-config-printer)%></strong></p>
+		<ol>
+			<li><%:Start menu -> search "printers" -> open Printers%></li>
+			<li><%:Click "Add" / "+". Under Network Printers you will see ipp://IP:631/printers/queue (or "queue @ host")%></li>
+			<li><%:Select it. If the "Choose Driver" page appears, pick "Provide PPD file" and point it at the downloaded printer.ppd. If the page does not appear (GNOME added it as driverless) that works too - the router renders%></li>
+			<li><%:Finish, keep the queue name, tick "set as default", then right-click the queue -> Properties -> Print Test Page%></li>
+		</ol>
+		<p class="cbi-value-description">
+			<%:If the device does not show up in the network list, use "Add -> Enter URI" and paste the ipp:// address from the table above.%>
+		</p>
 		<p>
-			<%:If the client has foo2zjs it renders the PDF itself; the zjs-smart filter on the router recognises already-rendered data and passes it through untouched.%>
+			<%:Clients that have foo2zjs render the PDF themselves; the zjs-smart filter on the router recognises already-rendered data and passes it through untouched.%>
 		</p>
 	</div>
 
@@ -125,8 +327,10 @@ sudo lpadmin -d Router-Printer</pre>
 			<li><%:Did the job reach the printer?%> <code>tail /var/log/cups/page_log</code> -
 				<%:a line ending with total N (N greater than 0) means it was sent to the printer.%></li>
 			<li><%:Client keeps spinning: the job failed inside the router queue (see /var/log/cups/error_log) or the queue was disabled by CUPS (the status page shows "disabled" next to the name).%></li>
+			<li><%:403 / the page or the printer cannot be reached from a client: that subnet is missing in the Allow list above. Add it under Settings -> Allowed subnets and press Apply.%></li>
 		</ul>
 	</div>
 </div>
 
+</div>
 <%+footer%>

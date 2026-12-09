@@ -205,3 +205,12 @@ msgstr "PPD 文件"
 
 msgid "Recover (jam / stuck)"
 msgstr "恢复（卡纸/卡住）"
+
+msgid "Client setup guide"
+msgstr "客户端添加说明"
+
+msgid "Setup guide"
+msgstr "添加引导"
+
+msgid "Basic settings"
+msgstr "基础设置"

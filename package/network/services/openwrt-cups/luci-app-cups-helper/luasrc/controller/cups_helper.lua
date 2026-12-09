@@ -9,12 +9,16 @@ local i18n  = require "luci.i18n"
 local translate = i18n.translate
 
 function index()
+	-- 两个页面：默认「基础设置」(status) + 「添加引导」(guide)，靠 LuCI 的子节点 tab 切换。
+	-- 父节点用 alias 指到 status，这样才能同时出现两个 tab（父节点本身不参与 tab 行）。
 	entry({"admin", "services", "cups-helper"},
-	      template("cups_helper/status"), _("CUPS Helper"), 63)
+	      alias("admin", "services", "cups-helper", "status"), _("CUPS Helper"), 63)
+	entry({"admin", "services", "cups-helper", "status"},
+	      template("cups_helper/status"), _("Basic settings"), 10).leaf = true
+	entry({"admin", "services", "cups-helper", "guide"},
+	      template("cups_helper/guide"), _("Setup guide"), 20).leaf = true
 	entry({"admin", "services", "cups-helper", "add"},
 	      template("cups_helper/add"), nil).leaf = true
-	entry({"admin", "services", "cups-helper", "guide"},
-	      template("cups_helper/guide"), _("Client setup guide"), 90).leaf = true
 	entry({"admin", "services", "cups-helper", "settings"},
 	      cbi("cups_helper/settings"), nil).leaf = true
 	entry({"admin", "services", "cups-helper", "op"},
@@ -68,7 +72,7 @@ local function safe_name(v)
 end
 
 -- 注意: 字符类里必须有 %% —— CUPS 的 usb URI 是百分号编码的
--- (usb://HP/LaserJet%20Professional%20P1106?serial=...)，漏了 %% 会被判成非法 URI
+-- (usb://<厂商>/<型号>%20<x>?serial=...)，漏了 %% 会被判成非法 URI
 local function safe_uri(v)
 	if not v or #v > 200 then return nil end
 	if v:match("^[%w_%.%-:/%%?#%[%]@=+,]+$") then return v end
@@ -155,6 +159,15 @@ function op()
 					sh("[ -x /etc/init.d/samba ] && /etc/init.d/samba reload")
 					msg = is_edit and (translate("Queue updated: ") .. name)
 						or (translate("Queue added: ") .. name)
+					-- 型号与 PPD 写死的型号对不上时提醒（例如选成了另一套协议的驱动），
+					-- 这里把驱动和 USB 型号对一下，不匹配就直接告诉用户该选哪个
+					local _, nick = sh("sed -n 's/^\\*NickName:[[:space:]]*\"\(.*\)\"$/\\1/p' /etc/cups/ppd/" .. name .. ".ppd | head -1")
+					local _, dev = sh("lpstat -v " .. name)
+					-- 设备型号与 PPD 型号完全不相干时提醒（例如选成了同品牌另一款）
+					local mdl = dev:match("/?([%w%-]+)%%3F") or dev:match("/([%w%-]+)%%20") or ""
+					if nick ~= "" and mdl ~= "" and not nick:lower():find(mdl:lower(), 1, true) then
+						msg = msg .. translate(" - WARNING: the PPD and the USB model look different; if nothing prints, pick the PPD that matches this model")
+					end
 				else
 					msg = is_edit and (translate("Failed to update queue: ") .. out)
 						or (translate("Failed to add queue: ") .. out)
@@ -210,13 +223,13 @@ function op()
 		else
 			-- 用 CUPS 自带的 PDF 测试页: 文本(text/plain)要过 texttopdf, 盒子上没装字体
 			-- 就会报 "No usable font available"; PDF 走 pdftopdf/pdftops, 不需要字体
-			-- raw 队列没有 PPD: CUPS 会把这个 PDF 原样丢给打印机, P1106 这类 ZjStream 机器
+			-- raw 队列没有 PPD: CUPS 会把这个 PDF 原样丢给打印机, 只认打印机语言的机器
 			-- 不认 PDF ⇒ 不出纸, 还会被 ErrorPolicy 停掉队列(看起来"打印机消失了")
 			-- 注意: sh() 返回两个值 (ok, out), 不能 (sh(...) or ""):match(...) —— 那样拿到的是 ok(数字)
 			local _, ppdout = sh("[ -f /etc/cups/ppd/" .. name .. ".ppd ] && echo yes")
 			if not (ppdout or ""):match("yes") then
-				msg = translate("This queue is raw (no PPD): the router cannot render a test page. Edit it and pick a PPD - HP P1106 uses foo2zjs/HP-LaserJet_Pro_P1102.ppd")
-				http.redirect(disp.build_url("admin/services/cups-helper") .. "?msg=" .. http.urlencode(msg or ""))
+				msg = translate("This queue is raw (no PPD): the router cannot render a test page. Edit the queue and pick the PPD that matches your printer model")
+				http.redirect(disp.build_url("admin/services/cups-helper/status") .. "?msg=" .. http.urlencode(msg or ""))
 				return
 			end
 			local ok, out = sh(
@@ -233,6 +246,6 @@ function op()
 		msg = translate("Unknown action")
 	end
 
-	http.redirect(disp.build_url("admin/services/cups-helper") ..
+	http.redirect(disp.build_url("admin/services/cups-helper/status") ..
 		"?msg=" .. http.urlencode(msg or ""))
 end

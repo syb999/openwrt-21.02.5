@@ -68,21 +68,40 @@
 	-- 用户第一件事就是点测试页 ⇒ 不出纸, 还会被 ErrorPolicy 停掉队列(看起来"打印机消失了")
 	local sugg_ppd
 	if not edit and #usbdevs == 1 then
-		local model = ((usbdevs[1].desc or "") .. " " .. (usbdevs[1].uri or ""))
-		-- HP P11xx (P1102/P1106/P1107/P1109…) 都是 ZjStream v2, 共用 HP-LaserJet_Pro_P1102.ppd
-		if model:match("P11%d%d") then
+		local model = (((usbdevs[1].desc or "") .. " " .. (usbdevs[1].uri or "")):gsub("%%20", " "))
+		local function pick(pat)
 			for _, q in ipairs(ppds) do
-				if q:match("foo2zjs/HP%-LaserJet_Pro_P1102%.ppd$") then sugg_ppd = q end
+				if q:lower():find(pat, 1, true) then return q end
 			end
 		end
-		-- 通用: 型号里的 4 位数字命中 PPD 文件名就用它
+		-- HP P11xx 系列共用同一份 ZjStream v2 驱动（P1102 那份）
+		if model:match("P11%d%d") then
+			sugg_ppd = pick("hp-laserjet_pro_p1102.ppd") or pick("hp-laserjet_pro_p1102")
+		end
+		-- 通用：把型号拆成词，在 PPD 文件名里匹配命中最多的那份
+		-- （HL-2270DW -> hl-2270dw.ppd / brlaser、L3650 -> .../l3650.ppd 之类）
 		if not sugg_ppd then
-			local tok = model:match("(P%d%d%d%d)")
-			if tok then
-				for _, q in ipairs(ppds) do
-					if q:lower():find(tok:lower(), 1, true) then sugg_ppd = q; break end
+			local toks = {}
+			for t in model:lower():gmatch("[%w%-]+") do
+				if #t >= 4 and t ~= "usb" and t ~= "serial" and not t:match("^[%d%-]+$") then
+					toks[#toks + 1] = t
 				end
 			end
+			local best, bestn = nil, 0
+			for _, q in ipairs(ppds) do
+				local b = q:lower():gsub(".*/", "")
+				local n = 0
+				for _, t in ipairs(toks) do
+					if b:find(t, 1, true) then n = n + 1 end
+				end
+				if n > bestn then best, bestn = q, n end
+			end
+			if bestn >= 2 then sugg_ppd = best end
+		end
+		-- 再退一步：型号里的 4 位数字（如 1106 / 2270 / 3650）
+		if not sugg_ppd then
+			local tok = model:match("(%d%d%d%d)")
+			if tok then sugg_ppd = pick(tok) end
 		end
 	end
 
@@ -95,7 +114,7 @@
 	end
 
 	-- 新建时的默认队列名: 从唯一一台 USB 打印机推导
-	-- (usb://HP/LaserJet%20Professional%20P1106?serial=... -> HP-P1106)。
+	-- (usb://<厂商>/<型号>?serial=... -> 厂商-型号)。
 	-- 推不出来就留空让用户填 —— 以前固定写 "LP", 很容易手滑建出一条叫 LP 的野队列。
 	local def_name = ""
 	if not edit and #usbdevs == 1 then
@@ -112,7 +131,7 @@
 
 	-- 编辑模式: 找出这个队列现在用的驱动。
 	-- 没有 /etc/cups/ppd/<队列>.ppd 就是 raw 队列；否则拿它的 md5 去和 PPD 清单比对，
-	-- 找出对应的清单项并在下拉框里预选 —— 不然"改成 PPD 方式"实际会用第一项(P1006 foo2xqx)，
+	-- 找出对应的清单项并在下拉框里预选 —— 不然"改成 PPD 方式"实际会用第一项（可能是别的型号），
 	-- 看起来就是"改了没生效 / 打出来是乱码"。
 	local cur_ppd, cur_raw, cur_nick
 	if edit then
@@ -162,7 +181,7 @@
 	<div class="cbi-value">
 		<label class="cbi-value-title"><%:Queue name%></label>
 		<div class="cbi-value-field">
-			<input type="text" name="name" class="cbi-input-text" value="<%=pcdata(edit or def_name)%>"<%= edit and " readonly" or "" %> placeholder="HP-P1106">
+			<input type="text" name="name" class="cbi-input-text" value="<%=pcdata(edit or def_name)%>"<%= edit and " readonly" or "" %> placeholder="printer">
 			<div class="cbi-value-description"><%:Only letters, digits, underscore, dot and dash.%></div>
 		</div>
 	</div>
@@ -249,7 +268,7 @@
 						<span><%:Current driver%>: <b><%=pcdata(cur_nick)%></b><%= cur_ppd and (" (" .. pcdata(cur_ppd:gsub("^/usr/share/ppd/", "")) .. ")") or "" %></span><br>
 					<% end %>
 				<% end %>
-				<%:raw: a Linux client with the P1006/P1106 driver sends ZjStream directly - fastest.%><br>
+				<%:raw: a client that already renders with the matching driver sends the printer language directly - fastest.%><br>
 				<span style="color:#a05a00"><%:A raw queue cannot print the router-side test page - pick a PPD to test from here.%></span><br>
 				<%:PPD: the router renders the job, any client works, but the CPU is slow.%><br>
 				<% if #ppds == 0 then %>
@@ -272,7 +291,7 @@
 
 <div class="cbi-page-actions">
 	<button class="cbi-button cbi-button-apply"><%= edit and translate("Save") or translate("Create queue") %></button>
-	<a class="cbi-button" href="<%=luci.dispatcher.build_url('admin/services/cups-helper')%>"><%:Back%></a>
+	<a class="cbi-button" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/status')%>"><%:Back%></a>
 </div>
 </form>
 

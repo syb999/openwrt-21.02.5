@@ -108,3 +108,6 @@ msgstr "driverless（IPP everywhere）—— 不用 PPD，适用于 ipp/ipps 网
 
 msgid "A raw queue cannot print the router-side test page - pick a PPD to test from here."
 msgstr "raw 队列无法用路由器打测试页 —— 想在界面上测试请选 PPD。"
+
+msgid "raw: a client that already renders with the matching driver sends the printer language directly - fastest."
+msgstr "raw：客户端用自己的驱动渲染好、直接发打印机语言 —— 最快。"

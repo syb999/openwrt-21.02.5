@@ -2,12 +2,18 @@
 [ -f /etc/config/cups_helper ] || cat > /etc/config/cups_helper <<'EOF'
 config cups_helper 'main'
 	option avahi '1'
-	option access_subnet '192.168.1.0/24'
+	# access_subnet 留空：沿用 CUPS 自带 Allow(10/8, 172.16/12, 192.168/16)，换网段不用改
 	option log_level 'warn'
 	option max_jobs '50'
 	option max_jobs_per_printer '10'
 	option keep_jobs_days '1'
 	option listen_any '1'
 EOF
+# CUPS 拒绝执行放在 group-writable 目录里的 filter：目录 0775 会让 cupsd 报
+# "Directory /usr/lib/cups/filter has insecure permissions" → "Unable to start filter pdftopdf"
+# → 所有作业直接失败（界面上就是“点测试页没反应”）。这里强制修正。
+for d in /usr/lib/cups /usr/lib/cups/filter /usr/lib/cups/backend; do
+	[ -d "$d" ] && chmod 755 "$d"
+done
 [ -x /usr/lib/cups-helper/apply.sh ] && /usr/lib/cups-helper/apply.sh >/dev/null 2>&1
 exit 0

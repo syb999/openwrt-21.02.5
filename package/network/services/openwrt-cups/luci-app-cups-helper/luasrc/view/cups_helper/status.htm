@@ -9,7 +9,7 @@
 		return out:gsub("%s+$", "")
 	end
 
-	local ip        = http.getenv("SERVER_ADDR") or "device-ip"
+	local ip        = ((http.getenv("SERVER_ADDR") or "") ~= "" and http.getenv("SERVER_ADDR")) or (((http.getenv("HTTP_HOST") or ""):gsub(":%d+$", ""))) or "device-ip"
 	local running   = (sh("pidof cupsd") ~= "")
 	local listening = (sh("netstat -tln 2>/dev/null | grep -c ':631 '") ~= "0")
 	local op_url    = luci.dispatcher.build_url('admin/services/cups-helper/op')
@@ -71,7 +71,38 @@
 	end
 %>
 
+<div class="cups-nav">
+	<a class="cups-nav-item cups-nav-on" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/status')%>"><%:Basic settings%></a>
+	<a class="cups-nav-item" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/guide')%>"><%:Setup guide%></a>
+</div>
 <h2 name="content"><%:CUPS Helper%></h2>
+
+<style>
+	.cups-helper-page table.table { width: 100%; table-layout: fixed; }
+	.cups-helper-page table.table td, .cups-helper-page table.table th {
+		vertical-align: top; white-space: normal;
+		word-break: break-word; overflow-wrap: anywhere;
+	}
+	.cups-helper-page table.table code { word-break: break-all; white-space: normal; }
+	.cups-helper-page table.cupsh-kv td:first-child { width: 38%; padding-right: 14px; }
+	.cups-helper-page td.cupsh-actions { white-space: normal !important; }
+	.cups-helper-page td.cupsh-actions .cbi-button { margin: 2px 4px 2px 0; }
+	/* 本页用自绘 tab 导航，隐藏主题自带的那一行，避免两行重复 */
+	#tabmenu { display: none !important; }
+	.cups-nav { border-bottom: 1px solid #d0d0d0; margin: 0 0 14px; }
+	.cups-nav .cups-nav-item {
+		display: inline-block; padding: 6px 16px; margin-right: 4px;
+		border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0;
+		color: #2b6cb0; text-decoration: none; font-size: 14px;
+	}
+	.cups-nav .cups-nav-item:hover { background: #eef3f8; }
+	.cups-nav .cups-nav-item.cups-nav-on {
+		background: #fff; border-color: #d0d0d0; color: #222;
+		font-weight: 600; position: relative; top: 1px;
+	}
+</style>
+<div class="cups-helper-page">
+
 
 <% if http.formvalue("msg") then %>
 	<div class="alert-message" style="margin-bottom:10px"><%=pcdata(http.formvalue("msg"))%></div>
@@ -79,8 +110,8 @@
 
 <div class="cbi-section">
 	<h3><%:Service status%></h3>
-	<table class="table" style="width:auto">
-		<tr><td style="padding-right:14px"><%:cupsd process%></td>
+	<table class="table cupsh-kv">
+		<tr><td><%:cupsd process%></td>
 		    <td><%= running and translate("running") or
 		           "<span style=\"color:#b00\">" .. translate("not running") .. "</span>" %></td></tr>
 		<tr><td><%:Port 631 listening%></td>
@@ -131,6 +162,7 @@
 		<p style="color:#a05a00"><%:No printers configured yet. Use "Add printer" below, or check the diagnostics.%></p>
 	<% else %>
 	<table class="table">
+		<colgroup><col style="width:20%"><col style="width:10%"><col style="width:36%"><col style="width:34%"></colgroup>
 		<tr><th><%:Name%></th><th><%:State%></th><th><%:Device%></th><th><%:Actions%></th></tr>
 		<% for _, p in ipairs(printers) do %>
 		<tr>
@@ -140,7 +172,7 @@
 			<td><% if p.disabled then %><span style="color:#b00"><%=p.state%></span>
 				<% else %><%=p.state%><% end %></td>
 			<td><code><%=pcdata(p.uri)%></code></td>
-			<td style="white-space:nowrap">
+			<td class="cupsh-actions">
 				<a class="cbi-button" href="<%=luci.dispatcher.build_url('admin/services/cups-helper/add')%>?edit=<%=pcdata(p.name)%>"><%:Edit%></a>
 				<% if fs.access("/etc/cups/ppd/" .. p.name .. ".ppd") then %>
 				<a class="cbi-button" href="<%=pcdata(luci.dispatcher.build_url('admin/services/cups-helper/ppd') .. '?name=' .. p.name)%>"><%:PPD%></a>
@@ -174,18 +206,20 @@
 	<div style="margin-top:10px">
 		<a class="cbi-button cbi-button-add"
 		   href="<%=luci.dispatcher.build_url('admin/services/cups-helper/add')%>"><%:Add printer%></a>
+		<a class="cbi-button"
+		   href="<%=luci.dispatcher.build_url('admin/services/cups-helper/guide')%>"><%:Setup guide%></a>
 	</div>
 </div>
 
 <div class="cbi-section">
 	<h3><%:Diagnostics%></h3>
-	<table class="table" style="width:auto">
-		<tr><td style="padding-right:14px"><%:USB printer (CUPS usb backend)%></td>
+	<table class="table cupsh-kv">
+		<tr><td><%:USB printer (CUPS usb backend)%></td>
 		    <td><%= #usbdevs > 0 and
 		           pcdata(string.format(translate("%d found"), #usbdevs) .. ": " .. table.concat(usbdevs, ", ")) or
 		           ("<span style=\"color:#b00\">" ..
 		            translate("none - lsusb sees the device but CUPS does not") .. "</span>") %></td></tr>
-		<tr><td style="padding-right:14px"><%:Network printers (lpinfo -v)%></td>
+		<tr><td><%:Network printers (lpinfo -v)%></td>
 		    <td><%= (#netdevs > 0) and
 		           pcdata(string.format(translate("%d found"), #netdevs) .. ": " .. table.concat(netdevs, ", ")) or
 		           ("<span style=\"color:#a05a00\">" ..
@@ -233,7 +267,8 @@
 			<% end %>
 		    </td></tr>
 	</table>
-	<pre style="max-height:220px;overflow:auto;background:#f7f7f9;padding:8px;border-radius:6px;font-size:12px"><%=pcdata(sh("logread 2>/dev/null | grep -i cups | tail -15"))%></pre>
+	<pre style="max-height:240px;overflow:auto;background:#f7f7f9;padding:8px;border-radius:6px;font-size:12px;white-space:pre-wrap;word-break:break-all"><%=pcdata(sh("logread 2>/dev/null | grep -i cups | tail -15"))%></pre>
 </div>
 
+</div>
 <%+footer%>

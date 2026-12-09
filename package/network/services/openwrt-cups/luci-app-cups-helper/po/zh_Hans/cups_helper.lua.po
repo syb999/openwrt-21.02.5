@@ -75,3 +75,24 @@ msgstr "客户端添加说明"
 
 msgid "Recovery sent: "
 msgstr "已发送恢复："
+
+msgid "Add printer"
+msgstr "添加打印机"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Basic settings"
+msgstr "基础设置"
+
+msgid "Setup guide"
+msgstr "添加引导"
+
+msgid " - WARNING: this PPD is for P1005/P1006 (foo2xqx). HP P1102/P1106 needs HP-LaserJet_Pro_P1102.ppd (foo2zjs-z2)"
+msgstr " —— 注意：选的是 P1005/P1006 的驱动（foo2xqx），HP P1102/P1106 必须用 HP-LaserJet_Pro_P1102.ppd（foo2zjs-z2）"
+
+msgid "This queue is raw (no PPD): the router cannot render a test page. Edit the queue and pick the PPD that matches your printer model"
+msgstr "该队列是 raw（没有 PPD），路由器无法渲染测试页。请编辑该队列，选择与打印机型号匹配的 PPD。"
+
+msgid " - WARNING: the PPD and the USB model look different; if nothing prints, pick the PPD that matches this model"
+msgstr " —— 注意：所选 PPD 和 USB 上读到的型号对不上；如果打不出来，请选与该型号匹配的 PPD。"

@@ -118,3 +118,171 @@ msgstr "出现以 total N 结尾（N>0）的那一行，说明已经送给打印
 
 msgid "Client keeps spinning: the job failed inside the router queue (see /var/log/cups/error_log) or the queue was disabled by CUPS (the status page shows \"disabled\" next to the name)."
 msgstr "客户端一直转圈：多半是作业在盒子队列里失败（看 /var/log/cups/error_log），或队列被 CUPS 停用（状态页队列名后会显示 disabled）。"
+
+msgid "Allowed subnets"
+msgstr "允许访问的网段"
+
+msgid "Your source IP"
+msgstr "你的来源 IP"
+
+msgid "- allowed, IPP/HTTP printing works from here"
+msgstr "—— 在允许范围内，从这里用 IPP/HTTP 打印没问题。"
+
+msgid "- NOT allowed, CUPS will answer 403. Add this subnet under Settings -> Allowed subnets and press Apply."
+msgstr "—— 不在允许范围内，CUPS 会返回 403。请到「设置 -> 允许访问网段」把这个网段加上并点「应用」。"
+
+msgid "Windows (http://IP:631) and Linux (ipp://IP:631) talk to cupsd directly, so every client subnet must be listed in Allow above - otherwise adding the printer fails with 403 even though the page opens from here."
+msgstr "Windows（http://IP:631）和 Linux（ipp://IP:631）都是直连 cupsd 的 631 端口，所以每个客户端所在网段都必须写进上面的 Allow；否则即使在这台机器上能打开这个页面，客户端添加打印机也会被 403 拒掉。"
+
+msgid "needs samba running on the router, see the SMB section below."
+msgstr "需要盒子上已运行 samba，见下面的 SMB 一节。"
+
+msgid "SMB / Samba share (Windows, Linux, macOS)"
+msgstr "SMB / Samba 共享（Windows、Linux、macOS）"
+
+msgid "Prerequisite: samba is installed on the router and the queue is exported as a print share (the share name equals the queue name)."
+msgstr "前提：盒子上装了 samba，并且该队列已导出成打印共享（共享名 = 队列名）。"
+
+msgid "samba is not running - install/enable samba36-server to use this method, or use the IPP option instead."
+msgstr "samba 没在运行 —— 想用这种方式先装/启用 samba36-server，或者改用 IPP。"
+
+msgid "SMB path"
+msgstr "SMB 路径"
+
+msgid "Share status"
+msgstr "共享状态"
+
+msgid "share present"
+msgstr "共享已存在"
+
+msgid "share missing - run /etc/init.d/samba reload (queues are exported only when samba starts)"
+msgstr "共享缺失 —— 执行 /etc/init.d/samba reload（共享只在 samba 启动/重载时生成）"
+
+msgid "Linux (SMB)"
+msgstr "Linux（SMB）"
+
+msgid "in the print dialog choose \"Windows Printer via SAMBA\" and enter the smb:// address above; the driver stays local (pick HP LaserJet Professional P1106, or load the PPD downloaded on this page)."
+msgstr "打印对话框里选「Windows Printer via SAMBA」，填上面的 smb:// 地址；驱动仍在本机（选 HP LaserJet Professional P1106，或用本页下载的 PPD）。"
+
+msgid "macOS (SMB)"
+msgstr "macOS（SMB）"
+
+msgid "Add printer -> Windows tab -> smb:// address above, then pick the HP driver."
+msgstr "添加打印机 -> Windows 标签 -> 填上面的 smb:// 地址，然后选 HP 驱动。"
+
+msgid "Add or remove a queue and samba must be reloaded before the new share appears; the Add/Edit/Delete buttons on the status page do that automatically."
+msgstr "增删队列后必须重载 samba，新共享才会出现；状态页的添加/编辑/删除按钮会自动做这一步。"
+
+msgid "403 / the page or the printer cannot be reached from a client: that subnet is missing in the Allow list above. Add it under Settings -> Allowed subnets and press Apply."
+msgstr "客户端报 403 / 打不开页面或加不了打印机：就是上面的 Allow 名单里缺了这个网段。到「设置 -> 允许访问网段」加上并点「应用」。"
+
+msgid "Step 0: make sure the tools exist"
+msgstr "第 0 步：确认客户端有工具"
+
+msgid "(Mint/Ubuntu normally ship them; lpadmin/lpstat come from cups-client)"
+msgstr "（Mint/Ubuntu 一般自带；lpadmin/lpstat 来自 cups-client 包）"
+
+msgid "Step 1 (recommended): three commands on the client"
+msgstr "第 1 步（推荐）：在客户端跑三行命令"
+
+msgid "Step 2: verify and print a test page"
+msgstr "第 2 步：核对并打一张测试页"
+
+msgid "If a broken queue with the same name already exists, delete it first:"
+msgstr "如果已经存在同名的坏队列，先删掉："
+
+msgid "then repeat step 1."
+msgstr "然后重做第 1 步。"
+
+msgid "Alternative: let the router render (no foo2zjs on the client, one command)"
+msgstr "备选：让盒子渲染（客户端不用装 foo2zjs，一条命令）"
+
+msgid "Graphical UI (Mint 21.3 \"Printers\" / system-config-printer)"
+msgstr "图形界面（Mint 21.3 的「打印机」/ system-config-printer）"
+
+msgid "Start menu -> search \"printers\" -> open Printers"
+msgstr "开始菜单 -> 搜「打印机」-> 打开「打印机」"
+
+msgid "Click \"Add\" / \"+\". Under Network Printers you will see ipp://IP:631/printers/queue (or \"queue @ host\")"
+msgstr "点「添加」/「+」；在「网络打印机」里能看到 ipp://IP:631/printers/队列（或「队列 @ 主机名」）"
+
+msgid "Select it. If the \"Choose Driver\" page appears, pick \"Provide PPD file\" and point it at the downloaded printer.ppd. If the page does not appear (GNOME added it as driverless) that works too - the router renders"
+msgstr "选中它。如果出现「选择驱动」页，选「提供 PPD 文件」并指向刚下载的 printer.ppd；如果没出现驱动页（GNOME 按 driverless 直接加了）也能打 —— 渲染交给盒子"
+
+msgid "Finish, keep the queue name, tick \"set as default\", then right-click the queue -> Properties -> Print Test Page"
+msgstr "完成，队列名可保持默认，勾「设为默认」，然后右键队列 -> 属性 -> 打印测试页"
+
+msgid "If the device does not show up in the network list, use \"Add -> Enter URI\" and paste the ipp:// address from the table above."
+msgstr "如果网络列表里没有它，就用「添加 -> 输入 URI」，把上面表格里的 ipp:// 地址粘进去。"
+
+msgid "Clients that have foo2zjs render the PDF themselves; the zjs-smart filter on the router recognises already-rendered data and passes it through untouched."
+msgstr "客户端有 foo2zjs 时会自己把 PDF 渲染成打印机语言；盒子上的 zjs-smart 过滤器认得出这种已渲染数据，会原样透传、不再二次渲染。"
+
+msgid "# 1) download the PPD this queue is using"
+msgstr "# 1) 先下载盒子这条队列正在用的 PPD"
+
+msgid "# 2) create the queue: the client renders, the router passes the stream through"
+msgstr "# 2) 建队列：客户端渲染，盒子把数据流原样透传给打印机"
+
+msgid "# 3) make it the default queue"
+msgstr "# 3) 设为默认队列"
+
+msgid "# the description must contain Foomatic/foo2zjs-z2"
+msgstr "# 说明里必须出现 Foomatic/foo2zjs-z2"
+
+msgid "Back to basic settings"
+msgstr "返回基础设置"
+
+msgid "Basic settings"
+msgstr "基础设置"
+
+msgid "Setup guide"
+msgstr "添加引导"
+
+msgid "Which printer / which driver"
+msgstr "支持哪些打印机 / 怎么选驱动"
+
+msgid "Any foo2zjs / foo2xqx / foo2lava / foo2qpdl / hpcups / gutenprint / brlaser / epson-escpr PPD works. The router only turns PDF or PostScript into the language the PPD describes, so the printer model does not matter to the server."
+msgstr "foo2zjs / foo2xqx / foo2lava / foo2qpdl / hpcups / gutenprint / brlaser / epson-escpr 这些驱动库里的 PPD 都能用。盒子只负责把 PDF 或 PostScript 转成 PPD 描述的打印机语言，具体型号对服务器没有区别。"
+
+msgid "HP P11xx (P1102 / P1106 / P1107 / P1109): choose HP LaserJet Pro P1102 (foo2zjs-z2). P1005/P1006 use foo2xqx, a different protocol - they will not print on a P11xx."
+msgstr "HP P11xx（P1102 / P1106 / P1107 / P1109）：选 HP LaserJet Pro P1102（foo2zjs-z2）。P1005/P1006 用的是 foo2xqx，协议不同，选错打不出来。"
+
+msgid "PostScript / PCL printers keep their own PPD (or driverless): the queue filter is left untouched."
+msgstr "PostScript / PCL 打印机用它自己的 PPD（或 driverless）即可：这类队列的 filter 不会被改动。"
+
+msgid "Paper-jam recovery sends a PJL reset only to HP/PCL queues; other brands are just cancelled and re-enabled."
+msgstr "卡纸恢复只对 HP/PCL 队列发 PJL reset；其它品牌只做取消作业 + 重新启用队列。"
+
+msgid "(address of the page you are on right now - with several LANs use the one your clients can reach)"
+msgstr "（取自你现在访问这个页面的地址；盒子有多个网段时，用客户端能到的那个）"
+
+msgid "Pick the local driver"
+msgstr "驱动选本机的"
+
+msgid "when asked; if it is missing, run Windows Update once."
+msgstr "；列表里没有就点一次 Windows Update。"
+
+msgid "Vendor"
+msgstr "厂商选"
+
+msgid "model"
+msgstr "型号选"
+
+msgid "use the local driver, not the server driver list"
+msgstr "用本机驱动，不要用服务器的驱动列表"
+
+msgid "# the description must contain Foomatic/"
+msgstr "# 说明里必须出现 Foomatic/"
+
+msgid "This queue uses"
+msgstr "这条队列用的是"
+
+msgid "Pick the PPD of the same family and model: a PPD from another protocol family renders into the wrong printer language and nothing comes out."
+msgstr "请选同一系列、同一型号的 PPD：换成别的协议的驱动会把内容渲染成错误的打印机语言，打出来是空白或乱码。"
+
+msgid "or load the PPD downloaded on this page"
+msgstr "或加载本页下载的 PPD"
+
+msgid "in the print dialog choose \"Windows Printer via SAMBA\" and enter the smb:// address above; the driver stays local (pick"
+msgstr "打印对话框里选「Windows Printer via SAMBA」，填上面的 smb:// 地址；驱动仍在本机（选"

@@ -132,8 +132,10 @@ SMART=/usr/lib/cups/filter/zjs-smart
 if [ -x "$SMART" ]; then
 	for ppd in "$PPD_DIR"/*.ppd; do
 		[ -f "$ppd" ] || continue
-		grep -q '^[*]cupsFilter:.*zjs-smart' "$ppd" && continue
-		sed -i 's|^[*]cupsFilter:.*|*cupsFilter: "application/vnd.cups-postscript 0 zjs-smart"|' "$ppd"
+		# 只处理 foomatic-rip 的 PPD：gutenprint(rastertogutenprint)、PostScript 直通、
+		# 厂商原生驱动(如 epson/escpr) 的 cupsFilter 不能动，改了那些打印机会直接不出纸
+		grep -q '^[*]cupsFilter:.*foomatic-rip' "$ppd" || continue
+		sed -i 's|^\([*]cupsFilter:.*\)foomatic-rip\(.*\)$|\1zjs-smart\2|' "$ppd"
 	done
 fi
 
