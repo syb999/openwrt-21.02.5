@@ -24,11 +24,7 @@ ucidef_set_interface_wan "eth0"
 macaddr=$(onecloud_mac_addr)
 ucidef_set_interface_macaddr "wan" "$macaddr"
 
-ucidef_set_interface "fallback" \
-	device "eth0" \
-	protocol "static" \
-	ipaddr "192.168.1.1" \
-	netmask "255.255.255.0"
+# eth0 is the only port and it is the wan: no second static address here.
 
 board_config_flush
 

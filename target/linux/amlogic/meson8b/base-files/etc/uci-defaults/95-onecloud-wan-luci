@@ -19,9 +19,15 @@ if [ -f /etc/config/firewall ]; then
 	if [ -n "$zone" ]; then
 		uci set firewall.$zone.input='ACCEPT'
 		uci -q del_list firewall.$zone.network='fallback'
-		uci add_list firewall.$zone.network='fallback'
 		uci commit firewall
 	fi
+fi
+
+# drop the old static "fallback" interface (192.168.1.1/24 on the wan port)
+if [ -n "$(uci -q get network.fallback)" ]; then
+	uci -q delete network.fallback
+	uci -q commit network
+	logger -t onecloud "removed stale network.fallback (static addr on wan)"
 fi
 
 cur=$(uci -q get network.wan.macaddr)
