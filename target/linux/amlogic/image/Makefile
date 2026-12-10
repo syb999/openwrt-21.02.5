@@ -13,7 +13,7 @@ FAT32_BLOCKS=$(shell echo $$(($(CONFIG_TARGET_KERNEL_PARTSIZE)*1024*1024/$(FAT32
 define Build/boot-script
 	# Make an U-boot image and copy it to the boot partition.
 	# 注意：必须是 $@ 私有的文件名。三个镜像目标（emmc.img / emmc.burn.img.gz /
-	# sysupgrade.tar.gz）在 make -j 下是并行执行的，之前共用 $(KDIR)/boot.scr，
+	# sysupgrade.img.gz）在 make -j 下是并行执行的，之前共用 $(KDIR)/boot.scr，
 	# 会读到对方刚 truncate 的空文件 → FAT 里塞进 941 字节全零，u-boot 报
 	# "Wrong image format for autoscript"。
 	mkimage -A arm -O linux -T script -C none -a 0 -e 0 -n "boot.scr" -d boot.txt $@.scr
@@ -23,41 +23,25 @@ define Build/emmc-common
 	$(RM) -f $@.boot
 	mkfs.fat -C $@.boot $(FAT32_BLOCKS)
 
-	mkdir -p $(KDIR)/boot.fat
+	# 每个镜像目标私有的临时目录：emmc.img 与 sysupgrade.img.gz 都走这个宏，
+	# 共用 $(KDIR)/boot.fat 会在 make -j 下互相覆盖。
+	mkdir -p $@.bootfat
 
-	$(CP) $@.scr $(KDIR)/boot.fat/boot.scr
+	$(CP) $@.scr $@.bootfat/boot.scr
 	mcopy -i $@.boot $@.scr ::boot.scr
-	$(CP) $(IMAGE_KERNEL) $(KDIR)/boot.fat/uImage
-	mcopy -i $@.boot $(KDIR)/boot.fat/uImage ::
+	$(CP) $(IMAGE_KERNEL) $@.bootfat/uImage
+	mcopy -i $@.boot $@.bootfat/uImage ::
 
-	$(foreach dts,$(shell echo $(DEVICE_DTS)),$(CP) $(DTS_DIR)/$(dts).dtb $(KDIR)/boot.fat/dtb;)
-	mcopy -i $@.boot $(KDIR)/boot.fat/dtb ::
+	$(foreach dts,$(shell echo $(DEVICE_DTS)),$(CP) $(DTS_DIR)/$(dts).dtb $@.bootfat/dtb;)
+	mcopy -i $@.boot $@.bootfat/dtb ::
 
-	$(RM) -rf $(KDIR)/boot.fat
+	$(RM) -rf $@.bootfat
 
 	./gen_aml_emmc_img.sh $@ $@.boot $(IMAGE_ROOTFS) \
 		$(CONFIG_TARGET_KERNEL_PARTSIZE) $(CONFIG_TARGET_ROOTFS_PARTSIZE)
 endef
 
 ### Image scripts ###
-
-# sysupgrade image: one tar with the boot (FAT) and rootfs (ext4) partitions,
-# written by the board's platform_do_upgrade with dd (partition table untouched).
-define Build/onecloud-sysupgrade
-	$(RM) -rf $(KDIR)/onecloud-sysupgrade
-	$(INSTALL_DIR) $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)
-	echo "BOARD=$(1)" > $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)/CONTROL
-	mkfs.fat -C $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)/boot $(FAT32_BLOCKS)
-	mcopy -i $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)/boot $@.scr ::boot.scr
-	mcopy -i $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)/boot $(IMAGE_KERNEL) ::uImage
-	mcopy -i $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)/boot $(DTS_DIR)/$(firstword $(DEVICE_DTS)).dtb ::dtb
-	$(CP) $(IMAGE_ROOTFS) $(KDIR)/onecloud-sysupgrade/sysupgrade-$(1)/root
-	# 成员顺序必须是 boot → CONTROL → root：设备端 platform.sh 靠"第一个成员是
-	# boot"来避免解压整个 512MB root（LuCI 的验证步骤有 60 秒 CGI 超时）。
-	( cd $(KDIR)/onecloud-sysupgrade && \
-		tar -cf - sysupgrade-$(1)/boot sysupgrade-$(1)/CONTROL sysupgrade-$(1)/root ) > $@
-	$(RM) -rf $(KDIR)/onecloud-sysupgrade
-endef
 
 # Amlogic USB Burning Tool image ("*.burn.img"): the same boot (FAT) and rootfs
 # (ext4) partitions as the sdcard/eMMC image, packed together with the u-boot
