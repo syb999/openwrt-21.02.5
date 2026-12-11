@@ -1,0 +1,18 @@
+#!/bin/sh
+# /etc/hotplug.d/usb/25-cups-usb-recover
+#
+# USB 打印机掉线（关电源）→ 重新上电时的 CUPS 自动恢复，逻辑在
+# /usr/lib/cups-helper/usb-recover.sh。这里只做筛选 + 起后台进程。
+#
+[ -x /usr/lib/cups-helper/usb-recover.sh ] || exit 0
+
+case "$ACTION" in add|remove) ;; *) exit 0 ;; esac
+# 只要设备级事件: 接口级 remove 一台打印机会触发好几次
+[ "$DEVTYPE" = "usb_device" ] || exit 0
+# 用户在设置页关掉就什么都不做（缺省 = 开）
+[ "$(uci -q get cups_helper.main.usb_autorecover)" = "0" ] && exit 0
+
+# hotplug 回调不能被 sleep 拖住：起后台进程，立刻返回
+( /usr/lib/cups-helper/usb-recover.sh "$ACTION" ) >/dev/null 2>&1 &
+
+exit 0

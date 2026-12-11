@@ -68,3 +68,10 @@ msgstr "多个 CIDR 用逗号分隔，例如 192.168.1.0/24, 10.80.1.0/24。cups
 msgid "Invalid CIDR: "
 msgstr "网段格式不正确："
 
+msgid "Auto-recover when a USB printer is power-cycled"
+msgstr "USB 打印机断电重开后自动恢复"
+
+msgid "Paper jam -> printer switched off and on again detaches and re-attaches USB. If the interrupted job left the usb backend hanging (CUPS shows the queue stuck), cupsd is restarted automatically once the printer is back and disabled queues are enabled again. Idle plug/unplug does nothing. The manual Recover button keeps working either way."
+msgstr "卡纸后关掉打印机电源再开，USB 会先断开再枚举。若被打断的作业把 usb backend 卡住（CUPS 里队列一直卡着），打印机回来后会自动重启 cupsd，并把被停用的队列重新启用。空闲插拔不会做任何事；手动「恢复」按钮照旧可用。"
+
+

@@ -8,6 +8,8 @@ config cups_helper 'main'
 	option max_jobs_per_printer '10'
 	option keep_jobs_days '1'
 	option listen_any '1'
+	# USB 打印机断电重开（卡纸）后自动恢复：1 = 开，0 = 关
+	option usb_autorecover '1'
 EOF
 # CUPS 拒绝执行放在 group-writable 目录里的 filter：目录 0775 会让 cupsd 报
 # "Directory /usr/lib/cups/filter has insecure permissions" → "Unable to start filter pdftopdf"

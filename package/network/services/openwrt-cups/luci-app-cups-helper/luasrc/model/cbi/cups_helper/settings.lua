@@ -48,6 +48,14 @@ end
 o.default = nil
 o.rmempty = true
 
+o = s:option(Flag, "usb_autorecover", translate("Auto-recover when a USB printer is power-cycled"),
+	translate("Paper jam -> printer switched off and on again detaches and re-attaches USB. " ..
+		"If the interrupted job left the usb backend hanging (CUPS shows the queue stuck), " ..
+		"cupsd is restarted automatically once the printer is back and disabled queues are enabled again. " ..
+		"Idle plug/unplug does nothing. The manual Recover button keeps working either way."))
+o.default = "1"
+o.rmempty = false
+
 o = s:option(ListValue, "log_level", translate("CUPS log level"),
 	translate("error keeps the flash writes down on a small device."))
 o:value("error", translate("error"))
