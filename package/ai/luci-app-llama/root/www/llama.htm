@@ -3609,6 +3609,38 @@
       renderVoiceModels(box ? box.id : 'vlmm');
     });
   }
+  function pollModelStatus(name, box, msg){
+    var t = setInterval(function(){
+      plugCall({op:'model_status', name:name}).then(function(st){
+        if (!st) return;
+        var m2 = String(st.log || '').match(/\[[1-4]\/4\][^\r\n\\]*/g);
+        var stg = (m2 && m2.length) ? m2[m2.length - 1] : '';
+        if (msg) {
+          if (st.installed) msg.textContent = '已安装 ' + st.mb + ' MB';
+          else if (st.failed) {
+            var lines = String(st.log || '').split(/[\r\n]+/), err = '';
+            for (var i = lines.length - 1; i >= 0; i--)
+              if (/失败|太小|拦截|空的/.test(lines[i])) { err = lines[i].trim(); break; }
+            msg.textContent = '安装失败：' + (err || '看日志');
+          }
+          else if (st.running !== 1) msg.textContent = '安装已停止（没装完），可以重点一次';
+          else if (st.dl_mb > 0)
+            msg.textContent = '下载中 ' + st.dl_mb + ' / ' + (st.exp_mb || '?')
+                            + ' MB（源太慢会自动换下一个）';
+          else if (stg.indexOf('[1/4]') === 0)
+            msg.textContent = '下载中 ' + (st.dl_mb || 0) + ' / ' + (st.exp_mb || '?')
+                            + ' MB（源太慢会自动换下一个）';
+          else if (stg.indexOf('[2/4]') === 0) msg.textContent = '解包中（1~2 分钟，没有进度条）';
+          else if (stg.indexOf('[3/4]') === 0) msg.textContent = '安装收尾（清理多余文件）';
+          else msg.textContent = '安装中…';
+        }
+        if (st.installed || st.failed || st.running !== 1) {
+          clearInterval(t);
+          if (st.installed) renderVoiceModels(box ? box.id : 'vlmm');
+        }
+      });
+    }, 4000);
+  }
   function startModelInstall(name, url){
     var box = document.getElementById('vlmmSet') || document.getElementById('vlmm');
     var msg = box.querySelector('.vlmmsg');
@@ -3617,34 +3649,13 @@
     if (url) req.url = url;
     plugCall(req).then(function(d){
       if (msg) msg.textContent = (d && (d.answer || d.error)) ? (d.answer || d.error) : '启动失败';
-      if (d && d.error) return;
-      var t = setInterval(function(){
-        plugCall({op:'model_status', name:name}).then(function(st){
-          if (!st) return;
-          var m2 = String(st.log || '').match(/\[[1-4]\/4\][^\r\n\\]*/g);
-          var stg = (m2 && m2.length) ? m2[m2.length - 1] : '';
-          if (msg) {
-            if (st.installed) msg.textContent = '已安装 ' + st.mb + ' MB';
-            else if (st.failed) {
-              var lines = String(st.log || '').split(/[\r\n]+/), err = '';
-              for (var i = lines.length - 1; i >= 0; i--)
-                if (/失败|太小|拦截|空的/.test(lines[i])) { err = lines[i].trim(); break; }
-              msg.textContent = '安装失败：' + (err || '看日志');
-            }
-            else if (st.running !== 1) msg.textContent = '安装已停止（没装完），可以重点一次';
-            else if (stg.indexOf('[1/4]') === 0)
-              msg.textContent = '下载中 ' + (st.dl_mb || 0) + ' / ' + (st.exp_mb || '?')
-                              + ' MB（源太慢会自动换下一个）';
-            else if (stg.indexOf('[2/4]') === 0) msg.textContent = '解包中（1~2 分钟，没有进度条）';
-            else if (stg.indexOf('[3/4]') === 0) msg.textContent = '安装收尾（清理多余文件）';
-            else msg.textContent = '安装中…';
-          }
-          if (st.installed || st.failed || st.running !== 1) {
-            clearInterval(t);
-            if (st.installed) renderVoiceModels(box ? box.id : 'vlmm');
-          }
-        });
-      }, 4000);
+      if (d && d.error) {
+        /* 页面刷新/另一个标签已经在装：不要只显示“已经在装”就结束，
+           继续挂到同一个进度上，否则看起来永远停在报错。 */
+        if (/已经在装/.test(d.error)) pollModelStatus(name, box, msg);
+        return;
+      }
+      pollModelStatus(name, box, msg);
     });
   }
 
