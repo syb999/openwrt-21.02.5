@@ -1,31 +1,193 @@
 #!/bin/sh
-# CUPS PPD filter: 智能分流（busybox ash，只用 dd/cat/pdftops/foomatic-rip）
-#   首字节 ESC (PJL/PCL/ZjStream 等设备语言) 或 JZJZ  -> 原样透传
-#   %PDF-                                            -> pdftops 转 PS 后 foomatic-rip
-#   其它（%!PS…）                                     -> foomatic-rip 按 PPD 渲染
+# CUPS filter: 智能分流 + 逐页流式打印
+#   ESC (PJL/PCL/ZjStream) / JZJZ -> 原样透传（流式，不落盘）
+#   %PDF-  -> 直接 gs -sDEVICE=pbmraw 渲染成 pbm 再喂 foo2zjs（流式，逐页出纸）
+#   其它（%!PS…）                 -> 直接把流喂 foo2zjs-wrapper（流式，逐页出纸）
+#
+# 为什么不走 CUPS 的 pdftops / foomatic-rip：
+#   1) foomatic-rip 在 cups 模式下对 stdin 输入 (print_file(filename,1)) 会先把整份输入
+#      copy 到 /tmp 才开始渲染 -> 多页作业要等全部转完才出第一页；
+#   2) cups-filters 的 pdftops 是 gs ps2write|pstops：PDF 要先变成 PostScript，再被
+#      wrapper 里的 gs 重新光栅化，一页 A4 的 1-bit 图会白白走两趟；实测某些手机文档
+#      在 ps2write 里一页耗 ~100s（另一支真正渲染的 gs 只用 5s）。
+#   这里把 PPD 里的渲染参数原样交给 foo2zjs（参数取自 PPD，纸张几何取自
+#   foo2zjs-wrapper 自带的表），PDF 只光栅化一次，边转边发。
+#   几何不认识的纸张/分辨率、或 PPD 读不到 -> 回落到原路径。
+#
 # CUPS 调用: <filter> job-id user title copies options [file]
 job="$1"; user="$2"; title="$3"; copies="$4"; opts="$5"; F="$6"
+
 FRIP=/usr/lib/cups/filter/foomatic-rip
 PDT=/usr/lib/cups/filter/pdftops
+RTP=/usr/lib/cups/filter/rastertopdf
+WRAP=/usr/bin/foo2zjs-wrapper
+FZJS=/usr/bin/foo2zjs
+P2P=/usr/bin/pwg2pbm
+GS=/usr/bin/gs
 TMP=
-if [ -z "$F" ] || [ "$F" = "-" ]; then
-	TMP=/tmp/zjs-smart.$$
-	cat > "$TMP" || exit 1
-	F="$TMP"
-fi
+RES=; DIM=; PN=; UL=
+
+# PPD: CUPS 给过滤器设了 PRINTER 环境变量
+PPD="$PPD"
+[ -r "$PPD" ] || PPD="/etc/cups/ppd/${PRINTER:-none}.ppd"
+[ -r "$PPD" ] || PPD=
+
+# job 选项 -> 值（先看 job 给的选项，再看 PPD 的 *Default<Name>）
+optval() {
+	v=$(printf '%s\n' "$opts" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -n 1)
+	[ -n "$v" ] || v=$(sed -n "s/^\*Default$1:[[:space:]]*//p" "$PPD" 2>/dev/null | head -n 1)
+	printf '%s' "$v"
+}
+
+# <选项名> <选项值> -> PPD 里该值的命令行片段
+optarg() {
+	awk -v k="*FoomaticRIPOptionSetting $1=$2:" -v p="$PPD" '
+		BEGIN { while ((getline l < p) > 0) { if (index(l, k) == 1) {
+			sub(/^[^"]*"/, "", l); sub(/"[ \t]*$/, "", l); printf "%s", l; exit } } }' 2>/dev/null
+}
+
+# 交给 foo2zjs-wrapper / foo2zjs 的参数（PPD 的 FoomaticRIPCommandLine 去掉程序名与 %A
+# 再并上各选项的 FoomaticRIPOptionSetting 片段，例: -z2 -P -L0 -p9 -T3 -m1 -s7 -r1200x600 -n1）
+wrap_cmd() {
+	[ -n "$PPD" ] || return 1
+	c=$(sed -n 's/^\*FoomaticRIPCommandLine:[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$PPD" | head -n 1)
+	[ -n "$c" ] || return 1
+	case "$c" in
+		*/foo2zjs-wrapper*|foo2zjs-wrapper*) ;;
+		*) return 1 ;;
+	esac
+	c=$(printf '%s\n' "$c" | sed -e 's/[[:space:]]*%A[[:space:]]*$//' -e 's/^[^[:space:]]*[[:space:]]*//')
+	a=
+	for n in PageSize Resolution MediaType InputSlot Density Quality; do
+		v=$(optval "$n")
+		[ -n "$v" ] || continue
+		s=$(optarg "$n" "$v")
+		[ -n "$s" ] && a="$a $s"
+	done
+	# nup / halftone 不是简单命令行映射，出现非默认值时交给 foomatic-rip
+	for n in NupPages halftone; do
+		v=$(optval "$n")
+		d=$(sed -n "s/^\*Default$n:[[:space:]]*//p" "$PPD" | head -n 1)
+		[ -n "$v" ] && [ -n "$d" ] && [ "$v" != "$d" ] && return 1
+	done
+	nc=${copies:-1}
+	printf '%s %s -n%s' "$c" "$a" "$nc"
+	return 0
+}
+
+# 纸张几何 + 裁剪参数（照抄 /usr/bin/foo2zjs-wrapper 的表；只支持 A4/Letter 两种）
+geom_args() {
+	res=$(optval Resolution)
+	paper=$(optval PageSize)
+	[ -n "$res" ] && [ -n "$paper" ] || return 1
+	res=${res%dpi}			# PPD 里是 1200x600dpi，wrapper 里是 1200x600
+	case "$paper" in
+	a4|A4|9)		PN=a4;     x=9920;  y=7016 ;;
+	letter|Letter|1)	PN=letter; x=10200; y=6600 ;;
+	*) return 1 ;;
+	esac
+	u1=192; u2=96
+	case "$res" in
+	1200x600) ;;
+	600x600) x=$((x / 2)); u1=$((u1 / 2)) ;;
+	*) return 1 ;;
+	esac
+	RES=$res; DIM=${x}x${y}; UL=${u1}x${u2}
+	return 0
+}
+
+# 老路径（pdftops 转 PS 再走 wrapper）
+pdf_via_ps() {
+	"$PDT" "$job" "$user" "$title" "$copies" "$opts" "$1" 2>/dev/null | "$WRAP" $2
+}
+
+# 老路径（foomatic-rip 整文件缓冲）
+legacy() {
+	[ -n "$TMP" ] && { "$FRIP" "$job" "$user" "$title" "$copies" "$opts" < "$TMP"; return $?; }
+	"$FRIP" "$job" "$user" "$title" "$copies" "$opts"
+}
+
+# 偷看前 8 字节（不落盘），后面用 prefix 还回去
 ESC=$(printf '\033')
-M=$(dd if="$F" bs=1 count=8 2>/dev/null)
+if [ -n "$F" ] && [ "$F" != "-" ]; then
+	M=$(dd if="$F" bs=1 count=8 2>/dev/null)
+	prefix() { cat "$F"; }
+else
+	M=$(dd bs=1 count=8 2>/dev/null)
+	prefix() { printf '%s' "$M"; cat; }
+fi
+
 case "$M" in
 "${ESC}"*|"JZJZ"*)
-	cat "$F"; rc=$?
+	# 已经是设备语言，原样透传（Windows 自带驱动的 raw 作业走这条）
+	prefix
+	exit $?
+	;;
+"RaS2"*)
+	# PWG/CUPS 光栅（安卓 IPP 直传）：解码 + 抖色 + 最近邻放大成 pbm 喂 foo2zjs，
+	# 不经过 rastertopdf/pdf/ps/gs（实测 0.25s/页，原路径 6~14s/页）。
+	# gs 读 PDF/raster 都要 seek，所以光栅一律先落文件（CUPS 直接给文件时不用拷）。
+	if [ -n "$F" ] && [ "$F" != "-" ] && [ -r "$F" ]; then
+		doc=$F
+	else
+		TMP=/tmp/zjs-smart.$$
+		( prefix ) > "$TMP" || { rm -f "$TMP"; exit 1; }
+		doc=$TMP
+	fi
+	if a=$(wrap_cmd) && geom_args && [ -x "$P2P" ]; then
+		PWG_W=${DIM%x*} PWG_H=${DIM#*x} "$P2P" < "$doc" 2>/dev/null \
+		| "$FZJS" $a -g"$DIM" -u "$UL" -l "$UL" -d1 -J "" -U ""
+		rc=$?
+	else
+		# 回落：rastertopdf -> pdftops -> wrapper（老路径）
+		a=$(wrap_cmd || echo "")
+		"$RTP" "$job" "$user" "$title" "$copies" "$opts" "$doc" 2>/dev/null \
+		| "$PDT" "$job" "$user" "$title" "$copies" "$opts" - 2>/dev/null \
+		| "$WRAP" $a
+		rc=$?
+	fi
+	[ -n "$TMP" ] && rm -f "$TMP"
+	exit $rc
 	;;
 "%PDF-"*)
-	"$PDT" "$job" "$user" "$title" "$copies" "$opts" "$F" 2>/dev/null | \
-		"$FRIP" "$job" "$user" "$title" "$copies" "$opts"; rc=$?
-	;;
-*)
-	"$FRIP" "$job" "$user" "$title" "$copies" "$opts" < "$F"; rc=$?
+	# gs 读 PDF 要 seek xref，得先落到文件；若 CUPS 直接给了文件就不用再拷
+	if [ -n "$F" ] && [ "$F" != "-" ] && [ -r "$F" ]; then
+		doc=$F
+	else
+		TMP=/tmp/zjs-smart.$$
+		( prefix ) > "$TMP" || { rm -f "$TMP"; exit 1; }
+		doc=$TMP
+	fi
+	if a=$(wrap_cmd); then
+		if geom_args; then
+			# PDF 只光栅化一次：gs -> pbmraw -> foo2zjs（逐页流式）
+			"$GS" -q -dBATCH -dSAFER -dQUIET -dNOPAUSE -sPAPERSIZE="$PN" \
+				-g"$DIM" -r"$RES" -sDEVICE=pbmraw -sOutputFile=- "$doc" 2>/dev/null \
+			| "$FZJS" $a -g"$DIM" -u "$UL" -l "$UL" -d1 -J "" -U ""
+			rc=$?
+		else
+			# 纸张/分辨率不在表里：回落到 ps2write + wrapper
+			pdf_via_ps "$doc" "$a"
+			rc=$?
+		fi
+	else
+		# PPD 读不到、或 nup/halftone 这类要 foomatic 处理的选项：老路径
+		"$FRIP" "$job" "$user" "$title" "$copies" "$opts" < "$doc"
+		rc=$?
+	fi
+	[ -n "$TMP" ] && rm -f "$TMP"
+	exit $rc
 	;;
 esac
-[ -n "$TMP" ] && rm -f "$TMP"
-exit ${rc:-0}
+
+# PostScript（正常 queue 路径）：流式渲染，逐页出数据
+if a=$(wrap_cmd); then
+	prefix | "$WRAP" $a
+	exit $?
+fi
+
+TMP=/tmp/zjs-smart.$$
+( prefix ) > "$TMP" || { rm -f "$TMP"; exit 1; }
+legacy; rc=$?
+rm -f "$TMP"
+exit $rc

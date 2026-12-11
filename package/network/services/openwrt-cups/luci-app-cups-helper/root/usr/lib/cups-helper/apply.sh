@@ -142,8 +142,19 @@ if [ -x "$SMART" ]; then
 		[ -f "$ppd" ] || continue
 		# 只处理 foomatic-rip 的 PPD：gutenprint(rastertogutenprint)、PostScript 直通、
 		# 厂商原生驱动(如 epson/escpr) 的 cupsFilter 不能动，改了那些打印机会直接不出纸
-		grep -q '^[*]cupsFilter:.*foomatic-rip' "$ppd" || continue
+		grep -q '^[*]cupsFilter:.*\(foomatic-rip\|zjs-smart\)' "$ppd" || continue
 		sed -i 's|^\([*]cupsFilter:.*\)foomatic-rip\(.*\)$|\1zjs-smart\2|' "$ppd"
+		# 再给 PDF 开一条直通：CUPS 自带的 pdftops 是 gs ps2write|pstops，PDF 先变成
+		# PostScript 再被重新光栅化；某些手机文档在 ps2write 里一页能耗上百秒（实测
+		# 596s/6 页）。cupsFilter2 让 PDF 直接进 zjs-smart，它在内部用
+		# gs -sDEVICE=pbmraw 只光栅化一次，边转边发。
+		if ! grep -q '^[*]cupsFilter2:.*application/pdf' "$ppd"; then
+			awk '{ print }
+			     /^[*]cupsFilter:.*zjs-smart/ && !done {
+				print "*cupsFilter2: \"application/pdf application/vnd.cups-postscript 0 zjs-smart\""
+				done = 1
+			     }' "$ppd" > "$ppd.new" && mv -f "$ppd.new" "$ppd"
+		fi
 	done
 fi
 

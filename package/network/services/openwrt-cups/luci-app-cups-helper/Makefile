@@ -5,7 +5,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-cups-helper
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=28
+PKG_RELEASE:=31
 PKG_PO_VERSION:=1.0.0
 
 PKG_LICENSE:=MIT
@@ -57,6 +57,7 @@ define Package/luci-app-cups-helper/config
 endef
 
 LUCI_DEPENDS:=+cups +cups-client \
+	+libcups \
 	+CUPS_HELPER_RENDER:cups-filters +CUPS_HELPER_RENDER:ghostscript \
 	+CUPS_HELPER_AVAHI:avahi-daemon +CUPS_HELPER_AVAHI:dbus \
 	+CUPS_HELPER_DRV_FOO2ZJS:foo2zjs \
@@ -65,7 +66,7 @@ LUCI_DEPENDS:=+cups +cups-client \
 	+CUPS_HELPER_DRV_P910ND:p910nd \
 	+CUPS_HELPER_DRV_HPLIP:hplip-common
 
-LUCI_PKGARCH:=all
+PKG_BUILD_DEPENDS:=libcups
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

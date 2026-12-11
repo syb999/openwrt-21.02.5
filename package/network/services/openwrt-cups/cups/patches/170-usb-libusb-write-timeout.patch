@@ -1,0 +1,87 @@
+--- a/backend/usb-libusb.c
++++ b/backend/usb-libusb.c
+@@ -32,6 +32,8 @@
+ #define WAIT_EOF_DELAY			7
+ #define WAIT_SIDE_DELAY			3
+ #define DEFAULT_TIMEOUT			5000L
++#define USB_WRITE_STALLS		12	/* Consecutive write timeouts before we give
++					   up on the printer */
+ 
+ 
+ /*
+@@ -181,6 +183,7 @@
+   int		status = CUPS_BACKEND_OK,
+ 					/* Function results */
+ 		iostatus;		/* Current IO status */
++  int		stalls = 0;		/* Consecutive stalled writes */
+   pthread_t	read_thread_id,		/* Read thread */
+ 		sidechannel_thread_id;	/* Side-channel thread */
+   int		have_sidechannel = 0,	/* Was the side-channel thread started? */
+@@ -470,10 +473,11 @@
+ 
+       if (g.print_bytes)
+       {
++	bytes	 = 0;
+ 	iostatus = libusb_bulk_transfer(g.printer->handle,
+ 					g.printer->write_endp,
+ 					print_buffer, g.print_bytes,
+-					&bytes, 0);
++					&bytes, DEFAULT_TIMEOUT);
+        /*
+ 	* Ignore timeout errors, but retain the number of bytes written to
+ 	* avoid sending duplicate data...
+@@ -482,7 +486,27 @@
+ 	if (iostatus == LIBUSB_ERROR_TIMEOUT)
+ 	{
+ 	  fputs("DEBUG: Got USB transaction timeout during write.\n", stderr);
+-	  iostatus = 0;
++
++	 /*
++	  * A printer that stops reading (out of paper, cover open, powered
++	  * off, lost bulk transfer) would otherwise block this backend
++	  * forever: cupsd keeps the job in "processing" and every later job
++	  * queues up behind it.  Give the device time to wake up, try one
++	  * USB reset, then fail the job so the queue can move on.
++	  */
++
++	  if (bytes == 0 && ++ stalls >= USB_WRITE_STALLS)
++	  {
++	    if (stalls == USB_WRITE_STALLS)
++	    {
++	      fputs("DEBUG: Printer stalled, resetting USB device...\n", stderr);
++
++	      libusb_reset_device(g.printer->handle);
++	      libusb_clear_halt(g.printer->handle, g.printer->write_endp);
++	    }
++	  }
++	  else
++	    iostatus = 0;
+ 	}
+ 
+        /*
+@@ -496,7 +520,7 @@
+ 	  iostatus = libusb_bulk_transfer(g.printer->handle,
+ 					  g.printer->write_endp,
+ 					  print_buffer, g.print_bytes,
+-					  &bytes, 0);
++					  &bytes, DEFAULT_TIMEOUT);
+ 	}
+ 
+        /*
+@@ -511,7 +535,7 @@
+ 	  iostatus = libusb_bulk_transfer(g.printer->handle,
+ 					  g.printer->write_endp,
+ 					  print_buffer, g.print_bytes,
+-					  &bytes, 0);
++					  &bytes, DEFAULT_TIMEOUT);
+         }
+ 
+ 	if (iostatus)
+@@ -536,6 +560,7 @@
+ 	  g.print_bytes -= bytes;
+ 	  print_ptr   += bytes;
+ 	  total_bytes += bytes;
++	  stalls       = 0;
+ 	}
+       }
+ 
