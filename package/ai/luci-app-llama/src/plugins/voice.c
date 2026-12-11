@@ -1386,6 +1386,15 @@ static char *op_minutes_cancel(const char *json_in) {
     snprintf(progf, sizeof(progf), "%s/progress", job);
     FILE *pf = fopen(progf, "w");
     if (pf) { fputs("fail|任务已取消", pf); fclose(pf); }
+    /* 取消/中断留下的分段和 worker 输出最占空间（每 25 秒 800KB），当场删掉 */
+    {
+        char qj[900], cmd[2000];
+        sh_quote(job, qj, sizeof(qj));
+        snprintf(cmd, sizeof(cmd),
+                 "rm -f %s/seg_*.wav %s/out1.txt %s/out2.txt %s/asr1.err %s/asr2.err 2>/dev/null",
+                 qj, qj, qj, qj, qj);
+        system(cmd);
+    }
     if (had_paused) {
         /* 任务停过 llama：取消后要把它拉回来（trap 可能没来得及跑） */
         system("/etc/init.d/llama start >/dev/null 2>&1");
