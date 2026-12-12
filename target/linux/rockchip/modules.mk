@@ -16,7 +16,9 @@ define KernelPackage/rk-vcodec
   SUBMENU:=Other modules
   TITLE:=Rockchip MPP video codec service
   DEPENDS:=@TARGET_rockchip
-  KCONFIG:=CONFIG_ROCKCHIP_MPP_SERVICE
+  KCONFIG:=CONFIG_ROCKCHIP_MPP_SERVICE \
+	CONFIG_ROCKCHIP_MPP_RKVDEC2 \
+	CONFIG_ROCKCHIP_MPP_RKVENC2
   FILES:=$(LINUX_DIR)/drivers/video/rockchip/mpp/rk_vcodec.ko
   AUTOLOAD:=$(call AutoLoad,90,rk_vcodec)
 endef

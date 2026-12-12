@@ -1,0 +1,122 @@
+--- a/sound/soc/codecs/es8328.c
++++ b/sound/soc/codecs/es8328.c
+@@ -79,6 +79,9 @@
+ struct es8328_priv {
+ 	struct regmap *regmap;
+ 	struct clk *clk;
++	struct snd_soc_component *component;
++	struct delayed_work fixup_work;
++	int fixup_left;
+ 	int playback_fs;
+ 	bool deemph;
+ 	int mclkdiv2;
+@@ -194,15 +197,12 @@
+ 			ES8328_DACCONTROL18, 3, 7, 1, bypass_tlv),
+ 	SOC_SINGLE_TLV("Right Mixer Right Bypass Volume",
+ 			ES8328_DACCONTROL20, 3, 7, 1, bypass_tlv),
+-
+ 	SOC_DOUBLE_R_TLV("PCM Volume",
+ 			ES8328_LDACVOL, ES8328_RDACVOL,
+ 			0, ES8328_DACVOL_MAX, 1, dac_adc_tlv),
+-
+ 	SOC_DOUBLE_R_TLV("Output 1 Playback Volume",
+ 			ES8328_LOUT1VOL, ES8328_ROUT1VOL,
+ 			0, ES8328_OUT1VOL_MAX, 0, play_tlv),
+-
+ 	SOC_DOUBLE_R_TLV("Output 2 Playback Volume",
+ 			ES8328_LOUT2VOL, ES8328_ROUT2VOL,
+ 			0, ES8328_OUT2VOL_MAX, 0, play_tlv),
+@@ -692,12 +692,68 @@
+ 	return 0;
+ }
+ 
++static void es8328_fixup_work(struct work_struct *work)
++{
++	struct es8328_priv *es8328 =
++		container_of(work, struct es8328_priv, fixup_work.work);
++	struct snd_soc_component *component = es8328->component;
++
++	if (!component)
++		return;
++
++	/* Process context: I2C writes are allowed here. */
++	snd_soc_component_update_bits(component, ES8328_DACCONTROL3,
++				      ES8328_DACCONTROL3_DACMUTE, 0);
++	snd_soc_component_write(component, ES8328_DACCONTROL17, 0xa0);
++	snd_soc_component_write(component, ES8328_DACCONTROL20, 0xa0);
++	if (snd_soc_component_read32(component, ES8328_LDACVOL) == 0)
++		snd_soc_component_write(component, ES8328_LDACVOL, 0x14);
++	if (snd_soc_component_read32(component, ES8328_RDACVOL) == 0)
++		snd_soc_component_write(component, ES8328_RDACVOL, 0x14);
++	if (snd_soc_component_read32(component, ES8328_LOUT1VOL) == 0)
++		snd_soc_component_write(component, ES8328_LOUT1VOL, 0x0c);
++	if (snd_soc_component_read32(component, ES8328_ROUT1VOL) == 0)
++		snd_soc_component_write(component, ES8328_ROUT1VOL, 0x0c);
++	if (snd_soc_component_read32(component, ES8328_LOUT2VOL) == 0)
++		snd_soc_component_write(component, ES8328_LOUT2VOL, 0x0c);
++	if (snd_soc_component_read32(component, ES8328_ROUT2VOL) == 0)
++		snd_soc_component_write(component, ES8328_ROUT2VOL, 0x0c);
++
++	if (--es8328->fixup_left > 0)
++		schedule_delayed_work(&es8328->fixup_work, msecs_to_jiffies(700));
++}
++
++static int es8328_trigger(struct snd_pcm_substream *substream, int cmd,
++			  struct snd_soc_dai *dai)
++{
++	struct es8328_priv *es8328 = snd_soc_component_get_drvdata(dai->component);
++
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++	case SNDRV_PCM_TRIGGER_RESUME:
++	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		/* DAI trigger runs in atomic context; never do I2C here. */
++		es8328->fixup_left = 2;
++		schedule_delayed_work(&es8328->fixup_work, msecs_to_jiffies(100));
++		break;
++	case SNDRV_PCM_TRIGGER_STOP:
++	case SNDRV_PCM_TRIGGER_SUSPEND:
++	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
++		cancel_delayed_work(&es8328->fixup_work);
++		break;
++	default:
++		break;
++	}
++	return 0;
++}
++
+ static const struct snd_soc_dai_ops es8328_dai_ops = {
+ 	.startup	= es8328_startup,
+ 	.hw_params	= es8328_hw_params,
+ 	.digital_mute	= es8328_mute,
+ 	.set_sysclk	= es8328_set_sysclk,
+ 	.set_fmt	= es8328_set_dai_fmt,
++	.trigger	= es8328_trigger,
+ };
+ 
+ static struct snd_soc_dai_driver es8328_dai = {
+@@ -797,6 +853,16 @@
+ 		goto clk_fail;
+ 	}
+ 
++	/* Defaults only; these controls remain writable by alsamixer/apps. */
++	snd_soc_component_write(component, ES8328_LOUT1VOL, 0x0c);
++	snd_soc_component_write(component, ES8328_ROUT1VOL, 0x0c);
++	snd_soc_component_write(component, ES8328_LOUT2VOL, 0x0c);
++	snd_soc_component_write(component, ES8328_ROUT2VOL, 0x0c);
++	snd_soc_component_write(component, ES8328_LDACVOL, 0x14);
++	snd_soc_component_write(component, ES8328_RDACVOL, 0x14);
++	es8328->component = component;
++	INIT_DELAYED_WORK(&es8328->fixup_work, es8328_fixup_work);
++
+ 	return 0;
+ 
+ clk_fail:
+@@ -811,6 +877,7 @@
+ 
+ 	es8328 = snd_soc_component_get_drvdata(component);
+ 
++	cancel_delayed_work_sync(&es8328->fixup_work);
+ 	if (es8328->clk)
+ 		clk_disable_unprepare(es8328->clk);
+ 

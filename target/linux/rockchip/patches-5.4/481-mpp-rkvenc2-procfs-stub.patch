@@ -1,0 +1,15 @@
+--- a/drivers/video/rockchip/mpp/mpp_rkvenc2.c
++++ b/drivers/video/rockchip/mpp/mpp_rkvenc2.c
+@@ -2024,6 +2024,12 @@
+ {
+ 	return 0;
+ }
++
++static inline int rkvenc_dump_session(struct mpp_session *session,
++				      struct seq_file *seq)
++{
++	return 0;
++}
+ #endif
+ 
+ #ifdef CONFIG_ROCKCHIP_MPP_DEVFREQ

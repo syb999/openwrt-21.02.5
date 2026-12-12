@@ -482,7 +482,7 @@
 /* ===========================================================================
  * 音频：ES8388(兼容 ES8323) @ I2C3 0x10 + SAI1 + TPA3113D2 功放
  * 引脚按同板参考 DTS：MCLK/SCLK/LRCK/SDI0/SDO2 = sai1m0，功放使能 = GPIO2_C6
- * 机驱动用标准 simple-audio-card（厂商 rockchip,multicodecs-card 未移植）。
+ * 机驱动用 rockchip,multicodecs-card（本板已验证可用；不是 simple-card）。
  * =========================================================================== */
 &i2c3 {
 	pinctrl-names = "default";
