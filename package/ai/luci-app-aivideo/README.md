@@ -1,0 +1,72 @@
+# luci-app-aivideo
+
+LuCI 里的「AI 视频生成」：一句想法 → 本机模型写分镜 → **本机直接出片**（不依赖外部服务器）→ 页面内播放/下载。
+
+## 结构
+
+```
+Makefile
+luasrc/controller/aivideo.lua          菜单：服务 → AI 视频生成
+luasrc/model/cbi/aivideo/settings.lua  LuCI 内配置页（登录可用时）
+luasrc/view/aivideo/main.htm           LuCI 内的主页面
+root/etc/config/aivideo                uci 默认值（不含任何凭据）
+root/www/aivideo.htm                   免登录页（主入口，自带设置面板）
+root/www/cgi-bin/aivideo               CGI（cfg/test/set/sess/idea/gen/job/outs/quota）
+root/usr/lib/aivideo/gen.py            本机出片实现（python3 标准库直连即梦）
+root/usr/share/rpcd/acl.d/...          ACL
+```
+
+## 为什么免登录页
+
+RK35XX 刷完 root 常没密码，LuCI 直接拒绝登录。主入口是 `http://<板子IP>/aivideo.htm`：
+CGI 不校验 session，设置也做在页面内（`op=set` 写 uci，`op=sess` 写登录态文件），完全不依赖 LuCI 登录。
+
+## 出片在本机完成
+
+不再有"出片服务地址"这一项。流程：
+
+    浏览器 → /cgi-bin/aivideo?op=gen → 后台作业
+                                     → /usr/lib/aivideo/gen.py（python3）
+                                        ├─ POST /mweb/v1/aigc_draft/generate   提交任务
+                                        ├─ POST /mweb/v1/get_history_by_ids    轮询（20/42/45 处理中，21/50 完成，30 失败）
+                                        ├─ POST /mweb/v1/get_local_item_list   取下载地址（会员才有无水印原片）
+                                        └─ 下载到 /www/aivideo_out/<名字>.mp4
+
+- 每镜头一个后台作业，`/tmp` 被清或重启后 `op=job` 返回 `state:"lost"`，页面提示重做，不会无限转圈
+- 产物存在本机 `/www/aivideo_out`，由 uhttpd 直接提供播放/下载
+- 免费账号导出的片子右下角带「即梦AI」水印（`watermark_type=3`，`origin_video=null`），
+  会员账号才会拿到无水印原片；代码已优先挑非水印地址，没有就退回
+
+## 登录态（只在设备上，不进包）
+
+- 页面「设置 → 即梦 sessionid」粘贴，`op=sess` 写到 `/etc/aivideo/sessionid`（目录 700，文件 600）
+- 不写进 uci、不写进源码、不在 ipk 里；读取时由环境变量传给 `gen.py`，命令行 argv 里不出现
+- 过期就在 PC 浏览器登录 jimeng.jianying.com 重新拿 sessionid，再粘一次
+- 校验：保存时会立刻查一次积分，失败会直接报错
+
+## 模型后端：rkllm 和 llama.cpp 都支持
+
+| backend | 行为 |
+|---|---|
+| `auto`（默认） | 探 8095(rkllm) → 8090(llama.cpp)，谁先答应用谁 |
+| `rkllm` | 只探 8095（luci-app-rkllm） |
+| `llama` | 只探 8090（luci-app-llama） |
+
+模型名留空时自动从 `/v1/models` 取；key 文件填本机路径（rkllm 常见 `/etc/rkllm.key`），留空不鉴权。
+
+## 实现要点 / 坑
+
+- 板上**没有 setsid、也没有 timeout**：长任务用双 fork（`( ... & )`）脱离 uhttpd 进程组；
+  `timeout` 只能靠 python 自己的等待上限
+- 作业结果先写 `$ID.tmp` 再 `mv`，否则轮询读到空文件
+- `get_history_by_ids` 返回的 `data` 是 `{history_id: record}`，不是 `history_list`
+- 分镜 tokens 默认 320：4B 模型约 2 tok/s，320 大约 2 分钟内；实测 88 token / 46s
+- 显式选 `llama`/`rkllm` 时用固定端口 8090/8095，`llm.port` 只在 `auto` 下作为首选候选
+
+## HTML / 输入安全
+
+- 页面无 `innerHTML` 拼串，全部 `createElement` + `textContent`
+- sessionid 输入框 `type=password`，回显为空；服务端校验 `^[A-Za-z0-9_%-]{16,128}$`
+- 产物文件名只允许 `[0-9A-Za-z._\u4e00-\u9fa5-]`，只渲染 `.mp4`
+- 设置字段逐项白名单（backend/端口/tokens/模型/画幅/时长），非法直接拒绝且只写显式提交的字段
+- 免登录页带 CSP：`default-src 'self'`、`media-src 'self'`（成片同源）、`base-uri/form-action` 关闭

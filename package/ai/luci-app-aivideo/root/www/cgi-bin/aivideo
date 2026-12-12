@@ -1,0 +1,436 @@
+#!/bin/sh
+# /cgi-bin/aivideo
+#   本地模式：出片在本机直接调即梦（python3 /usr/lib/aivideo/gen.py），不依赖外部服务
+#   op=cfg                    配置 + 登录态状态
+#   op=test                   探测 rkllm / llama.cpp
+#   op=set   (POST JSON)      保存模型设置（uci）
+#   op=sess  (POST JSON)      保存即梦 sessionid（写到 /etc/aivideo/sessionid，600）
+#   op=idea&q=...             本机模型写分镜（异步 job）
+#   op=gen&q=&ratio=&dur=&model=&name=   生成一个镜头（异步 job）
+#   op=job&id=...             取作业结果
+#   op=outs                   列出本机产物
+#   op=quota                  即梦积分
+. /lib/functions.sh
+
+CONF=aivideo
+JOBDIR=/tmp/aivideo
+OUTDIR=/www/aivideo_out
+REFDIR=/www/aivideo_refs
+QDIR=/etc/aivideo/queue
+QLOCK=/tmp/aivideo/.qworker.lock
+SESS=/etc/aivideo/sessionid
+GEN=/usr/lib/aivideo/gen.py
+
+uci_get_opt() { uci -q get "$CONF.$1" 2>/dev/null; }
+
+LLM_HOST=$(uci_get_opt llm.host); [ -n "$LLM_HOST" ] || LLM_HOST=127.0.0.1
+LLM_PORT_RAW=$(uci_get_opt llm.port)
+LLM_PORT=${LLM_PORT_RAW:-8095}
+LLM_BACKEND=$(uci_get_opt llm.backend); [ -n "$LLM_BACKEND" ] || LLM_BACKEND=auto
+LLM_MODEL=$(uci_get_opt llm.model)
+KEYFILE=$(uci_get_opt llm.key_file)
+LLM_TOK=$(uci_get_opt llm.max_tokens); [ -n "$LLM_TOK" ] || LLM_TOK=320
+LLM_TMO=$(uci_get_opt llm.timeout); [ -n "$LLM_TMO" ] || LLM_TMO=300
+
+VMODEL=$(uci_get_opt video.model); [ -n "$VMODEL" ] || VMODEL=3.0-fast
+VRATIO=$(uci_get_opt video.ratio); [ -n "$VRATIO" ] || VRATIO=16:9
+VDUR=$(uci_get_opt video.duration); [ -n "$VDUR" ] || VDUR=5
+KEEP_N=$(uci_get_opt video.keep_count); [ -n "$KEEP_N" ] || KEEP_N=20
+KEEP_D=$(uci_get_opt video.keep_days); [ -n "$KEEP_D" ] || KEEP_D=14
+REF_N=$(uci_get_opt video.ref_keep); [ -n "$REF_N" ] || REF_N=10
+DRY=$(uci_get_opt video.dryrun); [ "$DRY" = "1" ] && DRYARG=--dry-run || DRYARG=
+
+json_head() { printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'; }
+qget() { echo "$QUERY_STRING" | tr '&' '\n' | sed -n "s/^$1=//p" | head -1 | sed 's/+/ /g'; }
+urldecode() { printf '%b' "$(echo "$1" | sed 's/\\/\\\\/g; s/%/\\x/g')"; }
+
+mkhdr() {
+	HDR=$(mktemp)
+	if [ -n "$KEYFILE" ] && [ -f "$KEYFILE" ]; then
+		printf 'header = "Authorization: %s %s"\n' "Bearer" "$(cat "$KEYFILE")" > "$HDR"
+	fi
+}
+
+probe_port() {
+	r=$(curl -s -m 3 "http://$LLM_HOST:$1/v1/models" 2>/dev/null)
+	[ -n "$r" ] || return 0
+	echo "$r" | jq -r '.data[0].id // empty' 2>/dev/null
+}
+
+resolve_backend() {
+	USED_PORT=""; USED_MODEL=""; USED_NAME=""
+	case "$LLM_BACKEND" in
+	rkllm) cands="8095" ;;
+	llama) cands="8090" ;;
+	*)     cands="$LLM_PORT 8095 8090" ;;
+	esac
+	seen=" "
+	for p in $cands; do
+		case "$seen" in *" $p "*) continue ;; esac
+		seen="$seen$p "
+		m=$(probe_port "$p")
+		if [ -n "$m" ]; then
+			USED_PORT="$p"; USED_MODEL="$m"
+			case "$LLM_BACKEND:$p" in
+			llama:*) USED_NAME="llama.cpp" ;;
+			rkllm:*) USED_NAME="rkllm" ;;
+			*:8090)  USED_NAME="llama.cpp" ;;
+			*:8095)  USED_NAME="rkllm" ;;
+			*)       USED_NAME="llm" ;;
+			esac
+			break
+		fi
+	done
+	[ -n "$USED_PORT" ] || { USED_PORT="$LLM_PORT"; USED_MODEL="$LLM_MODEL"; USED_NAME="offline"; }
+	[ -n "$LLM_MODEL" ] && USED_MODEL="$LLM_MODEL"
+}
+
+llm_ask() {
+	payload=$(mktemp); body=$(mktemp)
+	jq -n --arg model "$USED_MODEL" --arg q "$1" --argjson mt "$LLM_TOK" '{
+	  model:$model,
+	  messages:[
+	    {role:"system",content:"你是短视频分镜师。把用户的点子拆成 2~4 个镜头，每个镜头的标题用 3~6 个字概括画面（不要写“标题”两个字）。严格按下面格式输出，不要解释、不要多余文字：\n# 镜头1 标题\n@ratio 16:9\n@duration 5\n画面描述\n---\n# 镜头2 标题\n@ratio 16:9\n@duration 5\n画面描述"},
+	    {role:"user",content:$q}
+	  ],
+	  temperature:0.7, max_tokens:$mt, stream:false}' > "$payload"
+	code=$(curl -s -o "$body" -w '%{http_code}' -m "$LLM_TMO" \
+		-H 'Content-Type: application/json' -K "$HDR" \
+		--data-binary @"$payload" "http://$LLM_HOST:$USED_PORT/v1/chat/completions" 2>/dev/null)
+	if [ "$code" = "200" ]; then
+		jq -c '{ok:1, script:(.choices[0].message.content // ""), usage:(.usage // {})}' < "$body" 2>/dev/null \
+			|| printf '{"ok":0,"error":"模型返回不是预期 JSON"}'
+	else
+		printf '{"ok":0,"http":%s,"error":%s}' "$code" "$(jq -Rs '.[0:300]' < "$body" 2>/dev/null || echo '"无响应"')"
+	fi
+	rm -f "$payload" "$body" "$HDR"
+}
+
+# 保留策略：超过 keep_days 天的删掉；再按数量只留最新 keep_count 个
+prune_dir() {
+	dir="$1"; maxn="$2"; maxd="$3"
+	[ -d "$dir" ] || return 0
+	find "$dir" -maxdepth 1 -type f -mtime +"$maxd" -delete 2>/dev/null
+	n=$(ls -1 "$dir" 2>/dev/null | wc -l)
+	[ "$n" -le "$maxn" ] && return 0
+	ls -1t "$dir" 2>/dev/null | tail -n +$((maxn + 1)) | while read -r f; do
+		[ -n "$f" ] && rm -f "$dir/$f"
+	done
+}
+
+q_file() { echo "$QDIR/$1.json"; }
+
+q_field() { jq -r --arg k "$2" "$1" "$(q_file "$3")" 2>/dev/null; }  # 未用，占位
+
+q_spawn() {
+	mkdir -p "$QDIR" /tmp/aivideo
+	spawn_job "QUERY_STRING=\"op=qworker\" \"$0\""
+}
+
+# 长任务工具：优先用 coreutils(timeout) 和 start-stop-daemon/setsid 脱离 uhttpd，
+# 都没有才退回双 fork（busybox 精简环境）
+TO900=""; TO25=""
+command -v timeout >/dev/null 2>&1 && { TO900="timeout 900"; TO25="timeout 25"; }
+
+spawn_job() {
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		start-stop-daemon -S -q -b -x /bin/sh -- -c "$1" >/dev/null 2>&1 && return 0
+	fi
+	if command -v setsid >/dev/null 2>&1; then
+		setsid /bin/sh -c "$1" >/dev/null 2>&1 &
+		return 0
+	fi
+	( /bin/sh -c "$1" >/dev/null 2>&1 & )
+}
+
+newid() { ID="$(date +%s)$$"; printf '%s' "$ID" | tr -cd '0-9a-z'; }
+
+case "$(qget op)" in
+cfg)
+	resolve_backend
+	json_head
+	llm_sess=$([ -s "$SESS" ] && echo 1 || echo 0)
+	jq -n --arg lh "$LLM_HOST" --arg lp "$LLM_PORT" --arg lb "$LLM_BACKEND" \
+		--arg up "$USED_PORT" --arg um "$USED_MODEL" --arg un "$USED_NAME" \
+		--arg kf "$KEYFILE" --argjson mt "$LLM_TOK" \
+		--arg vm "$VMODEL" --arg vr "$VRATIO" --argjson vd "$VDUR" --argjson se "$llm_sess" \
+		--argjson kn "$KEEP_N" --argjson kd "$KEEP_D" --arg dry "${DRY:-0}" \
+		'{llm_host:$lh,llm_port:$lp,llm_backend:$lb,used_port:$up,used_model:$um,used_name:$un,
+		  llm_key_file:$kf,llm_max_tokens:$mt,
+		  video_model:$vm,video_ratio:$vr,video_duration:$vd,session_ok:$se,
+		  keep_count:$kn,keep_days:$kd,dryrun:$dry,
+		  out_dir:"/aivideo_out"}'
+	;;
+test)
+	rk=$(probe_port 8095); ll=$(probe_port 8090)
+	json_head
+	jq -n --arg rk "$rk" --arg ll "$ll" --arg h "$LLM_HOST" \
+		'{rkllm:{ok:($rk|length>0),model:$rk,port:"8095",host:$h},
+		  llama:{ok:($ll|length>0),model:$ll,port:"8090",host:$h}}'
+	;;
+set)
+	B=$(cat)
+	echo "$B" | jq -e . >/dev/null 2>&1 || { json_head; echo '{"ok":0,"error":"请求体不是 JSON"}'; exit 0; }
+	v() { echo "$B" | jq -r --arg k "$1" 'if has($k) then (.[$k]|tostring) else "" end'; }
+	hasf() { echo "$B" | jq -r --arg k "$1" 'has($k)'; }
+	setopt() { [ "$(hasf "$1")" = "true" ] && uci set "$2=$(v "$1")"; return 0; }
+	bad=""
+	[ -n "$(v llm_backend)" ] && ! echo "$(v llm_backend)" | grep -Eq '^(auto|rkllm|llama)$' && bad="$bad backend"
+	[ -n "$(v llm_host)" ] && ! echo "$(v llm_host)" | grep -Eq '^[A-Za-z0-9.:_-]{1,64}$' && bad="$bad host"
+	[ -n "$(v llm_port)" ] && ! echo "$(v llm_port)" | grep -Eq '^[0-9]{1,5}$' && bad="$bad port"
+	[ -n "$(v llm_max_tokens)" ] && ! echo "$(v llm_max_tokens)" | grep -Eq '^[0-9]{1,4}$' && bad="$bad max_tokens"
+	[ -n "$(v video_model)" ] && ! echo "$(v video_model)" | grep -Eq '^[0-9a-z.-]{1,24}$' && bad="$bad video_model"
+	[ -n "$(v video_ratio)" ] && ! echo "$(v video_ratio)" | grep -Eq '^(16:9|9:16|1:1|4:3|21:9)$' && bad="$bad ratio"
+	[ -n "$(v video_duration)" ] && ! echo "$(v video_duration)" | grep -Eq '^(5|10)$' && bad="$bad duration"
+	[ -n "$(v video_keep_count)" ] && ! echo "$(v video_keep_count)" | grep -Eq '^[0-9]{1,3}$' && bad="$bad keep_count"
+	[ -n "$(v video_keep_days)" ] && ! echo "$(v video_keep_days)" | grep -Eq '^[0-9]{1,3}$' && bad="$bad keep_days"
+	[ -n "$(v video_ref_keep)" ] && ! echo "$(v video_ref_keep)" | grep -Eq '^[0-9]{1,3}$' && bad="$bad ref_keep"
+	if [ -n "$bad" ]; then
+		json_head
+		printf '{"ok":0,"error":"字段不合法:%s"}' "$bad"
+		exit 0
+	fi
+	setopt llm_backend  aivideo.llm.backend
+	setopt llm_host     aivideo.llm.host
+	setopt llm_port     aivideo.llm.port
+	setopt llm_model    aivideo.llm.model
+	setopt llm_key_file aivideo.llm.key_file
+	setopt llm_max_tokens aivideo.llm.max_tokens
+	setopt video_model  aivideo.video.model
+	setopt video_ratio  aivideo.video.ratio
+	setopt video_duration aivideo.video.duration
+	setopt video_keep_count aivideo.video.keep_count
+	setopt video_keep_days aivideo.video.keep_days
+	setopt video_ref_keep aivideo.video.ref_keep
+	uci commit "$CONF"
+	json_head
+	printf '{"ok":1}'
+	;;
+sess)
+	B=$(cat)
+	SID=$(echo "$B" | jq -r '.sessionid // ""' 2>/dev/null)
+	echo "$SID" | grep -Eq '^[A-Za-z0-9_%-]{16,128}$' || { json_head; echo '{"ok":0,"error":"sessionid 格式不对"}'; exit 0; }
+	mkdir -p /etc/aivideo
+	umask 077
+	printf '%s' "$SID" > "$SESS"
+	chmod 600 "$SESS"
+	json_head
+	q=$(AIVIDEO_SESS="$SESS" $TO25 python3 "$GEN" quota 2>&1)
+	case "$q" in
+	*'"ok": true'*|*'"ok":true'*) printf '{"ok":1,"quota":%s}' "$q" ;;
+	*) printf '{"ok":0,"error":"已保存，但校验失败：%s"}' "$(printf '%s' "$q" | head -c 200)" ;;
+	esac
+	;;
+quota)
+	json_head
+	[ -s "$SESS" ] || { echo '{"ok":false,"error":"未登录：先保存即梦 sessionid"}'; exit 0; }
+	out=$(AIVIDEO_SESS="$SESS" $TO25 python3 "$GEN" quota 2>&1) || true
+	[ -n "$out" ] || out='{"ok":false,"error":"查询失败"}'
+	printf '%s' "$out"
+	;;
+idea)
+	Q=$(urldecode "$(qget q)"); [ -n "$Q" ] || Q="白衣修士御剑飞过云海，雷劫将至"
+	resolve_backend; mkhdr
+	[ "$USED_NAME" = "offline" ] && { json_head; echo '{"ok":0,"error":"两个后端都不可用（8095/8090 都没响应）"}'; exit 0; }
+	mkdir -p "$JOBDIR"
+	find "$JOBDIR" -name '*.json' -mmin +180 -delete 2>/dev/null
+	ID=$(newid); : > "$JOBDIR/$ID.start"
+	spawn_job "QUERY_STRING=\"op=ideaworker&id=$ID&q=$Q\" \"$0\""
+	json_head
+	printf '{"ok":1,"state":"running","id":"%s","backend":"%s","port":"%s"}' "$ID" "$USED_NAME" "$USED_PORT"
+	;;
+ideaworker)
+	ID=$(qget id | tr -cd '0-9a-z'); [ -n "$ID" ] || exit 1
+	Q=$(urldecode "$(qget q)")
+	resolve_backend; mkhdr
+	llm_ask "$Q" > "$JOBDIR/$ID.tmp" 2>/dev/null
+	mv "$JOBDIR/$ID.tmp" "$JOBDIR/$ID.json"
+	exit 0
+	;;
+gen)
+	[ -s "$SESS" ] || { json_head; echo '{"ok":0,"error":"未登录：先在设置里保存即梦 sessionid"}'; exit 0; }
+	Q=$(urldecode "$(qget q)")
+	[ -n "$Q" ] || { json_head; echo '{"ok":0,"error":"提示词为空"}'; exit 0; }
+	R=$(urldecode "$(qget ratio)"); [ -n "$R" ] || R="$VRATIO"
+	D=$(urldecode "$(qget dur)"); [ -n "$D" ] || D="$VDUR"
+	M=$(urldecode "$(qget model)"); [ -n "$M" ] || M="$VMODEL"
+	# 白名单兜底：'16%3A9' 这类没解干净的会触发上游 18062
+	echo "$R" | grep -Eq '^(16:9|9:16|1:1|4:3|21:9)$' || R="$VRATIO"
+	echo "$D" | grep -Eq '^(5|10)$' || D="$VDUR"
+	echo "$M" | grep -Eq '^[0-9a-z.-]{1,24}$' || M="$VMODEL"
+	N=$(qget name); N=$(printf '%s' "$(urldecode "$N")" | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-60)
+	REF=$(qget ref); REF=$(printf '%s' "$(urldecode "$REF")" | tr -cd '0-9A-Za-z._-' | cut -c1-80)
+	[ -n "$REF" ] && [ ! -f "$REFDIR/$REF" ] && REF=""
+	[ -n "$N" ] || N="$(date +%Y%m%d-%H%M%S)"
+	mkdir -p "$JOBDIR" "$OUTDIR"
+	find "$JOBDIR" -name '*.json' -mmin +180 -delete 2>/dev/null
+	ID=$(newid); : > "$JOBDIR/$ID.start"
+	spawn_job "QUERY_STRING=\"op=genworker&id=$ID&q=$Q&ratio=$R&dur=$D&model=$M&name=$N&ref=$REF\" \"$0\""
+	json_head
+	printf '{"ok":1,"state":"running","id":"%s"}' "$ID"
+	;;
+genworker)
+	ID=$(qget id | tr -cd '0-9a-z'); [ -n "$ID" ] || exit 1
+	Q=$(urldecode "$(qget q)")
+	R=$(urldecode "$(qget ratio)"); D=$(urldecode "$(qget dur)"); M=$(urldecode "$(qget model)")
+	echo "$R" | grep -Eq '^(16:9|9:16|1:1|4:3|21:9)$' || R="$VRATIO"
+	echo "$D" | grep -Eq '^(5|10)$' || D="$VDUR"
+	echo "$M" | grep -Eq '^[0-9a-z.-]{1,24}$' || M="$VMODEL"
+	N=$(urldecode "$(qget name)"); N=$(printf '%s' "$N" | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-60)
+	[ -n "$N" ] || N="$(date +%Y%m%d-%H%M%S)"
+	OUT="$OUTDIR/$N.mp4"
+	REF=$(qget ref); REF=$(printf '%s' "$(urldecode "$REF")" | tr -cd '0-9A-Za-z._-' | cut -c1-80)
+	REFS=""
+	[ -n "$REF" ] && [ -f "$REFDIR/$REF" ] && REFS="--ref $REFDIR/$REF"
+	DRY=$(uci_get_opt video.dryrun); [ "$DRY" = "1" ] && DRYARG=--dry-run || DRYARG=''
+	AIVIDEO_SESS="$SESS" $TO900 python3 "$GEN" gen --prompt "$Q" --ratio "$R" \
+		--duration "$D" --model "$M" --out "$OUT" $REFS $DRYARG > "$JOBDIR/$ID.tmp" 2>&1
+	mv "$JOBDIR/$ID.tmp" "$JOBDIR/$ID.json"
+	exit 0
+	;;
+job)
+	ID=$(qget id | tr -cd '0-9a-z')
+	json_head
+	if [ -n "$ID" ] && [ -f "$JOBDIR/$ID.json" ]; then
+		cat "$JOBDIR/$ID.json"; rm -f "$JOBDIR/$ID.start"
+	elif [ -n "$ID" ] && [ -f "$JOBDIR/$ID.start" ]; then
+		s=$(date -r "$JOBDIR/$ID.start" +%s 2>/dev/null || echo 0)
+		printf '{"ok":0,"state":"running","elapsed":%s}' "$(( $(date +%s) - s ))"
+	else
+		printf '{"ok":0,"state":"lost","error":"作业已丢失（设备重启或 /tmp 被清），请重新生成"}'
+	fi
+	;;
+ref)
+	CT=$(printf '%s' "$CONTENT_TYPE" | tr 'A-Z' 'a-z')
+	case "$CT" in
+	image/jpeg*) EXT=jpg ;;
+	image/png*)  EXT=png ;;
+	image/webp*) EXT=webp ;;
+	*) json_head; echo '{"ok":0,"error":"只接受 jpg/png/webp"}'; exit 0 ;;
+	esac
+	mkdir -p "$REFDIR"
+	FN="ref_$(date +%s).$EXT"
+	head -c 8388608 > "$REFDIR/$FN"
+	if [ ! -s "$REFDIR/$FN" ]; then rm -f "$REFDIR/$FN"; json_head; echo '{"ok":0,"error":"没收到图片数据"}'; exit 0; fi
+	json_head
+	printf '{"ok":1,"name":"%s","url":"/aivideo_refs/%s"}' "$FN" "$FN"
+	;;
+refs)
+	json_head
+	mkdir -p "$REFDIR"
+	first=1; echo -n '{"files":['
+	for f in "$REFDIR"/*.jpg "$REFDIR"/*.png "$REFDIR"/*.webp; do
+		[ -f "$f" ] || continue
+		[ $first -eq 1 ] || echo -n ','
+		first=0
+		printf '{"name":"%s","mtime":%s}' "$(basename "$f")" "$(stat -c%Y "$f" 2>/dev/null || echo 0)"
+	done
+	echo ']}'
+	;;
+qadd)
+	[ -s "$SESS" ] || { json_head; echo '{"ok":0,"error":"未登录：先在设置里保存即梦 sessionid"}'; exit 0; }
+	B=$(cat)
+	echo "$B" | jq -e '.tasks | length > 0' >/dev/null 2>&1 || { json_head; echo '{"ok":0,"error":"没有任务"}'; exit 0; }
+	mkdir -p "$QDIR"
+	ID="q$(date +%s)$$"; ID=$(printf '%s' "$ID" | tr -cd '0-9a-z')
+	echo "$B" | jq --arg id "$ID" --arg ts "$(date +%s)" '{
+		id:$id, state:"pending", created:($ts|tonumber), i:0,
+		model:(.model // "3.0-fast"),
+		ref:(.ref // ""), ref_mode:(.ref_mode // "first"),
+		tasks:(.tasks | map({prompt:(.prompt|tostring), ratio:(.ratio // "16:9"),
+		                     dur:(.dur // 5), name:(.name // "")})),
+		total:(.tasks|length), results:[], error:""
+	}' > "$(q_file "$ID")"
+	q_spawn
+	json_head
+	printf '{"ok":1,"id":"%s","total":%s}' "$ID" "$(jq -r .total "$(q_file "$ID")")"
+	;;
+q)
+	json_head
+	mkdir -p "$QDIR"
+	first=1; echo -n '{"jobs":['
+	for f in $(ls -1t "$QDIR"/*.json 2>/dev/null | head -20); do
+		[ -f "$f" ] || continue
+		[ $first -eq 1 ] || echo -n ','
+		first=0
+		cat "$f"
+	done
+	echo ']}'
+	;;
+qworker)
+	mkdir -p "$QDIR" /tmp/aivideo
+	# 单实例：拿不到锁就退出
+	mkdir "$QLOCK" 2>/dev/null || exit 0
+	trap 'rmdir "$QLOCK" 2>/dev/null' EXIT
+	while :; do
+		JOB=""
+		for f in $(ls -1t "$QDIR"/*.json 2>/dev/null); do
+			st=$(jq -r .state "$f" 2>/dev/null)
+			[ "$st" = "pending" ] && { JOB="$f"; break; }
+		done
+		[ -n "$JOB" ] || break
+		jq '.state="running"' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+		JID=$(jq -r .id "$JOB"); TOT=$(jq -r .total "$JOB")
+		MODEL=$(jq -r .model "$JOB"); REF=$(jq -r .ref "$JOB"); RMODE=$(jq -r .ref_mode "$JOB")
+		REFS=""; [ -n "$REF" ] && [ -f "$REFDIR/$REF" ] && { REFS="--ref $REFDIR/$REF --ref-mode $RMODE"; }
+		i=0
+		while [ "$i" -lt "$TOT" ]; do
+			Q=$(jq -r --argjson i "$i" '.tasks[$i].prompt' "$JOB")
+			R=$(jq -r --argjson i "$i" '.tasks[$i].ratio' "$JOB")
+			D=$(jq -r --argjson i "$i" '.tasks[$i].dur' "$JOB")
+			N=$(jq -r --argjson i "$i" '.tasks[$i].name' "$JOB")
+			echo "$R" | grep -Eq '^(16:9|9:16|1:1|4:3|21:9)$' || R="$VRATIO"
+			echo "$D" | grep -Eq '^(5|10)$' || D="$VDUR"
+			[ -n "$N" ] || N="$(date +%Y%m%d-%H%M%S)-$((i+1))"
+			N=$(printf '%s' "$N" | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-60)
+			OUT="$OUTDIR/$N.mp4"
+			DRY=$(uci_get_opt video.dryrun); [ "$DRY" = "1" ] && DRYARG=--dry-run || DRYARG=''
+			RES=$(AIVIDEO_SESS="$SESS" $TO900 python3 "$GEN" gen --prompt "$Q" --ratio "$R" --duration "$D" --model "$MODEL" --out "$OUT" $REFS $DRYARG 2>&1 | tail -1)
+			case "$RES" in
+			*'"ok": 1'*|*'"ok":1'*)
+				OK=1 ;;
+			*) OK=0 ;;
+			esac
+			jq --argjson i "$i" --arg res "$RES" --argjson ok "$OK" \
+				'.results += [{i:$i, ok:($ok==1), raw:$res}] | .i=($i+1)' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+			i=$((i + 1))
+		done
+		fails=$(jq -r '[.results[] | select(.ok==false)] | length' "$JOB")
+		if [ "$fails" -eq 0 ]; then
+			jq '.state="done"' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+		else
+			jq --arg e "$fails 个镜头失败" '.state="error" | .error=$e' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+		fi
+		prune_dir "$OUTDIR" "$KEEP_N" "$KEEP_D"
+		prune_dir "$REFDIR" "$REF_N" "$KEEP_D"
+	done
+	exit 0
+	;;
+aclean)
+	json_head
+	before=$(ls -1 "$OUTDIR" 2>/dev/null | wc -l)
+	prune_dir "$OUTDIR" "$KEEP_N" "$KEEP_D"
+	prune_dir "$REFDIR" "$REF_N" "$KEEP_D"
+	after=$(ls -1 "$OUTDIR" 2>/dev/null | wc -l)
+	printf '{"ok":1,"before":%s,"after":%s,"keep_count":%s,"keep_days":%s}' \
+		"$before" "$after" "$KEEP_N" "$KEEP_D"
+	;;
+outs)
+	json_head
+	mkdir -p "$OUTDIR"
+	first=1; echo -n '{"files":['
+	for f in "$OUTDIR"/*.mp4; do
+		[ -f "$f" ] || continue
+		[ $first -eq 1 ] || echo -n ','
+		first=0
+		n=$(basename "$f"); sz=$(stat -c%s "$f" 2>/dev/null || echo 0); mt=$(stat -c%Y "$f" 2>/dev/null || echo 0)
+		printf '{"name":"%s","size":%s,"mtime":%s}' "$n" "$sz" "$mt"
+	done
+	echo ']}'
+	;;
+*)
+	json_head
+	printf '{"ok":0,"error":"unknown op"}'
+	;;
+esac
+exit 0

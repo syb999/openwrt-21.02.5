@@ -1,0 +1,11 @@
+{
+	"luci-app-aivideo": {
+		"description": "Grant access to the AI video generation app",
+		"read": {
+			"uci": [ "aivideo" ]
+		},
+		"write": {
+			"uci": [ "aivideo" ]
+		}
+	}
+}

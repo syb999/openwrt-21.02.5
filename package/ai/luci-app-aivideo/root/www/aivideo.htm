@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 视频生成 - OpenWrt</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<style>
+body{margin:0;background:#f4f6fa;color:#222;font:14px/1.6 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:18px 16px 60px}
+h2{margin:6px 0 12px;font-size:20px}
+.cbi-button{display:inline-block;background:#e8eef7;border:1px solid #c6d3e6;color:#1c3a5e;border-radius:6px;
+  padding:6px 14px;cursor:pointer;text-decoration:none;font-size:13px}
+.cbi-button-action{background:#2b6bd6;border-color:#2b6bd6;color:#fff}
+.cbi-button-positive{background:#2e9e4f;border-color:#2e9e4f;color:#fff}
+.cbi-button[disabled]{opacity:.5;cursor:not-allowed}
+</style><style>
+.av{max-width:1000px}
+.av .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.av textarea{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.6}
+.av #idea{min-height:64px}
+.av #script{min-height:200px}
+.av .pill{background:#eef3ff;border:1px solid #cfe0ff;color:#235;border-radius:999px;padding:2px 10px;font-size:12px}
+.av #log{background:#0f1115;color:#c9d1d9;border-radius:6px;padding:10px 12px;height:220px;overflow:auto;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre-wrap}
+.av .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:10px}
+.av .item{border:1px solid #ddd;border-radius:8px;overflow:hidden;background:#fff}
+.av .item video{width:100%;display:block;background:#000;aspect-ratio:16/9}
+.av .meta{display:flex;justify-content:space-between;gap:6px;padding:6px 8px;font-size:12px;color:#666}
+.av .meta a{color:#2b6bd6;text-decoration:none}
+.av label{font-size:12px;color:#555}
+.av input[type=text],.av input[type=password],.av select{border:1px solid #c6d3e6;border-radius:6px;padding:5px 8px;font-size:13px}
+</style></head><body><div class="wrap">
+<div class="av">
+<h2 name="content">AI 视频生成</h2>
+
+<div class="row">
+  <span class="pill" id="pLlm">模型 —</span>
+  <span class="pill" id="pSess">即梦登录态 —</span>
+  <span class="pill" id="pQuota">积分 —</span>
+  <button class="cbi-button" id="btnTest">测试模型</button>
+  <button class="cbi-button" id="btnCfg">设置</button>
+  <a class="cbi-button" id="lnkLuci" href="/cgi-bin/luci">LuCI 登录</a>
+</div>
+
+<div id="cfgPanel" style="display:none;border:1px solid #c6d3e6;border-radius:8px;padding:12px 14px;margin:10px 0;background:#f7faff">
+  <div class="row">
+    <label>本地模型后端</label>
+    <select id="f_backend">
+      <option value="auto">自动（rkllm 8095 → llama.cpp 8090）</option>
+      <option value="rkllm">只用 rkllm (8095)</option>
+      <option value="llama">只用 llama.cpp (8090)</option>
+    </select>
+    <label>地址</label><input type="text" id="f_llm_host" style="width:130px">
+    <label>端口</label><input type="text" id="f_llm_port" style="width:70px">
+    <label>模型名</label><input type="text" id="f_llm_model" style="width:200px" placeholder="留空=自动取 /v1/models">
+  </div>
+  <div class="row">
+    <label>Key 文件</label><input type="text" id="f_key_file" style="width:200px" placeholder="本机 key 文件路径，留空=不鉴权">
+    <label>分镜 tokens</label><input type="text" id="f_max_tokens" style="width:70px">
+    <label>默认模型</label>
+    <select id="f_video_model">
+      <option value="3.0-fast">3.0 Fast</option>
+      <option value="3.0">3.0 标准</option>
+      <option value="3.0-pro">3.0 Pro</option>
+      <option value="1.5-pro">1.5 Pro</option>
+    </select>
+    <label>画幅</label>
+    <select id="f_video_ratio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>21:9</option></select>
+    <label>时长</label>
+    <select id="f_video_duration"><option>5</option><option>10</option></select>
+  </div>
+  <div class="row">
+    <label>即梦 sessionid</label>
+    <input type="password" id="f_sid" style="width:280px" placeholder="只写不读；保存在本机 /etc/aivideo/sessionid">
+    <button class="cbi-button" id="btnSess">保存登录态</button>
+    <span id="sessHint" style="font-size:12px;color:#888"></span>
+  </div>
+  <div class="row">
+    <label>产物保留</label><input type="text" id="f_keep_count" style="width:60px"> 个 /
+    <input type="text" id="f_keep_days" style="width:60px"> 天
+    <button class="cbi-button" id="btnClean">立即清理</button>
+    <span id="cleanHint" style="font-size:12px;color:#888"></span>
+  </div>
+  <div class="row">
+    <button class="cbi-button cbi-button-positive" id="btnSave">保存设置</button>
+    <button class="cbi-button" id="btnClose">关闭</button>
+    <span id="cfgHint" style="font-size:12px;color:#888"></span>
+  </div>
+</div>
+
+<h3 style="font-size:14px;margin:14px 0 4px">1. 一句想法 → 分镜（本机模型）</h3>
+<textarea id="idea" placeholder="例：白衣修士御剑飞过云海，雷劫将至，仙侠电影感"></textarea>
+<div class="row">
+  <button class="cbi-button cbi-button-action" id="btnIdea">生成分镜</button>
+  <span id="ideaHint" style="color:#888;font-size:12px"></span>
+</div>
+
+<h3 style="font-size:14px;margin:14px 0 4px">2. 主角参考图（可选，做人或其他主体）</h3>
+<div class="row">
+  <input type="file" id="refFile" accept="image/jpeg,image/png,image/webp">
+  <button class="cbi-button" id="btnUp">上传</button>
+  <button class="cbi-button" id="btnRefClear">不用参考图</button>
+  <label>参考方式</label>
+  <select id="refMode">
+    <option value="first">首帧（便宜，1 倍积分）</option>
+    <option value="omni">主体参考（跨镜头锁主体，未实机验证）</option>
+  </select>
+  <span id="refHint" style="color:#888;font-size:12px">上传后作为每个镜头的首帧，人物/宠物/物品都行</span>
+</div>
+<div class="row" id="refBox" style="display:none">
+  <img id="refImg" style="max-width:180px;border:1px solid #ccd;border-radius:8px" alt="参考图">
+</div>
+
+<h3 style="font-size:14px;margin:14px 0 4px">3. 分镜脚本（可改；--- 分隔镜头）</h3>
+<textarea id="script" spellcheck="false">
+# 镜头1 御剑出山
+@ratio 16:9
+@duration 5
+云海翻涌的悬崖之巅，白衣修士踏剑冲天而起，衣袂猎猎作响，剑光劈开晨雾，镜头自崖底仰拍追随
+
+---
+# 镜头2 雷劫降临
+@ratio 16:9
+@duration 5
+乌云压顶，紫电撕开天幕，修士盘坐虚空双手结印，周身升起金色护体罡气，镜头环绕缓缓推近
+
+---
+# 镜头3 飞升天门
+@ratio 16:9
+@duration 5
+天门洞开，万道霞光倾泻而下，修士踏碎虚空步步飞升，镜头由仰视拉远成浩瀚云海
+</textarea>
+
+<div class="row">
+  <label>模型</label><select id="model"></select>
+  <label>画幅</label><select id="ratio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>21:9</option></select>
+  <label>时长</label><select id="dur"><option>5</option><option>10</option></select>
+</div>
+<div class="row">
+  <button class="cbi-button cbi-button-positive" id="btnGo">本机出片</button>
+  <button class="cbi-button" id="btnRefresh">刷新产物</button>
+  <span id="hint" style="color:#888;font-size:12px"></span>
+</div>
+
+<h3 style="font-size:14px;margin:14px 0 4px">运行日志</h3>
+<pre id="log">（未开始）</pre>
+
+<h3 style="font-size:14px;margin:14px 0 4px">产物（存在本机 /aivideo_out）</h3>
+<div class="grid" id="outs"></div>
+</div>
+
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)};
+  function cgi(qs){ return '/cgi-bin/aivideo?'+qs }
+  function getJSON(url){
+    return fetch(url,{cache:'no-store'}).then(function(r){return r.text().then(function(t){
+      try{return JSON.parse(t)}catch(e){throw new Error('返回不是 JSON: '+t.slice(0,100))}
+    })});
+  }
+  function postJSON(url,obj){
+    return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})
+      .then(function(r){return r.text().then(function(t){try{return JSON.parse(t)}catch(e){throw new Error(t.slice(0,140))}})});
+  }
+  function esc(s){return String(s==null?'':s)}
+  var CFG={};
+
+  function log(msg){
+    var el=$('log');
+    if(el.textContent==='（未开始）') el.textContent='';
+    el.textContent += msg+'\n'; el.scrollTop=el.scrollHeight;
+  }
+
+  function loadCfg(){
+    return getJSON(cgi('op=cfg')).then(function(c){
+      CFG=c;
+      $('pLlm').textContent = c.used_name==='offline'
+        ? '模型离线（试过 '+c.llm_port+'/8090）'
+        : (c.used_name+' '+c.used_port+(c.used_model?(' · '+c.used_model):''));
+      var ok=c.session_ok==1||c.session_ok==='1';
+      $('pSess').textContent = ok ? '即梦已登录' : '即梦未登录（设置里贴 sessionid）';
+      $('pSess').style.background = ok ? '' : '#ffe8e8';
+      $('pSess').style.color = ok ? '' : '#a11';
+      var sel=$('model'); if(!sel.options.length){
+        ['3.0-fast','3.0','3.0-pro','1.5-pro'].forEach(function(m){
+          var o=document.createElement('option'); o.value=m; o.textContent=m; sel.appendChild(o);
+        });
+      }
+      if(c.video_model) sel.value=c.video_model;
+      if(c.video_ratio) $('ratio').value=c.video_ratio;
+      if(c.video_duration) $('dur').value=String(c.video_duration);
+      if(ok) quota();
+    });
+  }
+
+  function quota(){
+    getJSON(cgi('op=quota')).then(function(q){
+      if(q.ok===true||q.ok===1){
+        $('pQuota').textContent='积分 '+(q.balance==null?'?':q.balance);
+        $('pQuota').style.background=''; $('pQuota').style.color='';
+      }else{
+        $('pQuota').textContent='积分读取失败'+(q.error?('：'+q.error):'');
+        $('pQuota').style.background='#ffe8e8'; $('pQuota').style.color='#a11';
+      }
+    }).catch(function(e){ $('pQuota').textContent='积分读取失败：'+e.message });
+  }
+
+  $('btnTest').onclick=function(){
+    $('btnTest').disabled=true;
+    getJSON(cgi('op=test')).then(function(t){
+      $('pLlm').textContent='rkllm:'+(t.rkllm.ok?('在线 '+t.rkllm.model):'离线')
+        +' | llama.cpp:'+(t.llama.ok?('在线 '+t.llama.model):'离线');
+      $('btnTest').disabled=false;
+    }).catch(function(e){ $('pLlm').textContent='探测失败 '+e.message; $('btnTest').disabled=false });
+  };
+
+  $('btnCfg').onclick=function(){
+    var p=$('cfgPanel');
+    if(p.style.display==='block'){ p.style.display='none'; return }
+    p.style.display='block';
+    $('f_backend').value=CFG.llm_backend||'auto';
+    $('f_llm_host').value=CFG.llm_host||'';
+    $('f_llm_port').value=CFG.llm_port||'';
+    $('f_llm_model').value=CFG.llm_model||'';
+    $('f_key_file').value=CFG.llm_key_file||'';
+    $('f_max_tokens').value=CFG.llm_max_tokens||'320';
+    $('f_video_model').value=CFG.video_model||'3.0-fast';
+    $('f_video_ratio').value=CFG.video_ratio||'16:9';
+    $('f_video_duration').value=String(CFG.video_duration||5);
+    $('f_keep_count').value=String(CFG.keep_count||20);
+    $('f_keep_days').value=String(CFG.keep_days||14);
+    $('f_sid').value='';
+  };
+  $('btnClose').onclick=function(){ $('cfgPanel').style.display='none' };
+
+  $('btnSave').onclick=function(){
+    $('cfgHint').textContent='保存中…';
+    postJSON(cgi('op=set'),{
+      llm_backend:$('f_backend').value, llm_host:$('f_llm_host').value, llm_port:$('f_llm_port').value,
+      llm_model:$('f_llm_model').value, llm_key_file:$('f_key_file').value,
+      llm_max_tokens:$('f_max_tokens').value, video_model:$('f_video_model').value,
+      video_ratio:$('f_video_ratio').value, video_duration:$('f_video_duration').value,
+      video_keep_count:$('f_keep_count').value, video_keep_days:$('f_keep_days').value
+    }).then(function(r){
+      if(!r.ok){ $('cfgHint').textContent='失败: '+(r.error||JSON.stringify(r)); return }
+      $('cfgHint').textContent='已保存';
+      loadCfg();
+    }).catch(function(e){ $('cfgHint').textContent='失败: '+e.message });
+  };
+
+  $('btnSess').onclick=function(){
+    var sid=$('f_sid').value.trim();
+    if(!sid){ $('sessHint').textContent='先粘贴 sessionid'; return }
+    $('sessHint').textContent='保存并校验中…';
+    postJSON(cgi('op=sess'),{sessionid:sid}).then(function(r){
+      $('f_sid').value='';
+      if(r.ok){ $('sessHint').textContent='已保存，积分 '+(r.quota&&r.quota.balance); loadCfg(); quota(); }
+      else { $('sessHint').textContent='失败: '+(r.error||JSON.stringify(r)); }
+    }).catch(function(e){ $('sessHint').textContent='失败: '+e.message });
+  };
+
+  var REF='';
+  $('btnUp').onclick=function(){
+    var f=$('refFile').files[0];
+    if(!f){ $('refHint').textContent='先选一张图片'; return }
+    if(f.size>8*1024*1024){ $('refHint').textContent='图片太大（>8MB）'; return }
+    $('refHint').textContent='上传中…';
+    fetch(cgi('op=ref'),{method:'POST',headers:{'Content-Type':f.type||'image/jpeg'},body:f})
+      .then(function(r){return r.text().then(function(t){try{return JSON.parse(t)}catch(e){throw new Error(t.slice(0,120))}})})
+      .then(function(r){
+        if(!r.ok){ $('refHint').textContent='失败: '+(r.error||JSON.stringify(r)); return }
+        REF=r.name;
+        $('refImg').src=r.url+'?t='+Date.now();
+        $('refBox').style.display='row';
+        $('refHint').textContent='已设为主角参考图（每个镜头都用它开局）';
+      }).catch(function(e){ $('refHint').textContent='上传失败: '+e.message });
+  };
+  $('btnRefClear').onclick=function(){
+    REF=''; $('refBox').style.display='none'; $('refHint').textContent='不使用参考图（纯文生视频）';
+  };
+
+  function pollJob(id,onTick){
+    var t0=Date.now();
+    return new Promise(function(res,rej){
+      var t=setInterval(function(){
+        getJSON(cgi('op=job&id='+encodeURIComponent(id))).then(function(j){
+          if(j.state==='running'){ onTick(Math.round((Date.now()-t0)/1000)); return }
+          clearInterval(t); res(j);
+        }).catch(function(e){ clearInterval(t); rej(e) });
+      },2500);
+    });
+  }
+
+  $('btnIdea').onclick=function(){
+    var q=$('idea').value.trim(); if(!q){ $('ideaHint').textContent='先写一句想法'; return }
+    $('btnIdea').disabled=true; $('ideaHint').textContent='提交中…';
+    getJSON(cgi('op=idea&q='+encodeURIComponent(q))).then(function(r){
+      if(!r.ok){ $('ideaHint').textContent='失败: '+(r.error||''); $('btnIdea').disabled=false; return }
+      $('ideaHint').textContent='用 '+(r.backend||'')+' :'+(r.port||'')+' 写分镜…';
+      pollJob(r.id, function(sec){ $('ideaHint').textContent='写分镜中… 已等 '+sec+'s' }).then(function(j){
+        $('btnIdea').disabled=false;
+        if(!j.ok){ $('ideaHint').textContent='失败: '+(j.error||('HTTP '+j.http)); return }
+        $('ideaHint').textContent='分镜已生成，可修改后出片';
+        $('script').value=(j.script||'').trim();
+      });
+    }).catch(function(e){ $('ideaHint').textContent=e.message; $('btnIdea').disabled=false });
+  };
+
+  function parseScript(txt){
+    var shots=[], blocks=String(txt||'').split(/^\s*---+\s*$/m);
+    blocks.forEach(function(b){
+      var title='',ratio='',dur=0,body=[];
+      b.split('\n').forEach(function(l){
+        var s=l.trim();
+        if(!s) return;
+        if(s.indexOf('//')===0) return;
+        if(s.charAt(0)==='#'){ if(!title&&!body.length) title=s.replace(/^#+/,'').trim(); return }
+        if(s.toLowerCase().indexOf('@ratio')===0){ ratio=s.split(/\s+/)[1]||''; return }
+        if(s.toLowerCase().indexOf('@duration')===0){ dur=parseInt((s.match(/\d+/)||['0'])[0],10)||0; return }
+        body.push(s);
+      });
+      var p=body.join(' ');
+      if(p) shots.push({title:title,ratio:ratio,duration:dur,prompt:p});
+    });
+    return shots;
+  }
+  function safeName(s){ return String(s||'').replace(/[^\w\u4e00-\u9fa5.-]+/g,'_').slice(0,26) }
+
+  $('btnClean').onclick=function(){
+    $('cleanHint').textContent='清理中…';
+    getJSON(cgi('op=aclean')).then(function(r){
+      $('cleanHint').textContent=r.ok?('清理完成：'+r.before+' → '+r.after+' 个（保留 '+r.keep_count+' 个 / '+r.keep_days+' 天）'):'清理失败';
+      loadOuts();
+    }).catch(function(e){ $('cleanHint').textContent='清理失败: '+e.message });
+  };
+
+  var QT=null, QID='';
+  function renderQueue(jobs){
+    var box=$('log');
+    var j=null;
+    for(var k=0;k<jobs.length;k++){ if(jobs[k].id===QID){ j=jobs[k]; break } }
+    if(!j && jobs.length) j=jobs[0];
+    if(!j){ box.textContent='（队列空）'; return }
+    var lines=[];
+    lines.push('队列 '+j.id+'  状态 '+j.state+'  '+j.i+'/'+j.total+(j.ref?('  参考图 '+j.ref+'/'+j.ref_mode):''));
+    if(j.error) lines.push('错误: '+j.error);
+    (j.results||[]).forEach(function(r){
+      var o=null; try{ o=JSON.parse(r.raw) }catch(e){}
+      if(r.ok){
+        lines.push('  ['+(r.i+1)+'/'+j.total+'] ok '+(o&&o.elapsed?o.elapsed+'s ':'')+(o&&o.file?o.file.replace(/^.*\//,''):''));
+      }else{
+        lines.push('  ['+(r.i+1)+'/'+j.total+'] 失败 '+(o&&o.error?o.error:String(r.raw).slice(0,120)));
+      }
+    });
+    if(j.state==='running') lines.push('  …进行中');
+    box.textContent=lines.join('\n'); box.scrollTop=box.scrollHeight;
+    if(j.state!=='running' && j.state!=='pending'){
+      clearInterval(QT); QT=null; $('btnGo').disabled=false; $('hint').textContent='队列完成';
+      quota(); loadOuts();
+    }
+  }
+  function pollQueue(){
+    getJSON(cgi('op=q')).then(function(r){ renderQueue(r.jobs||[]) }).catch(function(){});
+  }
+
+  $('btnGo').onclick=function(){
+    var shots=parseScript($('script').value);
+    if(!shots.length){ $('hint').textContent='脚本里没解析出镜头（用 --- 分隔）'; return }
+    if(!(CFG.session_ok==1||CFG.session_ok==='1')){ $('hint').textContent='先保存即梦 sessionid'; return }
+    $('btnGo').disabled=true; $('hint').textContent='入队中…';
+    var model=$('model').value, ratio0=$('ratio').value, dur0=parseInt($('dur').value,10);
+    var tasks=shots.map(function(s,i){
+      var idx=i+1;
+      return {prompt:s.prompt, ratio:(s.ratio||ratio0), dur:(s.duration||dur0),
+              name:(idx<10?'0':'')+idx+'_'+safeName(s.title||('shot'+idx))};
+    });
+    postJSON(cgi('op=qadd'), {tasks:tasks, model:model,
+      ref:REF, ref_mode:($('refMode')?$('refMode').value:'first')})
+      .then(function(r){
+        if(!r.ok){ $('hint').textContent='入队失败: '+(r.error||JSON.stringify(r)); $('btnGo').disabled=false; return }
+        QID=r.id; $('hint').textContent='已入队 '+r.total+' 个镜头，后台执行（关掉页面也继续）';
+        if(QT) clearInterval(QT);
+        QT=setInterval(pollQueue, 4000); pollQueue();
+      }).catch(function(e){ $('hint').textContent='入队失败: '+e.message; $('btnGo').disabled=false });
+  };
+
+  function loadOuts(){
+    getJSON(cgi('op=outs')).then(function(r){
+      var box=$('outs'); box.textContent='';
+      var files=(r.files||[]).slice().sort(function(a,b){return (b.mtime||0)-(a.mtime||0)});
+      files.forEach(function(f){
+        var name=String(f.name||'').replace(/[\/\\]/g,'');
+        if(!/\.mp4$/i.test(name)) return;
+        var src=CFG.out_dir+'/'+encodeURIComponent(name);
+        var d=document.createElement('div'); d.className='item';
+        var v=document.createElement('video'); v.controls=true; v.preload='metadata'; v.src=src;
+        d.appendChild(v);
+        var meta=document.createElement('div'); meta.className='meta';
+        var a=document.createElement('span'); a.textContent=name;
+        var b=document.createElement('span');
+        b.textContent=(Math.round((Number(f.size)||0)/1048576*10)/10)+'MB ';
+        var dl=document.createElement('a'); dl.href=src; dl.download=name; dl.textContent='下载';
+        dl.setAttribute('rel','noopener');
+        b.appendChild(dl);
+        meta.appendChild(a); meta.appendChild(b);
+        d.appendChild(meta); box.appendChild(d);
+      });
+      if(!box.children.length){ var e=document.createElement('div'); e.style.color='#888'; e.textContent='还没有产物'; box.appendChild(e) }
+    }).catch(function(e){ $('outs').textContent='读取产物失败: '+e.message });
+  }
+
+  $('btnRefresh').onclick=function(){ loadOuts(); quota() };
+  loadCfg().then(loadOuts).catch(function(e){ $('pSess').textContent='配置读取失败: '+e.message });
+})();
+</script>
+
+</div></body></html>
