@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=gitea
-PKG_VERSION:=1.24.6
+PKG_VERSION:=28.3.0
 PKG_RELEASE:=1
 
 include $(INCLUDE_DIR)/package.mk
@@ -23,21 +23,23 @@ endef
 
 ifeq ($(ARCH),x86_64)
 	gitea_ARCH:=linux-amd64
-	PKG_HASH:=bb09d565d7e22ed07a9525d22e6f7c468ec00b58484a9691d61ff70940452676
+	PKG_HASH:=5f834e8f04986f3b9206cf14743b5a6e6996ceddc238dac6409866ebda2a0686
 endif
 
 ifeq ($(ARCH),arm)
 	gitea_ARCH:=linux-arm-5
-	PKG_HASH:=fee332dd23ff42387b0d35f859784cdecb58d2a99e94cd95f17004b1cbbe1b83
+	PKG_HASH:=d5aa953729f1cde340b63491f36e7ec4a8ffb6851e08d2756bebbceb37472c0e
 endif
 
 ifeq ($(ARCH),aarch64)
 	gitea_ARCH:=linux-arm64
-	PKG_HASH:=10c093e9118eef451ffe5220ea8c1f4f6851d739951f7bc3c5f34d87c4710b48
+	PKG_HASH:=24d146e8f5c986b86e5a3311e3ec349ded35202cba056952ab5b585511ace82d
 endif
 
-PKG_SOURCE_URL:=https://dl.gitea.com/gitea/1.24.6/
-PKG_SOURCE:=gitea-1.24.6-$(gitea_ARCH)
+PKG_SOURCE_URL:=https://gh-proxy.com/https://github.com/go-gitea/gitea/releases/download/v28.3.0/ \
+	https://ghproxy.net/https://github.com/go-gitea/gitea/releases/download/v28.3.0/ \
+	https://dl.gitea.com/gitea/28.3.0/
+PKG_SOURCE:=gitea-28.3.0-$(gitea_ARCH)
 
 define Build/Prepare
 	mv $(DL_DIR)/$(PKG_SOURCE) $(PKG_BUILD_DIR)
