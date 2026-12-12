@@ -1,0 +1,16 @@
+#!/bin/sh
+# 首次启动时把 rootfs 里的 platform.sh 同步到 overlay 上层。
+# 这样升级逻辑只有一份（/rom/lib/upgrade/platform.sh），不会出现
+# UCI 默认脚本和平台脚本各维护一套、首启互相覆盖的问题。
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+rockchip,rk3576-test1-v10 | jp-tvbox,rk3566 | panther,x2 | hinlink,opc-h28k) ;;
+*) exit 0 ;;
+esac
+
+if [ -f /rom/lib/upgrade/platform.sh ]; then
+	mkdir -p /lib/upgrade
+	cp -f /rom/lib/upgrade/platform.sh /lib/upgrade/platform.sh
+	chmod 755 /lib/upgrade/platform.sh
+	logger -t rk3576-platform "synced platform.sh from /rom"
+fi
+exit 0

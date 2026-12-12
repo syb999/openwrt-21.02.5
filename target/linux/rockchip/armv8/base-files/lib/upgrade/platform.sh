@@ -31,6 +31,9 @@ PART_KERNEL=/dev/${EMMC}p8
 PART_VBMETA=/dev/${EMMC}p6
 PART_ROOTFS=/dev/${EMMC}p15
 
+# OpenWrt 标准 factory-reset 工具；stage2 切 ramfs 后还要能用
+RAMFS_COPY_BIN='jffs2reset'
+
 rk3576_platform_check_image() {
 	local f="$1" m
 	m="$(tar tzf "$f" 2>/dev/null)" || { echo "不是有效的升级包 (tar.gz)"; return 1; }
@@ -201,6 +204,18 @@ generic_platform_do_upgrade() {
 	#copy partition uuid
 	echo "Writing new UUID to /dev/$diskdev..."
 	get_image "$@" | dd of="/dev/$diskdev" bs=1 skip=440 count=4 seek=440 conv=fsync
+}
+
+# ================= 升级前清理 overlay（OpenWrt 标准做法） =================
+# 标准 OpenWrt 在切 ramfs 之前调用 platform_pre_upgrade():
+#   - 不保留配置时，用 jffs2reset 清掉 rootfs_data/overlay
+#   - 保留配置时（UPGRADE_BACKUP 非空）不动
+# 这块板的 overlay 是 p15 后面的 loop f2fs；jffs2reset 是标准入口，
+# 比在 platform_do_upgrade 里自己清零/调 firstboot 可靠。
+platform_pre_upgrade() {
+	[ -n "${UPGRADE_BACKUP:-}" ] && return 0
+	jffs2reset -y >/dev/null 2>&1 || true
+	umount /overlay 2>/dev/null || true
 }
 
 # ================= 分派 =================
