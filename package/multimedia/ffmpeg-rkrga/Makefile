@@ -29,7 +29,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ffmpeg-rkrga
 PKG_VERSION:=6.0.2
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 FF_GIT_HASH:=ad9403cea77c36e9a523bcda244307ef823379b0
 PKG_SOURCE:=$(FF_GIT_HASH).tar.gz
@@ -50,7 +50,7 @@ define Package/ffmpeg-rkrga
   CATEGORY:=Multimedia
   TITLE:=FFmpeg with RGA scale_rkrga + MPP hardware codecs
   URL:=https://github.com/nyanmisaka/ffmpeg-rockchip
-  DEPENDS:=@aarch64 +librga +rockchip-mpp +libdrm +libstdcpp +zlib +libgnutls +libfreetype
+  DEPENDS:=@aarch64 +librga +rockchip-mpp +libdrm +libstdcpp +zlib +libgnutls +libfreetype +libdav1d
 endef
 
 define Package/ffmpeg-rkrga/description
@@ -94,7 +94,8 @@ FFMPEG_RKRGA_DECODERS:= \
 	h263 wmv1 wmv2 gif bmp ppm tiff webp apng zlib \
 	aac ac3 eac3 mp3 mp2 vorbis opus flac pcm_s16le pcm_s16be pcm_u8 \
 	h264_rkmpp hevc_rkmpp mjpeg_rkmpp mpeg1_rkmpp mpeg2_rkmpp mpeg4_rkmpp \
-	vp8_rkmpp vp9_rkmpp h263_rkmpp av1_rkmpp
+	vp8_rkmpp vp9_rkmpp h263_rkmpp av1_rkmpp \
+	libdav1d
 
 FFMPEG_RKRGA_ENCODERS:= \
 	png mjpeg rawvideo mpeg4 gif bmp ppm tiff \
@@ -163,7 +164,7 @@ FFMPEG_RKRGA_CONFIGURE:= \
 	--disable-libx265 \
 	--disable-libvpx \
 	--disable-libaom \
-	--disable-libdav1d \
+	--enable-libdav1d \
 	--disable-libvorbis \
 	--disable-libopus \
 	--disable-libmp3lame \
