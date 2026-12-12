@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;padding:0;background:transparent;color:inherit;
+  font:inherit;line-height:1.8;white-space:nowrap;overflow:hidden}
+</style></head><body>
+<span id="v">NPU load: ...</span>
+<script>
+(function(){
+  function tick(){
+    fetch('/cgi-bin/rkllm_agent?npu=1&_='+Date.now(),{cache:'no-store'})
+      .then(function(r){return r.text();})
+      .then(function(t){document.getElementById('v').textContent=(t||'').trim()||'NPU load: unavailable';})
+      .catch(function(){document.getElementById('v').textContent='NPU load: unavailable';});
+  }
+  tick(); setInterval(tick,5000);
+})();
+</script>
+</body></html>

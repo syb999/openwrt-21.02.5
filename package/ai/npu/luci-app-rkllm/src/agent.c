@@ -959,6 +959,27 @@ static plugin_auto_t *find_auto(const char *name) {
  * 把插件表整个省掉，prompt 掉到 150 字节，第一步能快一半。
  * 只认强动作词：宁可漏判（多带插件、慢一点）也别误判（模型手里没工具只能瞎答）。
  * 漏判不死：模型写出没列出的插件名，find_plugin() 仍是全局搜索。 */
+/* 写代码/脚本属于纯问答：不要路由到 doc 插件，也不要生成文件。 */
+static int is_code_task(const char *task) {
+    if (!task || !task[0]) return 0;
+    static const char *langs[] = {
+        "numpy", "pandas", "python", "javascript", "typescript", "node.js",
+        "bash", "shell", "awk", "sed", "perl", ".py", ".js", ".sh",
+        "c++", "golang", "java", "rust", "sql", "html", "css", "pytest", NULL
+    };
+    static const char *asks[] = {
+        "写", "生成", "给我", "实现", "示例", "测试", "打印", "输出",
+        "debug", "调试", "函数", "代码", "脚本", "程序", NULL
+    };
+    int lang = 0, ask = 0;
+    for (int i = 0; langs[i]; i++) if (strstr(task, langs[i])) { lang = 1; break; }
+    for (int i = 0; asks[i]; i++) if (strstr(task, asks[i])) { ask = 1; break; }
+    if (lang && ask) return 1;
+    if (strstr(task, "代码") || strstr(task, "脚本") || strstr(task, "函数") || strstr(task, "程序"))
+        return 1;
+    return 0;
+}
+
 static int is_pure_chat(const char *task) {
     static const char *actions[] = {
         "文件", "目录", "磁盘", "内存", "进程", "命令", "shell", "下载",
@@ -972,6 +993,7 @@ static int is_pure_chat(const char *task) {
         NULL
     };
     if (!task || !task[0]) return 0;
+    if (is_code_task(task)) return 1;
     for (int i = 0; actions[i]; i++)
         if (strstr(task, actions[i])) return 0;
     return 1;
@@ -996,6 +1018,7 @@ static int g_prefetched = 0;
  * 主循环据此换一套 system prompt —— 带 op 归属表和少样本的那套会被
  * 小模型当成"必须调工具"的证据，问"解释一下 NPU"它真会去调 jq。 */
 static int g_pure_chat_task = 0;
+static int g_code_chat_task = 0;
 /* 本轮真正给模型的插件名：tools_prompt 填，主 prompt 的【op 归属表】/【示例】
  * 只列这些。表和示例以前是静态全表，连没列给模型的插件（doc/video…）都写在
  * 提示里，3B 会照抄示例里的 {"tool":"doc",...} 去调一个它不该调的插件
@@ -1139,9 +1162,11 @@ static const char *op_to_plugin(const char *js, const char *op) {
         {"sysinfo","sys"}, {"shell","sys"}, {"list","sys"}, {"du","sys"},
         {"grep","sys"}, {"http_get","sys"}, {"download","sys"},
         {"uci_get","owrt"}, {"uci_set","owrt"}, {"uci_commit","owrt"},
-        {"capture","netcap"}, {"urls","netcap"}, {"sni","netcap"},
-        {"dnsq","netcap"}, {"cap_http","netcap"}, {"ifaces","netcap"},
-        {"top","netcap"},
+        {"capture","netcap"}, {"cap","netcap"}, {"tcpdump","netcap"},
+        {"urls","netcap"}, {"sni","netcap"}, {"http","netcap"},
+        {"dns","netcap"}, {"dnsq","netcap"}, {"cap_http","netcap"},
+        {"ifaces","netcap"}, {"iface","netcap"}, {"top","netcap"},
+        {"talkers","netcap"}, {"domains","netcap"}, {"sites","netcap"},
         {"portrait","video"}, {"effects","video"}, {"video_info","video"},
         {"trim","video"}, {"thumb","video"}, {"gif","video"}, {"hw","video"},
         {"compress","video"}, {"audio","video"}, {"watermark","video"},
@@ -1348,10 +1373,18 @@ static char *tools_prompt(const char *task) {
     if (!g_prefetched) {
         nsel = route_plugins(task, idx, 8);
         if (nsel == 0 && is_pure_chat(task)) {
-            off += (size_t)snprintf(s + off, SMALL - off,
-                "这个问题不需要任何工具，直接回答。\n"
-                "格式：{\"tool\":\"final\",\"answer\":\"你的回答\"}\n"
-                "回答用中文，条理清楚，别超过 200 字。\n");
+            g_code_chat_task = is_code_task(task);
+            if (g_code_chat_task)
+                off += (size_t)snprintf(s + off, SMALL - off,
+                    "用户要的是代码/脚本，不需要任何工具、不要生成文件。\n"
+                    "直接在 answer 里给完整可运行代码，用 Markdown 代码块包住，"
+                    "不要只给片段，不要调用 doc。\n"
+                    "格式：{\"tool\":\"final\",\"answer\":\"完整代码\"}\n");
+            else
+                off += (size_t)snprintf(s + off, SMALL - off,
+                    "这个问题不需要任何工具，直接回答。\n"
+                    "格式：{\"tool\":\"final\",\"answer\":\"你的回答\"}\n"
+                    "回答用中文，条理清楚，别超过 200 字。\n");
             g_pure_chat_task = 1;
             if (getenv("AGENT_DEBUG")) fprintf(stderr, "  [路由] 纯对话，不带插件\n");
             return s;
@@ -3381,13 +3414,20 @@ int main(int argc, char **argv) {
     /* system prompt */
     char sys_raw[BIG];
     if (g_pure_chat_task) {
-        /* 纯对话：不给工具表、不给 op 示例，否则它会挑一个工具去调 */
-        snprintf(sys_raw, sizeof(sys_raw),
-            "你是运行在路由器上的本地 AI 助手。用户问的是知识性 / 解释性问题，"
-            "**不需要任何工具**，直接凭你的知识回答。\n"
-            "回答用中文，简洁准确，不超过 200 字。\n"
-            "只输出一个 JSON：{\"tool\":\"final\",\"answer\":\"你的回答\"}。"
-            "answer 里就是最终答案本身，不要提工具、不要提 JSON。");
+        /* 纯对话/写代码：不给工具表、不给 op 示例，否则它会挑一个工具去调 */
+        if (g_code_chat_task)
+            snprintf(sys_raw, sizeof(sys_raw),
+                "你是运行在路由器上的本地 AI 助手。用户要的是代码/脚本，"
+                "**不要调用任何工具、不要生成 doc 文件**，直接把完整可运行代码放在 answer。\n"
+                "用 Markdown 代码块包住，保留所有 import 和必要注释，不要只给片段。\n"
+                "只输出一个 JSON：{\"tool\":\"final\",\"answer\":\"```python\\n...\\n```\"}。");
+        else
+            snprintf(sys_raw, sizeof(sys_raw),
+                "你是运行在路由器上的本地 AI 助手。用户问的是知识性 / 解释性问题，"
+                "**不需要任何工具**，直接凭你的知识回答。\n"
+                "回答用中文，简洁准确，不超过 200 字。\n"
+                "只输出一个 JSON：{\"tool\":\"final\",\"answer\":\"你的回答\"}。"
+                "answer 里就是最终答案本身，不要提工具、不要提 JSON。");
     } else {
     /* 【op 归属表】/【示例】只列本轮真给模型的插件（plug_offered）。
      * 以前是静态全表：任务命中 sys 时模型手里只有 sys，提示里却还写着 doc、
@@ -3631,7 +3671,7 @@ int main(int argc, char **argv) {
          * "content":"# ...  原样显示出来。现在一律丢弃 + 预算翻 4 倍重试。 */
         char *content = NULL;
         char fin[24] = {0};
-        int tok = is_pure_chat(itask) ? 180 : 240;
+        int tok = is_pure_chat(itask) ? (g_code_chat_task ? 1200 : 180) : 240;
         for (int att = 0; att < 3; att++) {
             char *body = malloc(BIG);
             if (!body) { free(log_esc); log_esc = NULL; break; }

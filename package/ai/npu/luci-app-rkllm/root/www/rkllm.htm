@@ -143,7 +143,7 @@
   .c-num{color:#d2a8ff}                   /* 数字 */
   .bubble pre .copy{position:absolute;top:6px;right:6px;font-size:calc(12.5px * var(--fs));padding:3px 8px;
     border-radius:6px;background:#203a55;border:1px solid var(--border2);color:var(--dim);
-    cursor:pointer;opacity:0;transition:.15s}
+    cursor:pointer;opacity:.8;transition:.15s}
   .bubble pre:hover .copy{opacity:1}
   .bubble pre .copy:hover{color:var(--accent);border-color:var(--accent)}
   .bubble ul,.bubble ol{margin:6px 0;padding-left:20px}
@@ -656,7 +656,7 @@
     </div>
   </main>
 
-  <div class="hint">本地推理 · NPU<span id="ver"> · v3.1.62</span></div>
+  <div class="hint">本地推理 · NPU<span id="ver"> · v3.1.83</span></div>
 
   <div class="envpanel" id="envpanel">
     <h4>底层运行时</h4>
@@ -794,7 +794,7 @@
       .replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{([^{}]*)\}/g, "$1")
       /* 关系 / 运算 */
       .replace(/\\approx/g, "≈").replace(/\\neq|\\ne\b/g, "≠")
-      .replace(/\\leq?/g, "≤").replace(/\\geq?/g, "≥")
+      .replace(/\\leq\b/g, "≤").replace(/\\geq\b/g, "≥")
       .replace(/\\ll\b/g, "≪").replace(/\\gg\b/g, "≫")
       .replace(/\\equiv/g, "≡").replace(/\\propto/g, "∝")
       .replace(/\\pm/g, "±").replace(/\\mp/g, "∓")
@@ -818,6 +818,10 @@
       .replace(/\\Phi/g, "Φ").replace(/\\Psi/g, "Ψ").replace(/\\Omega/g, "Ω")
       /* 排版命令残渣 */
       .replace(/\\(?:left|right|big|Big|bigg|Bigg)\s*/g, "")
+      /* 有些模型会吐不带反斜杠的 left( / right)，以及 \% / \& 这类残渣 */
+      .replace(/\b(?:left|right)\s*([()\[\]])/g, "$1")
+      .replace(/\\%/g, "%").replace(/\\&/g, "&")
+      .replace(/\\#/g, "#").replace(/\\_/g, "_")
       .replace(/\\[,;:!]/g, " ").replace(/\\q?quad/g, "  ")
       .replace(/\\ldots|\\cdots|\\dots/g, "…")
       .replace(/\^\{?2\}?/g, "²").replace(/\^\{?3\}?/g, "³").replace(/\^\{?n\}?/g, "ⁿ")
@@ -907,7 +911,7 @@
       out.push(inline(L));
       i++;
     }
-    return out.join("\n");
+    return out.join("\n").replace(/\n{3,}/g, "\n\n");
   }
 
   /* 极简语法高亮（不引第三方库）。
@@ -972,7 +976,8 @@
     var s = esc(tex);
     /* 分数（允许嵌套几层） */
     for (var i = 0; i < 3; i++) {
-      s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g,
+      /* rac {1} {2} / \dfrac{1}{2} 都认；模型经常在命令和花括号间留空格 */
+      s = s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,
         '<span class="frc"><span class="num">$1</span><span class="den">$2</span></span>');
     }
     /* 根号 */
@@ -983,10 +988,13 @@
     /* 上下标 */
     s = s.replace(/\^\{([^{}]*)\}/g, '<sup>$1</sup>').replace(/\^([\w.])/g, '<sup>$1</sup>');
     s = s.replace(/_\{([^{}]*)\}/g, '<sub>$1</sub>').replace(/_([\w.])/g, '<sub>$1</sub>');
-    /* 命令 → 符号；认不出的命令直接去掉反斜杠 */
-    s = s.replace(/\\([a-zA-Z]+)/g, function(m, n){ return TEX_MAP[n] || n; });
-    /* 排版指令扔掉 */
+    /* 排版指令必须先扔，再跑通用命令映射；否则 \left 会先变成 left，
+       后面那条 /\left/ 永远匹配不到，气泡里就漏出 left( right)。
+       \frac 已在上面的循环处理，这里只清理 left/right 等。 */
     s = s.replace(/\\(left|right|displaystyle|limits|quad|qquad|,|;|!| )/g, ' ');
+    s = s.replace(/\b(?:left|right)\s*([()\[\]])/g, '$1');
+    s = s.replace(/\\%/g, '%').replace(/\\&/g, '&');
+    s = s.replace(/\\([a-zA-Z]+)/g, function(m, n){ return TEX_MAP[n] || n; });
     s = s.replace(/\\\\/g, ' ');
     s = s.replace(/[{}]/g, '');
     return s;
@@ -1459,7 +1467,7 @@
       else if (vop === "desub") { vr.mode = "npu"; }
       else if (vop === "desub_shot") { }
       else if (vop === "sr") { vr.async = 1; }
-      else if (vop === "gif") { vr.start = 0; vr.duration = 3; vr.width = 480; }
+      else if (vop === "gif") { vr.start = 0; vr.width = 480; }
       else if (vop === "split") { vr.seconds = 60; }
       else if (vop === "sheet") { vr.cols = 4; vr.rows = 3; }
       else if (vop === "convert") { vr.to = "mkv"; }
@@ -1865,6 +1873,26 @@
     return render(t, false, true);
   }
 
+  function finalAnswerText(s){
+    var t = String(s || "").trim();
+    /* agent-c 的最终行是 {"tool":"final","answer":"..."}；直接当文本渲染时，
+       \n 只是两个字面字符，整个代码块会被压成一行，而且没有语言头。
+       先按 JSON 解一次，拿到真正的 answer。 */
+    if (t.charAt(0) === "{") {
+      try {
+        var j = JSON.parse(t);
+        if (j && typeof j.answer === "string") return j.answer;
+        if (j && typeof j.value === "string") return j.value;
+      } catch (e) {}
+      /* 日志行可能被截断/拼接，退回把转义序列还原 */
+      t = t.replace(/\\n/g, "\n").replace(/\\t/g, "\t")
+           .replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      var m = t.match(/"answer"\s*:\s*"([\s\S]*?)"\s*}\s*$/);
+      if (m) return m[1].replace(/\\"/g, '"');
+    }
+    return t;
+  }
+
   function renderAgentLog(text){
     var src = String(text || "");
     /* 自动化插件的输出没有「第 N 步 / 最终回答」这种结构，
@@ -1957,7 +1985,7 @@
           i++;
           finLines.push(lines[i]);
         }
-        tail.push({type:"final", text: finLines.join("\n")});
+        tail.push({type:"final", text: finalAnswerText(finLines.join("\n"))});
         continue;
       }
       if (/^\[统计\]/.test(L)){ tail.push({type:"stat", text:L}); continue; }
@@ -1996,7 +2024,7 @@
     }
     for (var j = 0; j < tail.length; j++){
       var o = tail[j];
-      if (o.type === "final") h += '<div class="afinal">' + linkFiles(render(o.text, false)) + '</div>';
+      if (o.type === "final") h += '<div class="afinal">' + linkFiles(render(o.text, true)) + '</div>';
       else if (o.type === "stat") h += '<div class="astat">' + esc(o.text) + '</div>';
       else h += '<div class="awarn">' + esc(o.text) + '</div>';
     }
@@ -2693,9 +2721,67 @@
     return Math.min(3072, Math.round(chars * 2.0) + 200);
   }
 
+  /* 写代码/脚本这类任务不需要工具，也不需要等 agent 的完整 JSON。
+     直接用对话模式的流式接口，token 一边生成一边进气泡，体感和 llama 一样。 */
+  function codeLikeTask(t){
+    t = String(t || "");
+    if (!/写|生成|给我|实现|示例|测试|打印|输出|代码|脚本|函数|程序|numpy|pandas|python|javascript|bash|shell|awk|sql|pytest/i.test(t)) return false;
+    if (/文件|目录|磁盘|系统|下载|网页|抓|表格|csv|xlsx|excel|ppt|word|pdf|图片|视频|语音|录音|音乐|midi/i.test(t)) return false;
+    return /代码|脚本|函数|程序|numpy|pandas|python|javascript|bash|shell|awk|sql|pytest/i.test(t);
+  }
+
+  /* 和 agent.c 的 ROUTES 对齐的粗略判断：只要没命中任何插件领域，
+     说明这题不需要工具，直接走对话流式输出，别让 agent 等完整 JSON。 */
+  var PLUGIN_INTENT = new RegExp([
+    "^\\s*\\{",                       /* 直接发插件 JSON */
+    "https?://", "【用户已上传", "uploads/", "\\/[A-Za-z0-9_.-]+\\/",
+    "文件", "目录", "磁盘", "内存", "CPU", "cpu", "温度", "进程", "命令", "shell",
+    "下载", "搜索", "grep", "读取", "写入", "系统信息", "负载", "占用",
+    "最大.*文件", "最小.*文件", "查看.*内容", "文本",
+    "网络", "ping", "路由", "dns", "端口", "网卡", "连通", "丢包", "延迟",
+    "域名", "解析", "uci", "openwrt", "wifi", "无线", "ssid", "信道", "服务",
+    "重载", "reload", "日志", "logread", "路由器", "init\\.d", "iwinfo",
+    "pdf", "word", "excel", "ppt", "文档", "xlsx", "docx", "pptx", "导出",
+    "生成.*报告", "做个.*表", "幻灯片", "演示",
+    "音乐", "midi", "旋律", "作曲", "编曲", "mp3", "节奏", "伴奏", "曲子",
+    "歌曲", "音色", "五线谱", "乐谱", "曲谱", "简谱",
+    "需要登录", "登录后", "cookie", "session", "鉴权", "自动化浏览器", "selenium",
+    "排序", "排行", "top", "筛选", "名次", "前.*名", "分批", "大量",
+    "很多(页|章|节)", "长文档", "多章节", "整套", "监控", "巡检", "告警", "阈值", "采样",
+    "语音", "朗读", "念出来", "读出来", "配音", "播报", "tts", "转语音",
+    "会议记录", "会议纪要", "录音", "转写", "语音转文字", "听写", "速记", "minutes", "meeting",
+    "修复图片", "图片修复", "放大图片", "图片放大", "变清晰", "模糊照片", "老照片", "清晰度", "超分图片",
+    "视频", "竖屏", "横屏", "转码", "压缩视频", "mp4", "抽帧", "缩略图",
+    "截图.*视频", "gif", "特效", "水印", "淡入", "淡出", "变速", "播放",
+    "合并.*视频", "视频.*合并", "切片", "分段", "提取音轨", "静音", "场景检测",
+    "黑屏", "转成mkv", "转成mov", "去字幕", "去除字幕", "字幕", "擦掉.*字幕",
+    "超分", "画面优化", "提升画质", "抓包", "tcpdump", "pcap", "sniff",
+    "抓.{0,4}秒", "流量", "带宽", "访问了什么", "访问了哪些", "谁在占带宽",
+    "数学", "计算", "算一下", "解方程", "方程", "方程组", "平均", "中位数",
+    "方差", "质因数", "阶乘", "面积", "周长", "体积", "浓度", "利润", "打折", "应用题"
+  ].join("|"), "i");
+
+  function hasPluginIntent(t){
+    t = String(t || "");
+    if (codeLikeTask(t)) return false;          /* 写代码默认只要流式回答 */
+    return PLUGIN_INTENT.test(t);
+  }
+
   function send(){
     var text = input.value.trim();
     if (!text || busy) return;
+    if (MODE === "agent" && !hasPluginIntent(text)) {
+      /* 没有命中插件领域：知识问答 / 写代码 / 解释类，全部走流式对话。
+         Agent 的 JSON 非流式会把 40 秒的生成憋到最后一秒才显示。 */
+      MODE = "chat";
+      var mb = document.getElementById("modebtn");
+      if (mb) {
+        mb.textContent = "对话";
+        mb.classList.remove("on");
+        input.placeholder = "说点什么…（Enter 发送，Shift+Enter 换行）";
+      }
+      toast("没检测到插件，自动切到对话模式：流式输出");
+    }
     if (MODE === "agent"){ runAgent(text); return; }
     input.value = ""; autosize();
     history.push({role:"user", content:text});
@@ -3782,6 +3868,7 @@
   }
   function startModelInstall(name, url){
     var box = document.getElementById('vlmmSet') || document.getElementById('vlmm');
+    if (!box) return;
     var msg = box.querySelector('.vlmmsg');
     if (msg) msg.textContent = '正在启动下载…';
     var req = {op:'model_install', name:name};
@@ -3962,7 +4049,7 @@
         off.forEach(function(n){
           var found = false;
           for (var q = 0; q < tools.length; q++) if (tools[q].name === n) { found = true; break; }
-          if (!found) tools.push({ name: n, desc: "当前停用（未加载）", kind: "tool" });
+          if (!found) { var ph = PLUG_HELP[n] || {}; tools.push({ name: n, desc: (ph.what || "当前停用（未加载）"), kind: "tool" }); }
         });
         if (!tools.length) { pl.textContent = "没取到插件列表"; return; }
         var si = mask.querySelector("#plugsearch");

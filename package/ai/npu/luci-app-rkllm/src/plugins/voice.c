@@ -234,7 +234,7 @@ static int split_text(const char *in, char segs[][400], int maxseg, int maxlen) 
  *   kokoro  kokoro-int8-multi-lang-v1_1 男声/多音色  ~206MB
  * op=models 看装了没；op=model_install 后台下载解包；op=model_status 看进度。
  */
-typedef struct { const char *name, *dir, *url; const char *post; const char *desc; int exp_mb; } tts_model_t;
+typedef struct { const char *name, *dir, *url; const char *post; const char *desc; int exp_mb; const char *ms; } tts_model_t;
 
 static const tts_model_t TTS_MODELS[] = {
     {"zh-en", "/opt/tts-rk3566/zh-en-model",
@@ -242,13 +242,15 @@ static const tts_model_t TTS_MODELS[] = {
      /* vits 路径用的是 model.onnx(fp32)，int8 那份用不上 → 装完删掉省 130MB */
      "rm -f model.int8.onnx; rm -rf espeak-ng-data; "
      "ls date.fst number.fst >/dev/null 2>&1 || cp ../matcha/*.fst .",
-     "中英双语（英文真发音）", 160},
+     "中英双语（英文真发音）", 160,
+     "https://modelscope.cn/models/jianbing181/tts-vits-melo-tts-zh-en/resolve/master"},
     {"kokoro", "/opt/tts-rk3566/kokoro",
      "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
      /* kokoro 只用 int8：fp32 和多余的 espeak 数据删掉，软链补齐程序要的名字 */
      "ln -sf date-zh.fst date.fst; ln -sf number-zh.fst number.fst; "
      "ln -sf model.int8.onnx model_int8.onnx; rm -f model.onnx; rm -rf espeak-ng-data",
-     "男声/上百种音色（RTF≈8 较慢）", 140},
+     "男声/上百种音色（RTF≈8 较慢）", 140,
+     "https://modelscope.cn/models/rymcu/sherpa-onnx-kokoro-int8-multi-lang-v1_1/resolve/master/kokoro-int8-multi-lang-v1_1.tar.bz2"},
     {NULL, NULL, NULL, NULL, NULL, 0}
 };
 
@@ -381,13 +383,26 @@ static char *op_model_install(const char *json_in) {
      * 少了它 mkdir gen 会 ENOENT，后台任务的 `> log` 打不开就整个任务没了 */
     mkdir(WORK_DIR, 0777);
     mkdir(WORK_DIR "/gen", 0777);
-    char q1[900], q2[900], q3[900];
+    char q1[900], q2[900], q3[900], q4[900];
     sh_quote(M->url, q1, sizeof(q1));
     sh_quote(M->dir, q2, sizeof(q2));
     sh_quote(log, q3, sizeof(q3));
+    sh_quote(M->ms ? M->ms : "", q4, sizeof(q4));
     char sh[6000];
     snprintf(sh, sizeof(sh),
-        "( echo '[1/4] 下载'; DIR=%s; U=%s; rm -f /tmp/mdl.pkg; ok=0; "
+        "( echo '[1/4] 下载'; DIR=%s; U=%s; MS=%s; rm -f /tmp/mdl.pkg; ok=0; "
+        "if [ -n \"$MS\" ]; then "
+        "echo \"下载源(ModelScope): $MS\"; "
+        "case \"$MS\" in "
+        "*.tar.*|*.tgz|*.txz) if curl -fL -k --connect-timeout 15 --retry 2 --speed-limit 4096 --speed-time 90 -o /tmp/mdl.pkg \"$MS\"; then ok=1; fi ;; "
+        "*) rm -rf /tmp/ms; mkdir -p /tmp/ms; ok=1; "
+        "for f in model.onnx lexicon.txt tokens.txt date.fst number.fst new_heteronym.fst phone.fst; do "
+        "curl -fL -k --connect-timeout 15 --retry 2 --speed-limit 4096 --speed-time 90 -o \"/tmp/ms/$f\" \"$MS/$f\" || { ok=0; break; }; "
+        "done; "
+        "[ $ok = 1 ] && { tar -cf /tmp/mdl.pkg -C /tmp/ms . || ok=0; }; rm -rf /tmp/ms ;; "
+        "esac; "
+        "[ $ok = 1 ] || { echo 'ModelScope 下载失败'; rm -f /tmp/mdl.pkg " MDL_LOCK "; exit 1; }; "
+        "else "
         "if command -v aria2c >/dev/null 2>&1; then "
         "for u in \"https://gh-proxy.com/$U\" \"https://ghproxy.net/$U\" \"$U\"; do "
         "echo \"下载源(aria2): $u\"; "
@@ -410,6 +425,7 @@ static char *op_model_install(const char *json_in) {
         "SZ=$(wc -c < /tmp/mdl.pkg 2>/dev/null || echo 0); "
         "[ \"$SZ\" -gt 10000000 ] || rm -f /tmp/mdl.pkg; "
         "done; "
+        "fi; "
         "fi; "
         "[ $ok = 1 ] || { echo '下载失败（GitHub 和两个加速源都试过）'; "
         "rm -f /tmp/mdl.pkg " MDL_LOCK "; exit 1; }; "
@@ -442,7 +458,7 @@ static char *op_model_install(const char *json_in) {
         "rm -rf \"$NEW\"; "
         "cd \"$DIR\" && ( %s ); echo '[4/4] 完成'; du -sm \"$DIR\"; "
         "rm -f /tmp/mdl.pkg " MDL_LOCK " ) > %s 2>&1 & echo $! > " MDL_LOCK,
-        q2, q1, M->post[0] ? M->post : "true", q3);
+        q2, q1, q4, M->post[0] ? M->post : "true", q3);
     /* 记录当前正在装哪个模型：model_status 有三个模型的行，不能因为
        共用 .mdl.lock 就把三个都显示成“下载中”。 */
     FILE *nf = fopen(MDL_NAME, "w");

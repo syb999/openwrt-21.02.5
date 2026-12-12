@@ -81,14 +81,13 @@ o.cfgvalue = function()
 end
 
 o = s:option(DummyValue, "_npu", translate("NPU load"))
+o.rawhtml = true
 o.cfgvalue = function()
-	local f = io.open("/sys/kernel/debug/rknpu/load", "r")
-	if not f then
-		return translate("not available")
-	end
-	local line = f:read("*l") or ""
-	f:close()
-	return line
+	-- 用 iframe 里的 5 秒轮询读 /sys/kernel/debug/rknpu/load。
+	-- CBI 的 cfgvalue 只在页面渲染时执行一次，不能做状态刷新。
+	return '<iframe src="/rk_npu.html?v=2" title="NPU load" ' ..
+		'style="border:0;background:transparent;width:100%;height:1.8em;' ..
+		'font:inherit;color:inherit"></iframe>'
 end
 
 o = s:option(DummyValue, "_drv", translate("Driver version"))
@@ -140,7 +139,7 @@ o.description = translate("Absolute path of a .rkllm model on this device. "
 o.value = function(self, section)
 	local cur = self.map:get(section, "model") or ""
 	local t = { cur }
-	local p = io.popen("ls -1 /root/models/*.rkllm 2>/dev/null")
+	local p = io.popen("ls -1 /opt/rkllm/models/*.rkllm /root/models/*.rkllm 2>/dev/null")
 	if p then
 		for line in p:lines() do
 			if line ~= cur then
@@ -228,11 +227,12 @@ o.cfgvalue = function()
 </style>
 <div id="rkmm">
  <div class="rk-h">模型下载</div>
- <div class="rk-dim">从 ModelScope 下载预置模型；大文件写入 <code>/opt/rkllm</code>，下载完成后可在“服务设置”里选模型。</div>
+ <div class="rk-dim">从 ModelScope 下载预置的 RKLLM 模型；大文件写入 <code>/opt/rkllm/models</code>，下载完成后可在“服务设置”里选模型。</div>
  <div id="rkmm-list" class="rk-dim">读取中…</div>
+ <div class="rk-dim">GGUF 是转换用源文件，不能直接给 rkllm-server 加载；下载后请在 x86_64 转换机转成 .rkllm 再传回。</div>
  <div class="rk-h" style="margin-top:12px">上传本地模型</div>
  <div class="rk-dim">选择 .rkllm 文件，分片上传到 <code>/opt/rkllm/models</code>，完成后自动设为当前模型并重启服务。</div>
- <input type="file" id="rkmm-file" accept=".rkllm,.gguf,.bin">
+ <input type="file" id="rkmm-file" accept=".rkllm">
  <button type="button" id="rkmm-up">上传并启用</button>
  <div class="rk-prog" id="rkmm-upbar"><i></i></div>
  <div id="rkmm-msg" class="rk-dim"></div>
@@ -250,20 +250,26 @@ o.cfgvalue = function()
    var h='<div class="rk-row">当前模型: <code>'+j.model.path+'</code> '+(j.model.exists?'('+fmt(j.model.size)+')':'（不存在）')+'</div>';
    (j.downloads||[]).forEach(function(d){
     h+='<div class="rk-row"><b>'+d.key+'</b> '+fmt(d.total)+' ';
-    if(d.done) h+='<span style="color:#2e7d32">已下载</span>';
+    if(d.dest && d.dest.slice(-5)==='.gguf') h+='<span style="color:#b45309">GGUF：仅用于转换，不能直接启动</span> ';
+    if(d.done) {
+      h+='<span style="color:#2e7d32">已下载</span>';
+      if(!(d.dest && d.dest.slice(-5)==='.gguf'))
+        h+='<button type="button" data-use="'+d.dest+'">设为当前</button>';
+    }
     else if(d.running) h+='<span>下载中 '+d.pct+'% ('+fmt(d.bytes)+')</span>';
     else h+='<button type="button" data-dl="'+d.key+'">下载</button>';
     h+='</div>';
    });
    list.innerHTML=h;
    Array.prototype.forEach.call(list.querySelectorAll('button[data-dl]'),function(b){b.onclick=function(){b.disabled=true;api('/cgi-bin/rkllm_agent?model_dl='+encodeURIComponent(b.getAttribute('data-dl'))+'&_='+Date.now()).then(function(x){msg.textContent=x&&x.ok?'下载已开始':((x&&x.error)||'启动失败');setTimeout(load,1200);});};});
+   Array.prototype.forEach.call(list.querySelectorAll('button[data-use]'),function(b){b.onclick=function(){b.disabled=true;var n=b.getAttribute('data-use').split('/').pop();msg.textContent='正在设为当前模型…';api('/cgi-bin/rkllm_agent?model_adopt=1&name='+encodeURIComponent(n)+'&_='+Date.now()).then(function(x){msg.textContent=x&&x.ok?'已启用，服务重启中':((x&&x.error)||'启用失败');setTimeout(load,1500);});};});
    var running=(j.downloads||[]).some(function(d){return d.running;});
    if(running)setTimeout(load,2000);
   }).catch(function(){list.textContent='读取失败';});
  }
  document.getElementById('rkmm-up').onclick=function(ev){ if(ev) ev.preventDefault();
   var f=file.files&&file.files[0]; if(!f){msg.textContent='先选择模型文件';return;}
-  var off=0,chunk=4*1024*1024,name=f.name;
+  var off=0,chunk=512*1024,name=f.name;
   msg.textContent='上传中…'; bar.style.width='0%';
   function next(){
    if(off>=f.size){
@@ -273,7 +279,15 @@ o.cfgvalue = function()
    }
    var blob=f.slice(off,Math.min(off+chunk,f.size));
    fetch('/cgi-bin/rkllm_agent?upload=1&raw=1&model=1&name='+encodeURIComponent(name)+'&offset='+off,{method:'POST',body:blob})
-    .then(function(r){return r.json();}).then(function(j){if(!j||!j.ok)throw new Error((j&&j.error)||'分片写入失败');off+=blob.size;bar.style.width=Math.round(off*100/f.size)+'%';next();})
+    .then(function(r){return r.json().catch(function(){return {ok:0,error:'HTTP '+r.status};});})
+    .then(function(j){
+      if(!j||!j.ok){
+        // uhttpd 对过大的 POST 会直接 413；自动缩小分片重试同一偏移
+        if(chunk>16*1024 && /Large|413|分片/.test(String(j.error||''))){ chunk=Math.floor(chunk/2); msg.textContent='分片过大，改为 '+Math.round(chunk/1024)+' KB 重试…'; return next(); }
+        throw new Error((j&&j.error)||'分片写入失败');
+      }
+      off+=blob.size;bar.style.width=Math.round(off*100/f.size)+'%';next();
+    })
     .catch(function(e){msg.textContent='上传失败: '+e.message;});
   }
   next();

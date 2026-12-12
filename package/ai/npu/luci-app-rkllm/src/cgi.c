@@ -37,15 +37,19 @@
 typedef struct { const char *key, *url, *dest; long long total; } mdl_t;
 
 static const mdl_t MDLS[] = {
-    {"qwen2.5-3b-q4_k_m",
-     "https://modelscope.cn/models/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/master/qwen2.5-3b-instruct-q4_k_m.gguf",
-     "/opt/rkllm/rkllm", 2104932768LL},
-    {"qwen2.5-1.5b-q4_k_m",
-     "https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-     "/opt/rkllm/qwen2.5-1.5b-q4_k_m.gguf", 1117320672LL},
-    {"qwen2.5-0.5b-q4_k_m",
-     "https://modelscope.cn/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/master/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-     "/opt/rkllm/qwen2.5-0.5b-q4_k_m.gguf", 491400032LL},
+    /* 只放已转换好的 RKLLM 模型；GGUF 只能给转换机用，板子上的
+     * rkllm-server 根本加载不了。 */
+    {"qwen2.5-1.5b-rk3576-4k",
+     "https://modelscope.cn/models/RKNNAI/RK3576-LLM-Qwen2.5-1.5B-Instruct/resolve/master/Qwen2.5-1.5B-Instruct-w4a16-2-4096/Qwen2.5-1.5B-Instruct_w4a16_rk3576.rkllm",
+     "/opt/rkllm/models/qwen2.5-1.5b_w4a16_rk3576.rkllm", 1413050828LL},
+    {"qwen2.5-1.5b-rk3576-1k",
+     "https://modelscope.cn/models/RKNNAI/RK3576-LLM-Qwen2.5-1.5B-Instruct/resolve/master/Qwen2.5-1.5B-Instruct-w4a16-2-1024/Qwen2.5-1.5B-Instruct.rkllm",
+     "/opt/rkllm/models/qwen2.5-1.5b_w4a16_rk3576_1k.rkllm", 1392836374LL},
+    /* GGUF 只是给转换机用的源文件，rkllm-server 不能直接加载；
+     * 下载后要在 x86_64 转成 .rkllm 再传回来。 */
+    {"qwen3-4b-q4_k_m-gguf",
+     "https://modelscope.cn/models/Qwen/Qwen3-4B-GGUF/resolve/master/Qwen3-4B-Q4_K_M.gguf",
+     "/opt/rkllm/models/Qwen3-4B-Q4_K_M.gguf", 2497280256LL},
     {NULL, NULL, NULL, 0}
 };
 
@@ -432,7 +436,7 @@ static void do_model_dl(const char *key) {
     snprintf(pidf, sizeof(pidf), "%s.pid", part);
 
     /* 已经在跑就别再起一个：两个 curl 同时往同一个 .part 追加，下完就是
-     * 一个大小对、内容坏的 GGUF（rkllm-server 加载直接失败，还得自己删）。
+     * 一个大小对、内容坏的文件（rkllm-server 加载直接失败，还得自己删）。
      * 重新点"开始下载"以前是静默再起一个进程，看不出来。 */
     {
         long rp = 0;
@@ -1681,6 +1685,23 @@ int main(void) {
         return 0;
     }
 
+    /* ?npu=1：LuCI 状态页 iframe 每 5 秒读一次 NPU 负载。
+     * 不能靠 CBI 服务端渲染，否则页面不刷新就永远是旧值。 */
+    if (strstr(qs, "npu=1")) {
+        printf("Content-Type: text/plain; charset=utf-8\r\n"
+               "Cache-Control: no-store\r\n\r\n");
+        FILE *f = fopen("/sys/kernel/debug/rknpu/load", "r");
+        if (!f) {
+            printf("NPU load: unavailable\n");
+            return 0;
+        }
+        char line[256] = {0};
+        if (!fgets(line, sizeof(line), f)) snprintf(line, sizeof(line), "NPU load: unavailable\n");
+        fclose(f);
+        fputs(line, stdout);
+        return 0;
+    }
+
     /* 临时诊断：?envdump=1 打出所有 CGI 环境变量 —— 用来确认 uhttpd 到底
      * 有没有把 Range 这类请求头传给 CGI */
     if (strstr(qs, "envdump=1")) {
@@ -1691,9 +1712,6 @@ int main(void) {
                 printf("%s\n", *e);
         return 0;
     }
-
-    mkdir_p(JOBS);
-    prune_jobs();
 
     /* 解析 query（只用一层 ?a=b&c=d） */
     char q[1024];
@@ -1731,6 +1749,22 @@ int main(void) {
         else if (!strcmp(t, "auto_stop")) pautostop = v;
         else if (!strcmp(t, "auto_state")) pautostate = v;
     }
+
+    /* 上传必须最先读请求体：CGI 启动/扫描 jobs 太慢时，uhttpd 的
+     * 4KB 读缓冲会先填满并直接回 413，表现为大文件“分片过大”。
+     * 这里解析完 query 立刻读 body，再处理其它路由。 */
+    if (!strcasecmp(method, "POST") && pupload && !strcmp(pupload, "1")) {
+        size_t blen = 0;
+        char *body = read_body(&blen);
+        if (!body) { out_json("{\"ok\":0,\"error\":\"请求体为空或过大\"}"); return 0; }
+        if (g_raw) do_raw_upload(body, blen, pname);
+        else do_upload(body);
+        free(body);
+        return 0;
+    }
+
+    mkdir_p(JOBS);
+    prune_jobs();
 
     if (pautolist && !strcmp(pautolist, "1")) {
         /* 代理给 agent-c --auto-list */
