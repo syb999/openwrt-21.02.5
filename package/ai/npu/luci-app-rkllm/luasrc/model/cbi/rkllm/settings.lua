@@ -12,7 +12,7 @@ s = m:section(NamedSection, "main", "rkllm", translate("Status"))
 s.anonymous = true
 s.addremove = false
 
-local running = (sys.call("ps | grep -q '[r]kllm-server'") == 0)
+local running = (sys.call("ps w | grep -q '[r]kllm-server'") == 0)
 
 o = s:option(DummyValue, "_status", translate("Service state"))
 o.rawhtml = true
@@ -120,6 +120,16 @@ o.cfgvalue = function()
 		translate("How to convert a model into .rkllm") .. '</a>'
 end
 
+o = s:option(DummyValue, "_links", translate("Quick links"))
+o.rawhtml = true
+o.cfgvalue = function()
+	local u1 = luci.dispatcher.build_url("admin", "services", "rkllm", "voice")
+	return '<a class="cbi-button" style="margin-right:8px" href="/rkllm.htm">'
+		.. translate("Assistant page") .. '</a>'
+		.. '<a class="cbi-button" href="' .. u1 .. '">'
+		.. translate("Voice settings") .. '</a>'
+end
+
 o = s:option(Value, "model", translate("Model file"))
 o.datatype = "file"
 o.placeholder = "/root/models/xxx.rkllm"
@@ -196,6 +206,83 @@ o.rmempty = true
 o.description = translate("Optional. When the file exists and is not empty, "
 	.. "clients must send it as a Bearer token. The key is read from the file "
 	.. "at start-up, so it never shows up in ps.")
+
+s = m:section(NamedSection, "main", "rkllm", translate("Model download / upload"))
+s.anonymous = true
+s.addremove = false
+
+o = s:option(DummyValue, "_modelmgr", translate("Model download / upload"))
+o.rawhtml = true
+o.cfgvalue = function()
+	return [=[
+<style>
+#rkmm{border:1px solid #d6d6d6;border-radius:8px;padding:10px 12px;margin:4px 0;background:#fafafa;max-width:760px}
+#rkmm .rk-h{font-weight:600;margin:2px 0 6px}
+#rkmm .rk-row{border-top:1px solid #e3e3e3;padding:7px 0;font-size:13px}
+#rkmm .rk-row:first-of-type{border-top:0}
+#rkmm button{padding:4px 10px;margin-left:6px;cursor:pointer}
+#rkmm .rk-prog{height:6px;background:#ddd;border-radius:3px;margin:5px 0;overflow:hidden}
+#rkmm .rk-prog i{display:block;height:100%;background:#2d6cdf;width:0}
+#rkmm .rk-dim{color:#777;font-size:12px}
+#rkmm input[type=file]{max-width:100%}
+</style>
+<div id="rkmm">
+ <div class="rk-h">模型下载</div>
+ <div class="rk-dim">从 ModelScope 下载预置模型；大文件写入 <code>/opt/rkllm</code>，下载完成后可在“服务设置”里选模型。</div>
+ <div id="rkmm-list" class="rk-dim">读取中…</div>
+ <div class="rk-h" style="margin-top:12px">上传本地模型</div>
+ <div class="rk-dim">选择 .rkllm 文件，分片上传到 <code>/opt/rkllm/models</code>，完成后自动设为当前模型并重启服务。</div>
+ <input type="file" id="rkmm-file" accept=".rkllm,.gguf,.bin">
+ <button type="button" id="rkmm-up">上传并启用</button>
+ <div class="rk-prog" id="rkmm-upbar"><i></i></div>
+ <div id="rkmm-msg" class="rk-dim"></div>
+</div>
+<script>
+(function(){
+ var root=document.getElementById('rkmm'); if(!root||root.getAttribute('data-init'))return; root.setAttribute('data-init','1');
+ var list=document.getElementById('rkmm-list'), msg=document.getElementById('rkmm-msg');
+ var bar=document.querySelector('#rkmm-upbar i'), file=document.getElementById('rkmm-file');
+ function api(u){return fetch(u,{cache:'no-store'}).then(function(r){return r.json();});}
+ function fmt(n){if(!n)return '0 B';var u=['B','KB','MB','GB'],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++;}return n.toFixed(i?1:0)+' '+u[i];}
+ function load(){
+  api('/cgi-bin/rkllm_agent?model_status=1&_='+Date.now()).then(function(j){
+   if(!j||!j.ok){list.textContent='读取失败';return;}
+   var h='<div class="rk-row">当前模型: <code>'+j.model.path+'</code> '+(j.model.exists?'('+fmt(j.model.size)+')':'（不存在）')+'</div>';
+   (j.downloads||[]).forEach(function(d){
+    h+='<div class="rk-row"><b>'+d.key+'</b> '+fmt(d.total)+' ';
+    if(d.done) h+='<span style="color:#2e7d32">已下载</span>';
+    else if(d.running) h+='<span>下载中 '+d.pct+'% ('+fmt(d.bytes)+')</span>';
+    else h+='<button type="button" data-dl="'+d.key+'">下载</button>';
+    h+='</div>';
+   });
+   list.innerHTML=h;
+   Array.prototype.forEach.call(list.querySelectorAll('button[data-dl]'),function(b){b.onclick=function(){b.disabled=true;api('/cgi-bin/rkllm_agent?model_dl='+encodeURIComponent(b.getAttribute('data-dl'))+'&_='+Date.now()).then(function(x){msg.textContent=x&&x.ok?'下载已开始':((x&&x.error)||'启动失败');setTimeout(load,1200);});};});
+   var running=(j.downloads||[]).some(function(d){return d.running;});
+   if(running)setTimeout(load,2000);
+  }).catch(function(){list.textContent='读取失败';});
+ }
+ document.getElementById('rkmm-up').onclick=function(ev){ if(ev) ev.preventDefault();
+  var f=file.files&&file.files[0]; if(!f){msg.textContent='先选择模型文件';return;}
+  var off=0,chunk=4*1024*1024,name=f.name;
+  msg.textContent='上传中…'; bar.style.width='0%';
+  function next(){
+   if(off>=f.size){
+    msg.textContent='上传完成，正在设为当前模型…'; bar.style.width='100%';
+    api('/cgi-bin/rkllm_agent?model_adopt=1&name='+encodeURIComponent(name)+'&_='+Date.now()).then(function(x){msg.textContent=x&&x.ok?'已启用，服务重启中':((x&&x.error)||'启用失败');load();});
+    return;
+   }
+   var blob=f.slice(off,Math.min(off+chunk,f.size));
+   fetch('/cgi-bin/rkllm_agent?upload=1&raw=1&model=1&name='+encodeURIComponent(name)+'&offset='+off,{method:'POST',body:blob})
+    .then(function(r){return r.json();}).then(function(j){if(!j||!j.ok)throw new Error((j&&j.error)||'分片写入失败');off+=blob.size;bar.style.width=Math.round(off*100/f.size)+'%';next();})
+    .catch(function(e){msg.textContent='上传失败: '+e.message;});
+  }
+  next();
+ };
+ load();
+})();
+</script>
+]=]
+end
 
 function m.on_after_commit(self)
 	sys.call("/etc/init.d/rkllm restart >/dev/null 2>&1")

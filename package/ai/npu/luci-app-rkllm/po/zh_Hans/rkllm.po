@@ -1,0 +1,156 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Project-Id-Version: luci-app-rkllm\n"
+"Language: zh_Hans\n"
+
+msgid "RKLLM NPU"
+msgstr "RKLLM 推理"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "RKLLM NPU Service"
+msgstr "RKLLM NPU 服务"
+
+msgid "Large language model inference on the Rockchip NPU. The service loads the .rkllm model once and exposes an OpenAI-compatible HTTP API (/v1/chat/completions) that other pages and clients can use."
+msgstr "在瑞芯微 NPU 上运行大语言模型。服务只加载一次 .rkllm 模型，并对外提供 OpenAI 兼容接口（/v1/chat/completions），其它页面和客户端可直接调用。"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Service state"
+msgstr "运行状态"
+
+msgid "RUNNING"
+msgstr "运行中"
+
+msgid "STOPPED"
+msgstr "已停止"
+
+msgid "Model"
+msgstr "模型"
+
+msgid "file missing"
+msgstr "文件不存在"
+
+msgid "API endpoint"
+msgstr "接口地址"
+
+msgid "NPU load"
+msgstr "NPU 负载"
+
+msgid "Driver version"
+msgstr "驱动版本"
+
+msgid "not available"
+msgstr "不可用"
+
+msgid "Service settings"
+msgstr "服务设置"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Start rkllm-server on boot and keep it running."
+msgstr "开机启动 rkllm-server 并保持运行。"
+
+msgid "Model file"
+msgstr "模型文件"
+
+msgid "Absolute path of a .rkllm model on this device. The model is loaded once at start-up; restart the service after changing it."
+msgstr "设备上 .rkllm 模型的绝对路径。模型只在启动时加载一次，修改后需要重启服务。"
+
+msgid "HTTP port"
+msgstr "HTTP 端口"
+
+msgid "Context size"
+msgstr "上下文长度"
+
+msgid "Maximum context length baked into the model. Larger values cost memory."
+msgstr "模型内置的最大上下文长度，数值越大占用内存越多。"
+
+msgid "Max tokens per reply"
+msgstr "单次最大生成"
+
+msgid "Access key file"
+msgstr "访问口令文件"
+
+msgid "Optional. When the file exists and is not empty, clients must send it as a Bearer token. The key is read from the file at start-up, so it never shows up in ps."
+msgstr "可选。文件存在且非空时，客户端必须带 Bearer 口令。口令由服务启动时从文件读取，不会出现在 ps 里。"
+
+msgid "Inference engine"
+msgstr "推理引擎"
+
+msgid "Rockchip RKNPU (RK3576, 2 cores, 6 TOPS) - all matmuls run on the NPU, not on the CPU"
+msgstr "瑞芯微 RKNPU（RK3576 双核，6 TOPS）——所有矩阵运算都在 NPU 上执行，不走 CPU"
+
+msgid "Measured speed"
+msgstr "实测速度"
+
+msgid "about 3.2 tokens/s for the Qwen2.5-3B w4a16 model, limited by the 32-bit DDR bandwidth (1.87 GB of weights are read for every token at ~6.8 GB/s), not by NPU compute"
+msgstr "Qwen2.5-3B w4a16 模型约 3.2 tokens/s，瓶颈是 32 位 DDR 带宽（每生成一个字都要读 1.87GB 权重，实测带宽约 6.8GB/s），不是 NPU 算力"
+
+msgid "Temperature"
+msgstr "温度"
+
+msgid "Sampling temperature. Lower is more deterministic."
+msgstr "采样温度，越低越稳定。"
+
+msgid "Top-p"
+msgstr "Top-p 采样"
+
+msgid "Top-k"
+msgstr "Top-k 采样"
+
+msgid "1 means greedy decoding (fastest, most literal)."
+msgstr "填 1 表示贪心解码（最快、最忠实）。"
+
+msgid "Repeat penalty"
+msgstr "重复惩罚"
+
+msgid "Last request"
+msgstr "最近一次请求"
+
+msgid "no request yet"
+msgstr "暂无请求"
+
+msgid "Restart service"
+msgstr "重启服务"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Restart now? The model is reloaded and the API is unavailable for about 20 seconds."
+msgstr "现在重启？模型会重新加载，接口约 20 秒不可用。"
+
+msgid "Default upper bound for one reply, used by the web page and as the fallback for API clients. 1024 tokens is about 1400 Chinese characters and takes roughly 5 minutes at 3.2 tokens/s, so keep it moderate unless you really need long answers."
+msgstr "单次回答的默认上限，页面和 API 客户端都会用。1024 token 约 1400 汉字，按 3.2 tok/s 需要约 5 分钟，除非确实要长文，否则别调太大。"
+
+msgid "Model conversion"
+msgstr "模型转换"
+
+msgid "How to convert a model into .rkllm"
+msgstr "如何把模型转成 .rkllm"
+
+msgid "Thinking mode"
+msgstr "思考模式"
+
+msgid "Qwen3 and newer models first write a long reasoning block before answering. It doubles the tokens (and doubles the wait at ~3 tokens/s) with little gain for plain chat, so leave it off unless you need the reasoning trace."
+msgstr "Qwen3 及更新的模型会先写一大段推理再回答，token 翻倍（3 tok/s 下等待也翻倍），普通聊天收益不大。除非需要看推理过程，否则保持关闭。"
+
+msgid "Model download / upload"
+msgstr "模型下载 / 上传"
+
+msgid "Model download"
+msgstr "模型下载"
+
+msgid "Upload local model"
+msgstr "上传本地模型"
+
+msgid "Voice settings"
+msgstr "语音设置"
+
+msgid "Assistant page"
+msgstr "助手页面"
