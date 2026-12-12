@@ -442,11 +442,9 @@ o.cfgvalue = function()
         .. "没装任何模型时，转文字/会议记录会提示先下载。模型存放在 /opt/rkllm/asr/models，卸载即回收空间。")
 end
 
--- ===== 本地上传模型包（离线/网络差时用） =====
--- 用 luci 自带的 cgi-io（/cgi-bin/cgi-upload）收文件，避免在 C 里写 multipart 解析。
-local token = (luci.dispatcher and luci.dispatcher.context and luci.dispatcher.context.authsession) or ""
-if type(token) ~= "string" then token = "" end
-
+-- ===== 本地上传模型包（离线/网络差时用）======
+-- 不依赖 cgi-io：直接 POST 原始文件到 rkllm_agent 的 stream 接口，
+-- 服务端按 64KB 块流式写到 /tmp/rkllm_agent/uploads/tts_up.tbz。
 s = m:section(NamedSection, "main", "rkllm", translate("本地上传模型包"))
 s.anonymous = false
 s.addremove = false
@@ -454,15 +452,37 @@ s.addremove = false
 o = s:option(DummyValue, "_upform", translate("上传"))
 o.rawhtml = true
 o.cfgvalue = function()
-    return string.format([[
-<form method="post" enctype="multipart/form-data" style="margin:0"
-      action="/cgi-bin/cgi-upload?sessionid=%s&filename=/tmp/tts_up.tbz">
-  <input type="file" name="file" accept=".bz2,.gz,.tar,.xz" style="max-width:320px">
-  <button type="submit" class="cbi-button cbi-button-apply">上传到设备</button>
-</form>
-<div style="color:#888;font-size:12px;margin-top:6px">
-上传后文件在 <code>/tmp/tts_up.tbz</code>，再点下面的「解包安装」。
-</div>]], token)
+    return [[
+<input type="file" id="ttsfile" accept=".bz2,.gz,.tar,.xz" style="max-width:320px">
+<button type="button" class="cbi-button cbi-button-apply" id="ttsup">上传到设备</button>
+<div id="ttsupmsg" style="color:#888;font-size:12px;margin-top:6px">
+上传后文件在 <code>/tmp/rkllm_agent/uploads/tts_up.tbz</code>，再点下面的「解包安装」。
+</div>
+<script>
+(function(){
+  var f=document.getElementById('ttsfile'), b=document.getElementById('ttsup'),
+      msg=document.getElementById('ttsupmsg');
+  if(!f||!b) return;
+  b.onclick=function(){
+    var file=f.files&&f.files[0];
+    if(!file){ msg.textContent='先选择模型包'; return; }
+    var x=new XMLHttpRequest();
+    x.open('POST','/cgi-bin/rkllm_agent?upload=1&raw=1&stream=1&name=tts_up.tbz');
+    msg.textContent='上传中… 0%';
+    x.upload.onprogress=function(e){
+      if(e.lengthComputable) msg.textContent='上传中… '+Math.round(e.loaded*100/e.total)+'%';
+    };
+    x.onload=function(){
+      var j=null; try{j=JSON.parse(x.responseText);}catch(e){}
+      if(x.status!==200||!j||!j.ok){ msg.textContent='上传失败: '+((j&&j.error)||('HTTP '+x.status)); return; }
+      msg.innerHTML='已上传到 <code>/tmp/rkllm_agent/uploads/tts_up.tbz</code>，现在点「解包安装」。';
+    };
+    x.onerror=function(){ msg.textContent='上传失败（网络中断）'; };
+    x.send(file);
+  };
+})();
+</script>
+]]
 end
 
 o = s:option(ListValue, "_uptgt", translate("解包到哪个模型"))
@@ -478,17 +498,21 @@ b.inputstyle = "apply"
 function b.write()
     local tgt = up_tgt or "zh-en"
     local dir = "/opt/tts-rk3566/" .. tgt
-    local f = io.open("/tmp/tts_up.tbz", "r")
+    local upath = "/tmp/rkllm_agent/uploads/tts_up.tbz"
+    local tf = io.open(upath, "r")
+    if tf then tf:close() else upath = "/tmp/tts_up.tbz" end
+    local f = io.open(upath, "r")
     if not f then
-        m.message = translate("没有找到上传的包：/tmp/tts_up.tbz")
+        m.message = translate("没有找到上传的包：/tmp/rkllm_agent/uploads/tts_up.tbz")
         return
     end
     f:close()
+    local q = "'" .. upath .. "'"
     os.execute("mkdir -p '" .. dir .. "' && rm -rf /tmp/tts_up_x && mkdir -p /tmp/tts_up_x && " ..
-        "(bunzip2 -c /tmp/tts_up.tbz | tar xf - -C /tmp/tts_up_x " ..
-        "|| gunzip -c /tmp/tts_up.tbz | tar xf - -C /tmp/tts_up_x " ..
-        "|| xz -dc /tmp/tts_up.tbz | tar xf - -C /tmp/tts_up_x " ..
-        "|| tar xf /tmp/tts_up.tbz -C /tmp/tts_up_x) && " ..
+        "(bunzip2 -c " .. q .. " | tar xf - -C /tmp/tts_up_x " ..
+        "|| gunzip -c " .. q .. " | tar xf - -C /tmp/tts_up_x " ..
+        "|| xz -dc " .. q .. " | tar xf - -C /tmp/tts_up_x " ..
+        "|| tar xf " .. q .. " -C /tmp/tts_up_x) && " ..
         "(cp -r /tmp/tts_up_x/*/* '" .. dir .. "/' 2>/dev/null || cp -r /tmp/tts_up_x/* '" .. dir .. "/')")
     m.message = translate("已解包到") .. " " .. dir .. translate("。刷新本页看「已安装」")
 end

@@ -213,7 +213,7 @@ s.addremove = false
 o = s:option(DummyValue, "_modelmgr", translate("Model download / upload"))
 o.rawhtml = true
 o.cfgvalue = function()
-	return [=[
+	local html = [=[
 <style>
 #rkmm{border:1px solid #d6d6d6;border-radius:8px;padding:10px 12px;margin:4px 0;background:#fafafa;max-width:760px}
 #rkmm .rk-h{font-weight:600;margin:2px 0 6px}
@@ -269,6 +269,47 @@ o.cfgvalue = function()
  }
  document.getElementById('rkmm-up').onclick=function(ev){ if(ev) ev.preventDefault();
   var f=file.files&&file.files[0]; if(!f){msg.textContent='先选择模型文件';return;}
+  /* 4GB 模型：按 64MB 一段 POST 到 stream 接口，服务端按 offset 追加写
+     /opt/rkllm/models。uhttpd 单请求约 120MB 上限，所以不能一次发 4GB，
+     但 64 段远少于原来 512KB/4KB 的几千次请求。 */
+  var CH=64*1024*1024, off=0, name=f.name;
+  msg.textContent='上传中… 0%'; bar.style.width='0%';
+  function nextChunk(attempt){
+    if(off>=f.size){
+      msg.textContent='上传完成，正在设为当前模型…'; bar.style.width='100%';
+      api('/cgi-bin/rkllm_agent?model_adopt=1&name='+encodeURIComponent(name)+'&_='+Date.now())
+        .then(function(x){msg.textContent=x&&x.ok?'已启用，服务重启中':((x&&x.error)||'启用失败');load();})
+        .catch(function(){msg.textContent='上传完成，但启用失败';});
+      return;
+    }
+    var blob=f.slice(off,Math.min(off+CH,f.size));
+    var xhr=new XMLHttpRequest();
+    xhr.open('POST','/cgi-bin/rkllm_agent?upload=1&raw=1&model=1&stream=1&offset='+off+'&name='+encodeURIComponent(name));
+    xhr.upload.onprogress=function(e){
+      if(e.lengthComputable){
+        var done=off+e.loaded, p=Math.round(done*100/f.size);
+        bar.style.width=p+'%';
+        msg.textContent='上传中… '+p+'% ('+fmt(done)+' / '+fmt(f.size)+')';
+      }
+    };
+    xhr.onload=function(){
+      var j=null; try{j=JSON.parse(xhr.responseText);}catch(e){}
+      /* uhttpd 2021 偶发在 CGI 启动竞争时回 413（同样是随机 1MB/64MB），
+         不是分片大小问题；同一 offset 重试，最多 5 次，绝不缩到 4KB。 */
+      if(xhr.status===413){
+        if(attempt<5){ msg.textContent='服务端忙，重试第 '+(attempt+1)+' 次…'; setTimeout(function(){nextChunk(attempt+1);},400); return; }
+        if(CH>16*1024*1024){ CH=Math.floor(CH/2); nextChunk(0); return; }
+        msg.textContent='上传失败: HTTP 413（多次重试仍拒绝）'; return;
+      }
+      if(xhr.status!==200 || !j || !j.ok){
+        msg.textContent='上传失败: '+((j&&j.error)||('HTTP '+xhr.status)); return;
+      }
+      off += blob.size; nextChunk(0);
+    };
+    xhr.onerror=function(){ msg.textContent='上传失败（网络中断）'; };
+    xhr.send(blob);
+  }
+  nextChunk(0); return;
   var off=0,chunk=512*1024,name=f.name;
   msg.textContent='上传中…'; bar.style.width='0%';
   function next(){
@@ -296,6 +337,7 @@ o.cfgvalue = function()
 })();
 </script>
 ]=]
+	return html
 end
 
 function m.on_after_commit(self)

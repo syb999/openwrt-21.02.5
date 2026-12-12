@@ -467,10 +467,10 @@
 /* 环境 + LaTeX 公式（客户端渲染，不依赖外部库/CDN） */
 .tex{font-family:"Latin Modern Math","Cambria Math","Times New Roman",serif;
   font-style:italic;white-space:nowrap}
-.tex .frc{display:inline-flex;flex-direction:column;vertical-align:middle;
+.tex .frc,.texblk .frc{display:inline-flex;flex-direction:column;vertical-align:middle;
   text-align:center;font-size:.85em;line-height:1.08;margin:0 .15em}
-.tex .frc .num{border-bottom:1px solid currentColor;padding:0 4px}
-.tex .frc .den{padding:0 4px}
+.tex .frc .num,.texblk .frc .num{border-bottom:1px solid currentColor;padding:0 4px}
+.tex .frc .den,.texblk .frc .den{padding:0 4px}
 .tex .sqrt{white-space:nowrap}
 .tex .sqrt .rad{border-top:1px solid currentColor;padding:0 3px;margin-left:-1px}
 .texblk{text-align:center;margin:12px 0;font-size:calc(16px * var(--fs));
@@ -656,7 +656,7 @@
     </div>
   </main>
 
-  <div class="hint">本地推理 · NPU<span id="ver"> · v3.1.83</span></div>
+  <div class="hint">本地推理 · NPU<span id="ver"> · v3.1.89</span></div>
 
   <div class="envpanel" id="envpanel">
     <h4>底层运行时</h4>
@@ -766,8 +766,11 @@
       .replace(/\\sqrt\s*\{([^{}]*)\}/g, function(m, inner){
         return /^[\w\u0370-\u03ff]$/.test(inner) ? "√" + inner : "√(" + inner + ")";
       })
-      .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)")
+      .replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)")
       .replace(/\\[a-zA-Z]+/g, "")
+      /* 非公式路径也要清 left( / right) 和 \%：插件卡片经常走 demathLight */
+      .replace(/\b(?:left|right)\s*([()\[\]])/g, "$1")
+      .replace(/\\%/g, "%").replace(/\\&/g, "&")
       .replace(/[{}]/g, "")
       .replace(/\^\{?-\}?/g, "⁻").replace(/\^\{?\+\}?/g, "⁺")
       .replace(/_\{?(\d+)\}?/g, function(m, d){ return toSub(d); });

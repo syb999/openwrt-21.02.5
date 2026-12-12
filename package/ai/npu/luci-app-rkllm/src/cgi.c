@@ -898,6 +898,7 @@ static int g_noocr = 0;      /* ?upload=1&noocr=1：图片只存不 OCR */
 static int g_noasr = 0;      /* ?upload=1&noasr=1：音频只存不转写（会议记录走后台任务） */
 static int g_raw = 0;        /* ?upload=1&raw=1：大文件分片，请求体就是原始字节 */
 static int g_model_upload = 0;  /* ?upload=1&raw=1&model=1：直接写到 /opt/rkllm/models */
+static int g_stream = 0;        /* ?stream=1：一次 POST 直接流式落盘（大模型 4GB 用） */
 static long g_off = 0;       /* 分片写入偏移 */
 
 /* 音频时长（秒），ffprobe 读不到就返回 0 */
@@ -989,6 +990,56 @@ static void do_raw_upload(const char *body, size_t len, const char *name) {
     jesc(ep, sizeof(ep), path);
     jesc(en, sizeof(en), base);
     out_json("{\"ok\":1,\"name\":\"%s\",\"path\":\"%s\",\"size\":%ld,\"chunk\":%ld}", en, ep, total, (long)len);
+}
+
+/* 4GB 模型：不能先 malloc(CONTENT_LENGTH) 再读（内存直接爆），
+ * 也不能靠几千个分片请求。这里直接把 CGI stdin 以 64KB 块写到目标文件，
+ * 浏览器只发一次 POST；uhttpd 的 stdin 是流式的，不需要缓存整个 body。 */
+static void do_stream_upload(const char *name) {
+    if (!name || !name[0]) { out_json("{\"ok\":0,\"error\":\"缺少文件名\"}"); return; }
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    if (!base[0] || strstr(base, "..")) { out_json("{\"ok\":0,\"error\":\"文件名不合法\"}"); return; }
+    for (const char *q = base; *q; q++) {
+        if (!(isalnum((unsigned char)*q) || *q == '.' || *q == '_' || *q == '-' || *q == ' '
+              || (unsigned char)*q >= 0x80)) {
+            out_json("{\"ok\":0,\"error\":\"文件名含有不支持的字符\"}"); return;
+        }
+    }
+    char updir[512], path[768];
+    if (g_model_upload) snprintf(updir, sizeof(updir), "/opt/rkllm/models");
+    else snprintf(updir, sizeof(updir), "%s/uploads", WORK_DIR);
+    mkdir_p(updir);
+    snprintf(path, sizeof(path), "%s/%s", updir, base);
+
+    /* 第四代上传：浏览器按 64MB 一段 POST 到同一个文件。
+       uhttpd 单请求上限约 120MB，所以不能一次 4GB；按 64MB 加 offset 追加，
+       系统调用会直接落到 /opt，不会在 /tmp 或内存里堆整个模型。 */
+    int append = (g_off > 0);
+    int fd = open(path, O_WRONLY | O_CREAT | (append ? 0 : O_TRUNC), 0644);
+    if (fd < 0) { out_json("{\"ok\":0,\"error\":\"写文件失败\",\"errno\":%d}", errno); return; }
+    if (append && lseek(fd, g_off, SEEK_SET) == (off_t)-1) {
+        close(fd); out_json("{\"ok\":0,\"error\":\"定位偏移失败\"}"); return;
+    }
+    char buf[65536];
+    long long total = 0;
+    ssize_t n;
+    while ((n = read(0, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(fd, buf + off, (size_t)(n - off));
+            if (w <= 0) { close(fd); unlink(path); out_json("{\"ok\":0,\"error\":\"写入不完整\"}"); return; }
+            off += w;
+        }
+        total += n;
+    }
+    if (n < 0) { close(fd); unlink(path); out_json("{\"ok\":0,\"error\":\"读取请求体失败\"}"); return; }
+    fsync(fd); close(fd);
+    char ep[1200], en[512];
+    jesc(ep, sizeof(ep), path);
+    jesc(en, sizeof(en), base);
+    out_json("{\"ok\":1,\"name\":\"%s\",\"path\":\"%s\",\"size\":%lld,\"chunk\":%lld,\"offset\":%lld,\"stream\":1}",
+             en, ep, (long long)g_off + total, total, (long long)g_off);
 }
 
 static void do_upload(const char *body) {
@@ -1740,6 +1791,7 @@ int main(void) {
         else if (!strcmp(t, "noasr")) g_noasr = (v && v[0] == '1');
         else if (!strcmp(t, "raw")) g_raw = (v && v[0] == '1');
         else if (!strcmp(t, "model")) g_model_upload = (v && v[0] == '1');
+        else if (!strcmp(t, "stream")) g_stream = (v && v[0] == '1');
         else if (!strcmp(t, "offset")) g_off = atol(v);
         else if (!strcmp(t, "status")) pstat = v;
         else if (!strcmp(t, "auto")) pauto = v;
@@ -1754,6 +1806,7 @@ int main(void) {
      * 4KB 读缓冲会先填满并直接回 413，表现为大文件“分片过大”。
      * 这里解析完 query 立刻读 body，再处理其它路由。 */
     if (!strcasecmp(method, "POST") && pupload && !strcmp(pupload, "1")) {
+        if (g_stream) { do_stream_upload(pname); return 0; }
         size_t blen = 0;
         char *body = read_body(&blen);
         if (!body) { out_json("{\"ok\":0,\"error\":\"请求体为空或过大\"}"); return 0; }
@@ -1897,7 +1950,8 @@ int main(void) {
         char *body = read_body(&blen);
         if (!body) { out_json("{\"ok\":0,\"error\":\"请求体为空或过大\"}"); return 0; }
         if (pupload && !strcmp(pupload, "1")) {
-            if (g_raw) do_raw_upload(body, blen, pname);
+            if (g_stream) do_stream_upload(pname);
+            else if (g_raw) do_raw_upload(body, blen, pname);
             else do_upload(body);
         }
         else do_task(body);
