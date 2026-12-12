@@ -91,15 +91,23 @@ def api(path, data=None, extra_params=None, timeout=30):
 
 
 def quota():
+    """查积分；登录失效（ret != 0）要明确报错，不能返回 balance=0 冒充。"""
     r = api("/commerce/v1/benefits/user_credit")
-    s = json.dumps(r, ensure_ascii=False)
-    bal = None
-    for key in ("gift_amount", "gift_credit", "total_credit", "balance", "credit"):
-        m = re.search(r'"%s"\s*:\s*(\d+)' % key, s)
-        if m:
-            bal = int(m.group(1))
-            break
-    return {"ok": True, "balance": bal, "raw": s[:300]}
+    if str(r.get("ret")) != "0":
+        return {"ok": False, "error": r.get("errmsg") or ("ret=" + str(r.get("ret"))),
+                "balance": None}
+    resp = r.get("response")
+    if isinstance(resp, str):
+        try:
+            resp = json.loads(resp)
+        except Exception:
+            resp = {}
+    credit = (resp or {}).get("credit") or {}
+    gift = int(credit.get("gift_credit") or 0)
+    vip = int(credit.get("vip_credit") or 0)
+    buy = int(credit.get("purchase_credit") or 0)
+    return {"ok": True, "balance": gift + vip + buy,
+            "gift": gift, "vip": vip, "purchase": buy}
 
 
 def build_draft(model_key, prompt, ratio, duration_ms, ref_uri=None):

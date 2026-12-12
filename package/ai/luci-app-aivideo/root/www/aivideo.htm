@@ -43,7 +43,7 @@ h2{margin:6px 0 12px;font-size:20px}
 
 <div id="cfgPanel" style="display:none;border:1px solid #c6d3e6;border-radius:8px;padding:12px 14px;margin:10px 0;background:#f7faff">
   <div class="row">
-    <label>本地模型后端</label>
+    <label title="rkllm 和 llama.cpp 都是 OpenAI 兼容接口，自动模式按端口探测">本地模型后端</label>
     <select id="f_backend">
       <option value="auto">自动（rkllm 8095 → llama.cpp 8090）</option>
       <option value="rkllm">只用 rkllm (8095)</option>
@@ -55,7 +55,7 @@ h2{margin:6px 0 12px;font-size:20px}
   </div>
   <div class="row">
     <label>Key 文件</label><input type="text" id="f_key_file" style="width:200px" placeholder="本机 key 文件路径，留空=不鉴权">
-    <label>分镜 tokens</label><input type="text" id="f_max_tokens" style="width:70px">
+    <label title="单次生成上限；4B 作者模型约 2 tokens/秒，越大越慢">分镜 tokens</label><input type="text" id="f_max_tokens" style="width:70px">
     <label>默认模型</label>
     <select id="f_video_model">
       <option value="3.0-fast">3.0 Fast</option>
@@ -69,13 +69,15 @@ h2{margin:6px 0 12px;font-size:20px}
     <select id="f_video_duration"><option>5</option><option>10</option></select>
   </div>
   <div class="row">
-    <label>即梦 sessionid</label>
-    <input type="password" id="f_sid" style="width:280px" placeholder="只写不读；保存在本机 /etc/aivideo/sessionid">
+    <label>默认账号 sessionid（可选）</label>
+    <input type="password" id="f_sid" style="width:280px" placeholder="只写不读；多账号请在下面第 4 段添加，这里只作兜底">
     <button class="cbi-button" id="btnSess">保存登录态</button>
     <span id="sessHint" style="font-size:12px;color:#888"></span>
   </div>
   <div class="row">
-    <label>产物保留</label><input type="text" id="f_keep_count" style="width:60px"> 个 /
+    <label title="换账号前等待，带 ±20% 抖动，防风控">切号间隔</label><input type="text" id="f_acct_gap" style="width:60px"> 秒
+    <label title="同账号连续出片之间的停顿">镜头间隔</label><input type="text" id="f_task_gap" style="width:60px"> 秒
+    <label title="每次队列跑完自动清理：只留最新 N 个 / N 天内">产物保留</label><input type="text" id="f_keep_count" style="width:60px"> 个 /
     <input type="text" id="f_keep_days" style="width:60px"> 天
     <button class="cbi-button" id="btnClean">立即清理</button>
     <span id="cleanHint" style="font-size:12px;color:#888"></span>
@@ -85,6 +87,16 @@ h2{margin:6px 0 12px;font-size:20px}
     <button class="cbi-button" id="btnClose">关闭</button>
     <span id="cfgHint" style="font-size:12px;color:#888"></span>
   </div>
+  <div style="font-size:12px;color:#777;line-height:1.85;margin-top:6px;border-top:1px dashed #cfd8e3;padding-top:8px">
+    <b>参数说明</b><br>
+    · <b>本地模型后端</b>：rkllm / llama.cpp 都是 OpenAI 兼容接口，默认自动探测（8095 → 8090）。<br>
+    · <b>分镜 tokens</b>：单次生成上限，4B 模型约 2 tokens/秒，320 约 1~2 分钟；越大越慢。<br>
+    · <b>默认账号 sessionid</b>：仅单账号兜底；多账号去第 4 段或 LuCI「账号」页添加。<br>
+    · <b>切号间隔 / 镜头间隔</b>：换账号前等 N 秒、同账号连续出片间隔 N 秒（带 ±20% 抖动，防风控）。<br>
+    · <b>产物保留</b>：每次跑完自动清理，只留最新 N 个 / N 天内；参考图另算。<br>
+    · <b>模型 / 画幅 / 时长</b>：这里的默认值可被分镜里的 @ratio、@duration 逐镜头覆盖。
+  </div>
+
 </div>
 
 <h3 style="font-size:14px;margin:14px 0 4px">1. 一句想法 → 分镜（本机模型）</h3>
@@ -140,6 +152,35 @@ h2{margin:6px 0 12px;font-size:20px}
   <button class="cbi-button" id="btnRefresh">刷新产物</button>
   <span id="hint" style="color:#888;font-size:12px"></span>
 </div>
+
+<h3 style="font-size:14px;margin:14px 0 4px">4. 账号（多账号轮换：余额够的里面挑最久没用的）</h3>
+<div class="row">
+  <input type="text" id="acctName" style="width:120px" placeholder="备注名（可空）">
+  <input type="password" id="acctSid" style="width:260px" placeholder="粘贴 sessionid（只写不读）">
+  <button class="cbi-button" id="btnAcctAdd">添加账号</button>
+  <button class="cbi-button" id="btnAcctReload">刷新</button>
+  <span id="acctHint" style="font-size:12px;color:#888"></span>
+</div>
+<div style="font-size:12px;color:#777;margin:2px 0 6px">
+  每个镜头自动挑「余额够、最久没用过」的账号；换号前按设置里的间隔先等一会儿。sessionid 只写入本机文件，页面不回显。
+</div>
+<div id="acctList" style="font-size:12.5px;color:#444;margin:4px 0 8px"></div>
+
+<h3 style="font-size:14px;margin:14px 0 4px">5. 小说 → 分镜（本机模型，按段严格限字）</h3>
+<div class="row">
+  <input type="text" id="nvName" style="width:150px" placeholder="小说名">
+  <input type="file" id="nvFile" accept=".txt,text/plain">
+  <label title="按自然段切块，每块不超过这个字数；4B 建议 300~800">每次送模型</label><input type="text" id="nvChunk" style="width:60px"> 字
+  <label title="每块正文要求出几个镜头">每段出</label><input type="text" id="nvSpc" style="width:50px"> 镜
+  <label title="达到上限就停在 partial，可随时继续转换">总上限</label><input type="text" id="nvMax" style="width:60px"> 镜
+  <button class="cbi-button cbi-button-action" id="btnNvGo">保存并转换</button>
+  <span id="nvHint" style="font-size:12px;color:#888"></span>
+</div>
+<textarea id="nvText" style="min-height:110px" placeholder="粘贴小说正文，或右上选择 .txt 文件"></textarea>
+<div style="font-size:12px;color:#777;margin:2px 0 6px">
+  按自然段切块，每次只送一块正文给本地模型（上限见「每次送模型」）；断点可续；总时长按 镜头数 × 5 秒 估算。
+</div>
+<div id="nvList" style="font-size:12.5px;color:#444;margin:6px 0 8px"></div>
 
 <h3 style="font-size:14px;margin:14px 0 4px">运行日志</h3>
 <pre id="log">（未开始）</pre>
@@ -228,6 +269,8 @@ h2{margin:6px 0 12px;font-size:20px}
     $('f_video_duration').value=String(CFG.video_duration||5);
     $('f_keep_count').value=String(CFG.keep_count||20);
     $('f_keep_days').value=String(CFG.keep_days||14);
+    $('f_acct_gap').value=String(CFG.acct_gap||600);
+    $('f_task_gap').value=String(CFG.task_gap||30);
     $('f_sid').value='';
   };
   $('btnClose').onclick=function(){ $('cfgPanel').style.display='none' };
@@ -239,7 +282,8 @@ h2{margin:6px 0 12px;font-size:20px}
       llm_model:$('f_llm_model').value, llm_key_file:$('f_key_file').value,
       llm_max_tokens:$('f_max_tokens').value, video_model:$('f_video_model').value,
       video_ratio:$('f_video_ratio').value, video_duration:$('f_video_duration').value,
-      video_keep_count:$('f_keep_count').value, video_keep_days:$('f_keep_days').value
+      video_keep_count:$('f_keep_count').value, video_keep_days:$('f_keep_days').value,
+      video_acct_gap:$('f_acct_gap').value, video_task_gap:$('f_task_gap').value
     }).then(function(r){
       if(!r.ok){ $('cfgHint').textContent='失败: '+(r.error||JSON.stringify(r)); return }
       $('cfgHint').textContent='已保存';
@@ -341,8 +385,9 @@ h2{margin:6px 0 12px;font-size:20px}
     if(!j && jobs.length) j=jobs[0];
     if(!j){ box.textContent='（队列空）'; return }
     var lines=[];
-    lines.push('队列 '+j.id+'  状态 '+j.state+'  '+j.i+'/'+j.total+(j.ref?('  参考图 '+j.ref+'/'+j.ref_mode):''));
-    if(j.error) lines.push('错误: '+j.error);
+    var SM={pending:'排队中',running:'执行中',waiting:'等待积分（明天自动续跑）',done:'已完成',error:'失败'};
+    lines.push('系列 '+j.id+'  '+(SM[j.state]||j.state)+'  今日进度 '+j.i+'/'+j.total+(j.ref?('  参考图 '+j.ref+'/'+j.ref_mode):''));
+    if(j.error) lines.push('说明: '+j.error+(j.cost_needed?('（恢复后每镜头约需 '+j.cost_needed+' 积分）'):''));
     (j.results||[]).forEach(function(r){
       var o=null; try{ o=JSON.parse(r.raw) }catch(e){}
       if(r.ok){
@@ -352,8 +397,11 @@ h2{margin:6px 0 12px;font-size:20px}
       }
     });
     if(j.state==='running') lines.push('  …进行中');
+    if(j.state==='waiting') lines.push('  余额不足，已挂起；守护进程每 5 分钟查一次，积分恢复后自动继续');
+    if(j.note) lines.push('  节奏: '+j.note);
+    if(j.waits && j.waits.length) lines.push('  已累计等待 '+j.waits.reduce(function(a,b){return a+b},0)+' 秒（防风控）');
     box.textContent=lines.join('\n'); box.scrollTop=box.scrollHeight;
-    if(j.state!=='running' && j.state!=='pending'){
+    if(j.state!=='running' && j.state!=='pending' && j.state!=='waiting'){
       clearInterval(QT); QT=null; $('btnGo').disabled=false; $('hint').textContent='队列完成';
       quota(); loadOuts();
     }
@@ -408,7 +456,112 @@ h2{margin:6px 0 12px;font-size:20px}
     }).catch(function(e){ $('outs').textContent='读取产物失败: '+e.message });
   }
 
+  function loadAccts(){
+    getJSON(cgi('op=acct')).then(function(r){
+      var box=$('acctList'); box.textContent='';
+      var list=(r.accounts||[]);
+      if(!list.length){ box.textContent='还没有多账号，出片会用「设置」里的默认 sessionid'; return }
+      list.forEach(function(a){
+        var row=document.createElement('div');
+        row.className='row'; row.style.margin='2px 0';
+        var s1=document.createElement('span');
+        s1.textContent=(a.name||a.id)+'  '+(a.balance>=0?('余额 '+a.balance):'失效');
+        var b1=document.createElement('button'); b1.className='cbi-button'; b1.textContent='测试';
+        var b2=document.createElement('button'); b2.className='cbi-button'; b2.textContent='删除';
+        b1.onclick=function(){
+          postJSON(cgi('op=acct'),{action:'test',id:a.id}).then(function(t){
+            s1.textContent=(a.name||a.id)+'  '+(t.ok?('余额 '+t.balance):'失效');
+          }).catch(function(){ s1.textContent=(a.name||a.id)+'  测试失败' });
+        };
+        b2.onclick=function(){
+          if(!confirm('删除账号 '+(a.name||a.id)+' ?')) return;
+          postJSON(cgi('op=acct'),{action:'del',id:a.id}).then(loadAccts);
+        };
+        row.appendChild(s1); row.appendChild(b1); row.appendChild(b2);
+        box.appendChild(row);
+      });
+    }).catch(function(e){ $('acctList').textContent='账号读取失败: '+e.message });
+  }
+  $('btnAcctReload').onclick=loadAccts;
+  $('btnAcctAdd').onclick=function(){
+    var sid=$('acctSid').value.trim();
+    if(!sid){ $('acctHint').textContent='先粘贴 sessionid'; return }
+    $('acctHint').textContent='添加并校验中…';
+    postJSON(cgi('op=acct'),{action:'add',sessionid:sid,name:$('acctName').value.trim()}).then(function(r){
+      $('acctSid').value='';
+      if(!r.ok){ $('acctHint').textContent='失败: '+(r.error||JSON.stringify(r)); return }
+      $('acctHint').textContent='已添加，余额 '+(r.balance>=0?r.balance:'读取失败');
+      loadAccts(); loadNovels();
+  $('nvChunk').value=CFG.novel_chunk||800; $('nvSpc').value=CFG.novel_spc||8; $('nvMax').value=CFG.novel_max||400;
+    }).catch(function(e){ $('acctHint').textContent='失败: '+e.message });
+  };
+
+  function fmtDur(sec){
+    if(sec<60) return sec+' 秒';
+    var h=Math.floor(sec/3600), m=Math.round((sec%3600)/60);
+    return (h?h+' 小时 ':'')+m+' 分（'+sec+' 秒）';
+  }
+  function loadNovels(){
+    getJSON(cgi('op=novel&action=list')).then(function(r){
+      var box=$('nvList'); box.textContent='';
+      var list=(r.novels||[]);
+      if(!list.length){ box.textContent='还没有小说'; return }
+      window._nvs={};
+      list.forEach(function(n){
+        window._nvs[n.id]=n;
+        var row=document.createElement('div'); row.className='row'; row.style.margin='3px 0';
+        var st={idle:'未开始',queued:'排队',running:'转换中',done:'完成',partial:'部分完成',error:'出错'}[n.state]||n.state;
+        var spd=Math.max(1,Math.floor((CFG.daily_credits||60)/Math.max(1,CFG.cost_unit||10)));
+        var shots=n.shots||0;
+        var info=document.createElement('span');
+        info.textContent=(n.name||n.id)+'｜'+n.chars+'字｜'+st+
+          '｜'+shots+' 镜 ≈ '+fmtDur(shots*5)+'｜约需 '+Math.ceil(shots/spd)+' 天额度'+
+          (n.total_chunks?('｜段 '+(n.next_chunk||0)+'/'+n.total_chunks):'')+
+          (n.error?('｜'+n.error):'');
+        var b1=document.createElement('button'); b1.className='cbi-button'; b1.textContent='继续转换';
+        b1.onclick=function(){ getJSON(cgi('op=novel&action=conv&id='+n.id)).then(function(){ loadNovels() }) };
+        var b2=document.createElement('button'); b2.className='cbi-button'; b2.textContent='载入脚本';
+        b2.onclick=function(){
+          getJSON(cgi('op=novel&action=get&id='+n.id)).then(function(t){
+            if(!t.ok){ $('nvHint').textContent=t.error||'没有脚本'; return }
+            $('script').value=t.script.trim();
+            $('nvHint').textContent='已载入 '+shots+' 个镜头，预计总长 '+fmtDur(shots*5);
+            window.scrollTo(0,0);
+          });
+        };
+        var b3=document.createElement('button'); b3.className='cbi-button'; b3.textContent='删除';
+        b3.onclick=function(){ if(!confirm('删除该小说及已生成脚本?')) return;
+          getJSON(cgi('op=novel&action=del&id='+n.id)).then(loadNovels) };
+        row.appendChild(info); row.appendChild(b1); row.appendChild(b2); row.appendChild(b3);
+        box.appendChild(row);
+      });
+      if(list.some(function(n){return n.state==='running'||n.state==='queued'})){
+        clearTimeout(window._nvT); window._nvT=setTimeout(loadNovels, 5000);
+      }
+    }).catch(function(e){ $('nvList').textContent='读取小说失败: '+e.message });
+  }
+  $('nvFile').onchange=function(){
+    var f=this.files[0]; if(!f) return;
+    var rd=new FileReader();
+    rd.onload=function(){ $('nvText').value=rd.result; $('nvHint').textContent='已读入 '+f.name+'（'+rd.result.length+' 字）' };
+    rd.readAsText(f,'utf-8');
+  };
+  $('btnNvGo').onclick=function(){
+    var t=$('nvText').value.trim();
+    if(t.length<20){ $('nvHint').textContent='正文太短'; return }
+    $('nvHint').textContent='保存中…';
+    postJSON(cgi('op=novel&action=save'),{name:$('nvName').value.trim(),text:t,
+      chunk_chars:$('nvChunk').value,shots_per_chunk:$('nvSpc').value,max_shots:$('nvMax').value})
+      .then(function(r){
+        if(!r.ok){ $('nvHint').textContent='保存失败: '+(r.error||''); return }
+        $('nvHint').textContent='已保存 '+r.chars+' 字，开始转换…';
+        return getJSON(cgi('op=novel&action=conv&id='+r.id)).then(function(){ $('nvText').value=''; loadNovels() });
+      }).catch(function(e){ $('nvHint').textContent='失败: '+e.message });
+  };
+
   $('btnRefresh').onclick=function(){ loadOuts(); quota() };
+  loadAccts(); loadNovels();
+  $('nvChunk').value=CFG.novel_chunk||800; $('nvSpc').value=CFG.novel_spc||8; $('nvMax').value=CFG.novel_max||400;
   loadCfg().then(loadOuts).catch(function(e){ $('pSess').textContent='配置读取失败: '+e.message });
 })();
 </script>

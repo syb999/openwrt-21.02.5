@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-aivideo
-PKG_VERSION:=0.6.4
+PKG_VERSION:=0.11.2
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=local
@@ -22,6 +22,7 @@ mkdir -p /www/aivideo_out /www/aivideo_refs 2>/dev/null
 chmod 755 /www/aivideo_out /www/aivideo_refs 2>/dev/null
 mkdir -p /etc/aivideo 2>/dev/null
 chmod 700 /etc/aivideo 2>/dev/null
+[ -x /etc/init.d/aivideo ] && { /etc/init.d/aivideo enable; /etc/init.d/aivideo restart; } 2>/dev/null
 exit 0
 endef
 

@@ -70,3 +70,39 @@ CGI 不校验 session，设置也做在页面内（`op=set` 写 uci，`op=sess` 
 - 产物文件名只允许 `[0-9A-Za-z._\u4e00-\u9fa5-]`，只渲染 `.mp4`
 - 设置字段逐项白名单（backend/端口/tokens/模型/画幅/时长），非法直接拒绝且只写显式提交的字段
 - 免登录页带 CSP：`default-src 'self'`、`media-src 'self'`（成片同源）、`base-uri/form-action` 关闭
+
+## 系列模式（每天免费积分刷新后自动续跑）
+
+- 分镜脚本入队后由后台守护 `/usr/lib/aivideo/runner.sh`（procd 服务 `aivideo`）照看
+- 每个镜头跑之前先查一次余额（走 `gen.py quota`，免费）；余额不够就不提交，
+  作业状态置 `waiting`（页面显示「等待积分（明天自动续跑）」），**不扣也不报错**
+- 守护每 20 秒扫一次队列、每 5 分钟查一次余额；积分恢复（次日 0 点后赠送）时
+  自动把 `waiting` 改回 `pending` 继续跑，直到整条系列做完
+- 上游返回 `1006 积分不足` 也会被识别成 `waiting`，不会当成硬失败
+- 单镜头成本按 `video.cost_unit`（默认 10）算，10 秒翻倍；估算只用于"够不够跑一条"的前置判断，
+  真实扣除以上游为准
+- 状态：`pending` 排队 / `running` 执行中 / `waiting` 等待积分 / `done` 完成 / `error` 失败
+- 关掉页面、重启路由器都不影响（队列落在 `/etc/aivideo/queue/`，服务开机自启）
+
+## 多账号与节奏控制（防风控）
+
+- 账号存在 `/etc/aivideo/accounts/<id>.sess`（600）+ `<id>.json`（记 last_used / last_balance），不进 uci、不进 ipk
+- 每个镜头跑之前查所有账号余额，在「够本镜头」的账号里挑**最久没用过**的，自然轮换
+- `video.acct_gap`（默认 600 秒）：换到另一个账号前的等待
+- `video.task_gap`（默认 30 秒）：同账号连续出片之间的停顿
+- 两者都带 ±20% 随机抖动（`jit_sleep`），不是死板整点
+- 等待记录写进作业 JSON 的 `waits[]` 和 `note`，页面会显示「已累计等待 N 秒（防风控）」
+- 余额不够 → `waiting`；`runner.sh` 每 5 分钟查一次，任一账号积分恢复就自动续跑
+- `gen.py quota` 现在把 `ret != 0`（例如 1015 登录失效）报成 `ok:false`，不会再把死号当 0 余额账号用
+
+## 小说 → 分镜（本机模型）
+
+- 页面第 5 段：粘贴正文或选 `.txt`（浏览器本地读入，不上传服务器），填小说名/每段字数/每段镜头数/总镜头上限
+- 落盘：`/etc/aivideo/novels/<id>.txt`（600）、`<id>.json`（进度）、`<id>.script`（生成结果）
+- `/usr/lib/aivideo/novel.py` 按段落切块，**每次只送一个 chunk**（上限 `chunk_chars`，默认 800 字），
+  `max_tokens` 取 `min(llm.max_tokens, max(120, 每段镜头数*90))` —— 输入输出两头都卡死
+- 系统提示带 3 镜头示例，要求 `# 镜头N 标题 / @ratio / @duration / 描述`；解析出的镜头数不足时自动重试一次
+- 断点续跑：进度写 `next_chunk`，设备重启/中断后点「继续转换」从断点接上
+- 编号跨段连续（`norm(shots, prev_shots)`），标题为空或只有「镜头N」时用描述前 6 字兜底
+- 时长预估：镜头数 × 5 秒；天数预估 = ceil(镜头数 / floor(daily_credits / cost_unit))
+- 生成好点「载入脚本」直接进第 3 段的分镜框，再点「本机出片」入队，就是全自动链路

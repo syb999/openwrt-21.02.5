@@ -1,0 +1,76 @@
+<%+header%>
+<h2 name="content"><%:Accounts (Jimeng)%></h2>
+
+<div class="cbi-section">
+	<p style="color:#666;font-size:12.5px;line-height:1.7">
+		<%:Each account is a Jimeng sessionid. The queue picks, for every shot, an account that has enough credits and has been idle the longest, so free daily credits of several accounts are used in turn.%>
+		<br/>
+		<%:Stored at /etc/aivideo/accounts/<id>.sess (0600), never in uci or in the package.%>
+	</p>
+
+	<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0">
+		<input type="text" id="aName" placeholder="<%:Remark (optional)%>" style="width:140px;padding:5px 8px;border:1px solid #c6d3e6;border-radius:6px"/>
+		<input type="password" id="aSid" placeholder="<%:Paste sessionid%>" style="width:300px;padding:5px 8px;border:1px solid #c6d3e6;border-radius:6px"/>
+		<button class="cbi-button cbi-button-action" id="aAdd"><%:Add account%></button>
+		<button class="cbi-button" id="aReload"><%:Refresh%></button>
+		<span id="aHint" style="font-size:12px;color:#888"></span>
+	</div>
+
+	<div id="aList" style="font-size:13px;color:#333"></div>
+</div>
+
+<script type="text/javascript">
+(function(){
+	var $=function(i){return document.getElementById(i)};
+	function api(qs, body){
+		var opt = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {cache:'no-store'};
+		return fetch('/cgi-bin/aivideo?'+qs, opt).then(function(r){
+			return r.text().then(function(t){ try{ return JSON.parse(t) }catch(e){ throw new Error(t.slice(0,120)) } });
+		});
+	}
+	function render(list){
+		var box=$('aList'); box.textContent='';
+		if(!list.length){ box.textContent='<%:No account yet. Generation will fall back to the single sessionid saved earlier.%>'; return }
+		list.forEach(function(a){
+			var row=document.createElement('div');
+			row.style.cssText='display:flex;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid #eee';
+			var nm=document.createElement('span');
+			nm.textContent=(a.name||a.id)+'　'+(a.balance>=0?('credits '+a.balance):'FAILED');
+			nm.style.color = a.balance>=0 ? '#333' : '#a11';
+			nm.style.minWidth='260px';
+			var t=document.createElement('button'); t.className='cbi-button'; t.textContent='<%:Test%>';
+			t.onclick=function(){
+				api('op=acct',{action:'test',id:a.id}).then(function(r){
+					nm.textContent=(a.name||a.id)+'　'+(r.ok?('credits '+r.balance):'FAILED');
+					nm.style.color = r.ok ? '#333' : '#a11';
+				}).catch(function(e){ nm.textContent=(a.name||a.id)+'　'+e.message });
+			};
+			var d=document.createElement('button'); d.className='cbi-button'; d.textContent='<%:Delete%>';
+			d.onclick=function(){
+				if(!confirm('<%:Delete this account?%>')) return;
+				api('op=acct',{action:'del',id:a.id}).then(load);
+			};
+			row.appendChild(nm); row.appendChild(t); row.appendChild(d);
+			box.appendChild(row);
+		});
+	}
+	function load(){
+		api('op=acct').then(function(r){ render(r.accounts||[]) })
+			.catch(function(e){ $('aList').textContent='<%:Failed to read accounts:%> '+e.message });
+	}
+	$('aReload').onclick=load;
+	$('aAdd').onclick=function(){
+		var sid=$('aSid').value.trim();
+		if(!sid){ $('aHint').textContent='<%:Paste the sessionid first%>'; return }
+		$('aHint').textContent='<%:Checking...%>';
+		api('op=acct',{action:'add',sessionid:sid,name:$('aName').value.trim()}).then(function(r){
+			$('aSid').value='';
+			if(!r.ok){ $('aHint').textContent='<%:Failed:%> '+(r.error||JSON.stringify(r)); return }
+			$('aHint').textContent='<%:Added, credits%> '+(r.balance>=0?r.balance:'?');
+			load();
+		}).catch(function(e){ $('aHint').textContent='<%:Failed:%> '+e.message });
+	};
+	load();
+})();
+</script>
+<%+footer%>

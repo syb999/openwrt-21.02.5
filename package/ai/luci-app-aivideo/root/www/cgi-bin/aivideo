@@ -17,6 +17,9 @@ JOBDIR=/tmp/aivideo
 OUTDIR=/www/aivideo_out
 REFDIR=/www/aivideo_refs
 QDIR=/etc/aivideo/queue
+ACCDIR=/etc/aivideo/accounts
+NDIR=/etc/aivideo/novels
+NOVEL=/usr/lib/aivideo/novel.py
 QLOCK=/tmp/aivideo/.qworker.lock
 SESS=/etc/aivideo/sessionid
 GEN=/usr/lib/aivideo/gen.py
@@ -39,6 +42,14 @@ KEEP_N=$(uci_get_opt video.keep_count); [ -n "$KEEP_N" ] || KEEP_N=20
 KEEP_D=$(uci_get_opt video.keep_days); [ -n "$KEEP_D" ] || KEEP_D=14
 REF_N=$(uci_get_opt video.ref_keep); [ -n "$REF_N" ] || REF_N=10
 DRY=$(uci_get_opt video.dryrun); [ "$DRY" = "1" ] && DRYARG=--dry-run || DRYARG=
+COST=$(uci_get_opt video.cost_unit); [ -n "$COST" ] || COST=10
+ACCT_GAP=$(uci_get_opt video.acct_gap); [ -n "$ACCT_GAP" ] || ACCT_GAP=600
+TASK_GAP=$(uci_get_opt video.task_gap); [ -n "$TASK_GAP" ] || TASK_GAP=30
+LASTACC=/etc/aivideo/last_acct
+NCH=$(uci_get_opt novel.chunk_chars); [ -n "$NCH" ] || NCH=800
+NSPC=$(uci_get_opt novel.shots_per_chunk); [ -n "$NSPC" ] || NSPC=8
+NMX=$(uci_get_opt novel.max_shots); [ -n "$NMX" ] || NMX=400
+DAILY=$(uci_get_opt video.daily_credits); [ -n "$DAILY" ] || DAILY=60
 
 json_head() { printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'; }
 qget() { echo "$QUERY_STRING" | tr '&' '\n' | sed -n "s/^$1=//p" | head -1 | sed 's/+/ /g'; }
@@ -143,6 +154,48 @@ spawn_job() {
 	( /bin/sh -c "$1" >/dev/null 2>&1 & )
 }
 
+q_balance() {
+	b=$(AIVIDEO_SESS="$SESS" $TO25 python3 "$GEN" quota 2>/dev/null | jq -r '.balance // empty' 2>/dev/null)
+	[ -n "$b" ] && echo "$b" || echo ""
+}
+
+# ---------------- 多账号 ----------------
+acct_ids() { ls -1 "$ACCDIR"/*.json 2>/dev/null | sed 's#.*/##; s#\.json$##'; }
+acct_sess() { echo "$ACCDIR/$1.sess"; }
+acct_get() { jq -r --arg k "$2" '.[$k] // empty' "$ACCDIR/$1.json" 2>/dev/null; }
+acct_quota() { AIVIDEO_SESS="$(acct_sess "$1")" $TO25 python3 "$GEN" quota 2>/dev/null | jq -r '.balance // empty' 2>/dev/null; }
+
+# 选账号：余额够用且最久没被用过（轮换），都没有返回空
+acct_best() {
+	need="$1"; best=""; best_t=9999999999
+	for aid in $(acct_ids); do
+		[ -s "$(acct_sess "$aid")" ] || continue
+		b=$(acct_quota "$aid"); [ -n "$b" ] || continue
+		jq --argjson b "$b" '.last_balance=$b' "$ACCDIR/$aid.json" > "$ACCDIR/$aid.tmp" 2>/dev/null \
+			&& mv "$ACCDIR/$aid.tmp" "$ACCDIR/$aid.json"
+		[ "$b" -ge "$need" ] || continue
+		lu=$(acct_get "$aid" last_used); [ -n "$lu" ] || lu=0
+		if [ "$lu" -lt "$best_t" ]; then best="$aid"; best_t="$lu"; fi
+	done
+	echo "$best"
+}
+
+acct_touch() {
+	aid="$1"; [ -n "$aid" ] || return 0
+	[ -f "$ACCDIR/$aid.json" ] || return 0
+	jq '.last_used=now|.last_used=floor' "$ACCDIR/$aid.json" > "$ACCDIR/$aid.tmp" 2>/dev/null \
+		&& mv "$ACCDIR/$aid.tmp" "$ACCDIR/$aid.json"
+}
+
+# 带 ±20% 抖动的睡眠，避免固定节奏
+jit_sleep() {
+	base="$1"
+	[ "$base" -gt 0 ] 2>/dev/null || return 0
+	jit=$((base / 5)); [ "$jit" -gt 0 ] || jit=1
+	r=$((RANDOM % (jit * 2 + 1)))
+	sleep $((base - jit + r))
+}
+
 newid() { ID="$(date +%s)$$"; printf '%s' "$ID" | tr -cd '0-9a-z'; }
 
 case "$(qget op)" in
@@ -154,11 +207,11 @@ cfg)
 		--arg up "$USED_PORT" --arg um "$USED_MODEL" --arg un "$USED_NAME" \
 		--arg kf "$KEYFILE" --argjson mt "$LLM_TOK" \
 		--arg vm "$VMODEL" --arg vr "$VRATIO" --argjson vd "$VDUR" --argjson se "$llm_sess" \
-		--argjson kn "$KEEP_N" --argjson kd "$KEEP_D" --arg dry "${DRY:-0}" \
+		--argjson kn "$KEEP_N" --argjson kd "$KEEP_D" --arg dry "${DRY:-0}" --argjson cost "$COST" --argjson ag "$ACCT_GAP" --argjson tg "$TASK_GAP" --argjson nch "$NCH" --argjson nspc "$NSPC" --argjson nmx "$NMX" --argjson daily "$DAILY" \
 		'{llm_host:$lh,llm_port:$lp,llm_backend:$lb,used_port:$up,used_model:$um,used_name:$un,
 		  llm_key_file:$kf,llm_max_tokens:$mt,
 		  video_model:$vm,video_ratio:$vr,video_duration:$vd,session_ok:$se,
-		  keep_count:$kn,keep_days:$kd,dryrun:$dry,
+		  keep_count:$kn,keep_days:$kd,dryrun:$dry,cost_unit:$cost,acct_gap:$ag,task_gap:$tg,novel_chunk:$nch,novel_spc:$nspc,novel_max:$nmx,daily_credits:$daily,
 		  out_dir:"/aivideo_out"}'
 	;;
 test)
@@ -185,6 +238,8 @@ set)
 	[ -n "$(v video_keep_count)" ] && ! echo "$(v video_keep_count)" | grep -Eq '^[0-9]{1,3}$' && bad="$bad keep_count"
 	[ -n "$(v video_keep_days)" ] && ! echo "$(v video_keep_days)" | grep -Eq '^[0-9]{1,3}$' && bad="$bad keep_days"
 	[ -n "$(v video_ref_keep)" ] && ! echo "$(v video_ref_keep)" | grep -Eq '^[0-9]{1,3}$' && bad="$bad ref_keep"
+	[ -n "$(v video_acct_gap)" ] && ! echo "$(v video_acct_gap)" | grep -Eq '^[0-9]{1,5}$' && bad="$bad acct_gap"
+	[ -n "$(v video_task_gap)" ] && ! echo "$(v video_task_gap)" | grep -Eq '^[0-9]{1,5}$' && bad="$bad task_gap"
 	if [ -n "$bad" ]; then
 		json_head
 		printf '{"ok":0,"error":"字段不合法:%s"}' "$bad"
@@ -202,6 +257,11 @@ set)
 	setopt video_keep_count aivideo.video.keep_count
 	setopt video_keep_days aivideo.video.keep_days
 	setopt video_ref_keep aivideo.video.ref_keep
+	setopt video_acct_gap aivideo.video.acct_gap
+	setopt video_task_gap aivideo.video.task_gap
+	setopt novel_chunk aivideo.novel.chunk_chars
+	setopt novel_spc aivideo.novel.shots_per_chunk
+	setopt novel_max aivideo.novel.max_shots
 	uci commit "$CONF"
 	json_head
 	printf '{"ok":1}'
@@ -339,7 +399,7 @@ qadd)
 		ref:(.ref // ""), ref_mode:(.ref_mode // "first"),
 		tasks:(.tasks | map({prompt:(.prompt|tostring), ratio:(.ratio // "16:9"),
 		                     dur:(.dur // 5), name:(.name // "")})),
-		total:(.tasks|length), results:[], error:""
+		total:(.tasks|length), results:[], error:"", waits:[], note:""
 	}' > "$(q_file "$ID")"
 	q_spawn
 	json_head
@@ -370,6 +430,7 @@ qworker)
 		done
 		[ -n "$JOB" ] || break
 		jq '.state="running"' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+		WROTE_WAIT=0
 		JID=$(jq -r .id "$JOB"); TOT=$(jq -r .total "$JOB")
 		MODEL=$(jq -r .model "$JOB"); REF=$(jq -r .ref "$JOB"); RMODE=$(jq -r .ref_mode "$JOB")
 		REFS=""; [ -n "$REF" ] && [ -f "$REFDIR/$REF" ] && { REFS="--ref $REFDIR/$REF --ref-mode $RMODE"; }
@@ -385,16 +446,59 @@ qworker)
 			N=$(printf '%s' "$N" | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-60)
 			OUT="$OUTDIR/$N.mp4"
 			DRY=$(uci_get_opt video.dryrun); [ "$DRY" = "1" ] && DRYARG=--dry-run || DRYARG=''
-			RES=$(AIVIDEO_SESS="$SESS" $TO900 python3 "$GEN" gen --prompt "$Q" --ratio "$R" --duration "$D" --model "$MODEL" --out "$OUT" $REFS $DRYARG 2>&1 | tail -1)
+			NEED=$COST
+			[ "$D" -ge 10 ] 2>/dev/null && NEED=$((COST * 2))
+			# 任务间隔（同一账号连续跑也要喘口气）
+			if [ $i -gt 0 ] || [ "$TASK_DONE" = "1" ]; then
+				jit_sleep "$TASK_GAP"
+			fi
+			AID=""; USE_SESS="$SESS"; BAL=""
+			if [ -z "$DRYARG" ]; then
+				AID=$(acct_best "$NEED")
+				if [ -n "$AID" ]; then
+					USE_SESS=$(acct_sess "$AID")
+					BAL=$(acct_get "$AID" last_balance)
+				else
+					BAL=$(q_balance)
+				fi
+				if [ -z "$BAL" ] || [ "$BAL" -lt "$NEED" ]; then
+					jq --arg e "没有可用账号或余额不足（本镜头需 $NEED），等积分刷新" --argjson c "$NEED" \
+						'.state="waiting" | .error=$e | .cost_needed=$c' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+					WROTE_WAIT=1
+					break
+				fi
+			fi
+			if [ -n "$AID" ]; then
+				PREV=""; [ -f "$LASTACC" ] && PREV=$(cat "$LASTACC" 2>/dev/null)
+				if [ -n "$PREV" ] && [ "$PREV" != "$AID" ]; then
+					jq --argjson s "$ACCT_GAP" '.waits += [$s] | .note=("切换账号，先等 "+($s|tostring)+" 秒")' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+					jit_sleep "$ACCT_GAP"
+				fi
+				printf '%s' "$AID" > "$LASTACC"
+			fi
+			RES=$(AIVIDEO_SESS="$USE_SESS" $TO900 python3 "$GEN" gen --prompt "$Q" --ratio "$R" --duration "$D" --model "$MODEL" --out "$OUT" $REFS $DRYARG 2>&1 | tail -1)
+			case "$RES" in
+			*1006*)
+				jq --arg e "上游报积分不足（账号 ${AID:-默认}），等下次刷新" --argjson c "$NEED" \
+					'.state="waiting" | .error=$e | .cost_needed=$c' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+				WROTE_WAIT=1
+				break ;;
+			esac
+			[ -n "$AID" ] && acct_touch "$AID"
 			case "$RES" in
 			*'"ok": 1'*|*'"ok":1'*)
 				OK=1 ;;
 			*) OK=0 ;;
 			esac
-			jq --argjson i "$i" --arg res "$RES" --argjson ok "$OK" \
-				'.results += [{i:$i, ok:($ok==1), raw:$res}] | .i=($i+1)' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
+			TASK_DONE=1
+			jq --argjson i "$i" --arg res "$RES" --argjson ok "$OK" --arg aid "${AID:-}" \
+				'.results += [{i:$i, ok:($ok==1), raw:$res, acct:$aid}] | .i=($i+1)' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
 			i=$((i + 1))
 		done
+		if [ "$WROTE_WAIT" = "1" ]; then
+			WROTE_WAIT=0
+			continue
+		fi
 		fails=$(jq -r '[.results[] | select(.ok==false)] | length' "$JOB")
 		if [ "$fails" -eq 0 ]; then
 			jq '.state="done"' "$JOB" > "$JOB.tmp" && mv "$JOB.tmp" "$JOB"
@@ -414,6 +518,109 @@ aclean)
 	after=$(ls -1 "$OUTDIR" 2>/dev/null | wc -l)
 	printf '{"ok":1,"before":%s,"after":%s,"keep_count":%s,"keep_days":%s}' \
 		"$before" "$after" "$KEEP_N" "$KEEP_D"
+	;;
+acct)
+	B=$(cat); ACT=$(echo "$B" | jq -r '.action // "list"' 2>/dev/null)
+	case "$ACT" in
+	add)
+		SID=$(echo "$B" | jq -r '.sessionid // ""')
+		NM=$(echo "$B" | jq -r '.name // ""' | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-24)
+		echo "$SID" | grep -Eq '^[A-Za-z0-9_%-]{16,128}$' || { json_head; echo '{"ok":0,"error":"sessionid 格式不对"}'; exit 0; }
+		mkdir -p "$ACCDIR"; chmod 700 /etc/aivideo "$ACCDIR" 2>/dev/null
+		AID="a$(date +%s)$$"; AID=$(printf '%s' "$AID" | tr -cd '0-9a-z')
+		umask 077; printf '%s' "$SID" > "$(acct_sess "$AID")"; chmod 600 "$(acct_sess "$AID")"
+		[ -n "$NM" ] || NM="acct-${AID#a}"
+		jq -n --arg id "$AID" --arg n "$NM" \
+			'{id:$id,name:$n,created:now|floor,last_used:0,last_balance:-1}' > "$ACCDIR/$AID.json"
+		BAL=$(acct_quota "$AID"); [ -n "$BAL" ] || BAL=-1
+		jq --argjson b "$BAL" '.last_balance=$b' "$ACCDIR/$AID.json" > "$ACCDIR/$AID.tmp" && mv "$ACCDIR/$AID.tmp" "$ACCDIR/$AID.json"
+		json_head
+		printf '{"ok":1,"id":"%s","name":"%s","balance":%s}' "$AID" "$NM" "$BAL"
+		;;
+	del)
+		AID=$(echo "$B" | jq -r '.id // ""' | tr -cd '0-9a-z')
+		[ -n "$AID" ] && rm -f "$ACCDIR/$AID.json" "$(acct_sess "$AID")"
+		json_head; printf '{"ok":1}'
+		;;
+	test)
+		AID=$(echo "$B" | jq -r '.id // ""' | tr -cd '0-9a-z')
+		BAL=$(acct_quota "$AID"); [ -n "$BAL" ] || BAL=-1
+		json_head; printf '{"ok":%s,"balance":%s}' "$([ "$BAL" -ge 0 ] && echo 1 || echo 0)" "$BAL"
+		;;
+	*)
+		json_head
+		first=1; echo -n '{"accounts":['
+		for aid in $(acct_ids); do
+			[ $first -eq 1 ] || echo -n ','
+			first=0
+			b=$(acct_quota "$aid"); [ -n "$b" ] || b=-1
+			jq -c --argjson b "$b" '. + {balance:$b}' "$ACCDIR/$aid.json"
+		done
+		echo ']}'
+		;;
+	esac
+	;;
+novel)
+	ACT=$(qget action)
+	[ -n "$ACT" ] || ACT=save
+	mkdir -p "$NDIR"; chmod 700 /etc/aivideo "$NDIR" 2>/dev/null
+	case "$ACT" in
+	save)
+		B=$(cat)
+		NAME=$(echo "$B" | jq -r '.name // ""' | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-40)
+		CH=$(echo "$B" | jq -r '.chunk_chars // 800'); echo "$CH" | grep -Eq '^[0-9]{2,4}$' || CH=800
+		SPC=$(echo "$B" | jq -r '.shots_per_chunk // 8'); echo "$SPC" | grep -Eq '^[0-9]{1,2}$' || SPC=8
+		MX=$(echo "$B" | jq -r '.max_shots // 400'); echo "$MX" | grep -Eq '^[0-9]{1,4}$' || MX=400
+		NID="n$(date +%s)$$"; NID=$(printf '%s' "$NID" | tr -cd '0-9a-z')
+		echo "$B" | jq -r '.text // ""' > "$NDIR/$NID.txt"
+		CHARS=$(wc -m < "$NDIR/$NID.txt" | tr -d ' ')
+		[ "$CHARS" -gt 10 ] || { rm -f "$NDIR/$NID.txt"; json_head; echo '{"ok":0,"error":"正文太短"}'; exit 0; }
+		[ "$CHARS" -le 2000000 ] || { rm -f "$NDIR/$NID.txt"; json_head; echo '{"ok":0,"error":"正文太大（>200万字）"}'; exit 0; }
+		chmod 600 "$NDIR/$NID.txt"
+		[ -n "$NAME" ] || NAME="novel-${NID#n}"
+		jq -n --arg id "$NID" --arg n "$NAME" --argjson c "$CHARS" --argjson ch "$CH" \
+			--argjson spc "$SPC" --argjson mx "$MX" \
+			'{id:$id,name:$n,chars:$c,chunk_chars:$ch,shots_per_chunk:$spc,max_shots:$mx,
+			  state:"idle",next_chunk:0,total_chunks:0,shots:0,created:now|floor}' > "$NDIR/$NID.json"
+		json_head
+		printf '{"ok":1,"id":"%s","name":"%s","chars":%s}' "$NID" "$NAME" "$CHARS"
+		;;
+	conv)
+		NID=$(qget id); NID=$(printf '%s' "$NID" | tr -cd '0-9a-z')
+		[ -f "$NDIR/$NID.json" ] || { json_head; echo '{"ok":0,"error":"小说不存在"}'; exit 0; }
+		jq '.state="queued"|.error=""' "$NDIR/$NID.json" > "$NDIR/$NID.tmp" && mv "$NDIR/$NID.tmp" "$NDIR/$NID.json"
+		spawn_job "QUERY_STRING=\"op=novelworker&id=$NID\" \"$0\""
+		json_head; printf '{"ok":1,"id":"%s","state":"queued"}' "$NID"
+		;;
+	get)
+		NID=$(qget id); NID=$(printf '%s' "$NID" | tr -cd '0-9a-z')
+		[ -f "$NDIR/$NID.script" ] || { json_head; echo '{"ok":0,"error":"还没有生成的脚本"}'; exit 0; }
+		json_head
+		jq -Rs --arg id "$NID" '{ok:1,id:$id,script:.}' < "$NDIR/$NID.script"
+		;;
+	del)
+		NID=$(qget id); NID=$(printf '%s' "$NID" | tr -cd '0-9a-z')
+		rm -f "$NDIR/$NID".txt "$NDIR/$NID".json "$NDIR/$NID".script "$NDIR/$NID".tmp
+		json_head; printf '{"ok":1}'
+		;;
+	*)
+		json_head
+		first=1; echo -n '{"novels":['
+		for f in $(ls -1t "$NDIR"/*.json 2>/dev/null); do
+			[ -f "$f" ] || continue
+			[ $first -eq 1 ] || echo -n ','
+			first=0
+			jq -c . "$f"
+		done
+		echo ']}'
+		;;
+	esac
+	;;
+novelworker)
+	NID=$(qget id); NID=$(printf '%s' "$NID" | tr -cd '0-9a-z')
+	[ -f "$NDIR/$NID.json" ] || exit 1
+	$TO900 python3 "$NOVEL" --id "$NID" > /tmp/aivideo/novel-$NID.log 2>&1
+	exit 0
 	;;
 outs)
 	json_head
