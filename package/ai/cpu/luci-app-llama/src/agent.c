@@ -1001,6 +1001,8 @@ static int g_pure_chat_task = 0;
 static char g_offered[OFFERED_MAX][24];
 static int  g_offered_n = 0;
 static int  g_offered_all = 0;
+static int  g_block_math = 0;   /* 百分比/分数应用题：不让 math 接管 */
+static int  g_block_table = 0;  /* 没有表格语境：不让 table 接管 */
 static int plug_offered(const char *nm) {
     if (g_offered_all) return 1;
     for (int i = 0; i < g_offered_n; i++)
@@ -1307,6 +1309,34 @@ static int route_plugins(const char *task, int *idx, int maxn) {
             if (meet && !musicy) continue;
         }
 
+        /* 百分比/分数类应用题不是 math 插件能模板解的题型。模型拿到
+         * math 后会瞎拼 system/eqs，最后报“缺少 eqs/需要两个方程”。
+         * 没有明确“解方程/解方程组/计算”时，把 math 从候选里去掉，交给
+         * 模型直接作答；明确数学题仍保留 math。 */
+        if (!strcmp(ROUTES[i].plugin, "math")) {
+            int wordy = strstr(task, "多少页") || strstr(task, "全书")
+                     || strstr(task, "还剩") || strstr(task, "剩下")
+                     || strstr(task, "第一天") || strstr(task, "第二天")
+                     || strstr(task, "百分") || strstr(task, "比例")
+                     || strstr(task, "每天") || strstr(task, "几天");
+            int explicit_math = strstr(task, "解方程") || strstr(task, "方程组")
+                     || strstr(task, "计算") || strstr(task, "求值")
+                     || strstr(task, "质因数") || strstr(task, "阶乘")
+                     || strstr(task, "面积") || strstr(task, "体积");
+            if (wordy && !explicit_math) continue;
+        }
+        if (!strcmp(ROUTES[i].plugin, "table")) {
+            int wordy = strstr(task, "多少页") || strstr(task, "全书")
+                     || strstr(task, "还剩") || strstr(task, "剩下")
+                     || strstr(task, "第一天") || strstr(task, "第二天")
+                     || strstr(task, "百分") || strstr(task, "比例")
+                     || strstr(task, "每天") || strstr(task, "几天");
+            int tabctx = strstr(task, "表格") || strstr(task, "表里") || strstr(task, "csv")
+                     || strstr(task, "CSV") || strstr(task, "xlsx") || strstr(task, "excel")
+                     || strstr(task, ".csv") || strstr(task, "/tmp/");
+            if (wordy && !tabctx) continue;
+        }
+
         char keys[2048];
         snprintf(keys, sizeof(keys), "%s", ROUTES[i].keys);
         char *save = NULL;
@@ -1375,16 +1405,50 @@ static char *tools_prompt(const char *task) {
         fflush(stderr);      /* 重定向到文件时 stderr 可能被缓冲，调试信息会丢 */
     }
 
+    /* 应用题里的“多少页/还剩”不是表格排序，也不该让 math 去拼 eqs。
+     * 没有表格/文件语境时，把 table 从候选里去掉；没有明确数学动作时，
+     * 把 math 从候选里去掉，模型直接作答，避免“没认出列/缺少 eqs”。 */
+    g_block_math = 0; g_block_table = 0;
+    if (task && task[0]) {
+        int wordy = strstr(task, "多少页") || strstr(task, "全书")
+                 || strstr(task, "还剩") || strstr(task, "剩下")
+                 || strstr(task, "第一天") || strstr(task, "第二天")
+                 || strstr(task, "百分") || strstr(task, "比例")
+                 || strstr(task, "每天") || strstr(task, "几天");
+        int tabctx = strstr(task, "表格") || strstr(task, "表里") || strstr(task, "csv")
+                 || strstr(task, "CSV") || strstr(task, "xlsx") || strstr(task, "excel")
+                 || strstr(task, ".csv") || strstr(task, "/tmp/");
+        int explicit_math = strstr(task, "解方程") || strstr(task, "方程组")
+                 || strstr(task, "计算") || strstr(task, "求值")
+                 || strstr(task, "质因数") || strstr(task, "阶乘")
+                 || strstr(task, "面积") || strstr(task, "体积");
+        if (wordy && !explicit_math) g_block_math = 1;
+        if (wordy && !tabctx) g_block_table = 1;
+    }
+
     /* 记下本轮给的插件名（主 prompt 的 op 表/示例只列这些） */
     g_offered_n = 0;
-    g_offered_all = (nsel == 0);
-    for (int i = 0; i < nsel && g_offered_n < OFFERED_MAX; i++)
-        snprintf(g_offered[g_offered_n++], sizeof(g_offered[0]), "%s", g_plug[idx[i]]->name);
+    g_offered_all = (nsel == 0 && !g_block_math && !g_block_table);
+    if (nsel == 0) {
+        for (int i = 0; i < g_n && g_offered_n < OFFERED_MAX; i++) {
+            if (g_block_math && !strcmp(g_plug[i]->name, "math")) continue;
+            if (g_block_table && !strcmp(g_plug[i]->name, "table")) continue;
+            snprintf(g_offered[g_offered_n++], sizeof(g_offered[0]), "%s", g_plug[i]->name);
+        }
+    } else {
+        for (int i = 0; i < nsel && g_offered_n < OFFERED_MAX; i++) {
+            if (g_block_math && !strcmp(g_plug[idx[i]]->name, "math")) continue;
+            if (g_block_table && !strcmp(g_plug[idx[i]]->name, "table")) continue;
+            snprintf(g_offered[g_offered_n++], sizeof(g_offered[0]), "%s", g_plug[idx[i]]->name);
+        }
+    }
 
     if (nsel > 0) {
         off += (size_t)snprintf(s + off, SMALL - off, "可用工具：\n");
         for (int i = 0; i < nsel && off < SMALL - 400; i++) {
             plugin_desc_t *p = g_plug[idx[i]];
+            if (g_block_math && !strcmp(p->name, "math")) continue;
+            if (g_block_table && !strcmp(p->name, "table")) continue;
             char dshort[256];
             snprintf(dshort, sizeof(dshort), "%s", p->description ? p->description : "");
             utf8_cut(dshort, 80);
@@ -1394,6 +1458,8 @@ static char *tools_prompt(const char *task) {
         /* 没识别出领域：全列。宁可多带，别让模型手里没工具。 */
         off += (size_t)snprintf(s + off, SMALL - off, "可用工具：\n");
         for (int i = 0; i < g_n && off < SMALL - 400; i++) {
+            if (g_block_math && !strcmp(g_plug[i]->name, "math")) continue;
+            if (g_block_table && !strcmp(g_plug[i]->name, "table")) continue;
             /* 只给名字 + 描述开头。参数示例（params）动辄几百字，10 个插件加起来
              * 能把 system prompt 撑到 4KB —— RK3566 上 3B 一步要多跑两三百秒。 */
             char dshort[256];
@@ -1861,7 +1927,8 @@ static int try_math_direct(const char *task) {
         "工程", "合作", "合做", "相遇", "追及", "环形跑道", "火车", "过桥",
         "鸡兔", "多少次", "平均值", "平均数", "中位数", "方差", "标准差",
         "质因数", "阶乘", "排列", "组合", "斐波那契", "百分", "比例",
-        "面积", "周长", "体积", "浓度", "利润", "打折", NULL
+        "面积", "周长", "体积", "浓度", "利润", "打折",
+        "全书", "还剩", "多少页", NULL
     };
     int hit = 0;
     for (int i = 0; K[i]; i++)
@@ -2677,6 +2744,24 @@ static int bottom_n(const char *t) {
 
 static int try_table_direct(const char *task) {
     if (!task || !task[0] || task[0] == '{') return 0;
+
+    /* 应用题里的“前 15 页 / 还剩 10 页”会被 top_n 误判成表格排序。
+     * 没有明确的表格/文件语境时，不要进 table 插件，否则它报
+     * “没认出要按哪一列排”，把数学题整个接管。 */
+    int tab_hint = strstr(task, "表格") || strstr(task, "表里") || strstr(task, "这个表")
+                || strstr(task, "这张表") || strstr(task, "该表") || strstr(task, "表中")
+                || strstr(task, "csv") || strstr(task, "CSV")
+                || strstr(task, "xlsx") || strstr(task, "excel") || strstr(task, "Excel");
+    int data_hint = strstr(task, "/tmp/") || strstr(task, "/opt/")
+                 || strstr(task, ".csv") || strstr(task, ".tsv")
+                 || strstr(task, "列名") || strstr(task, "字段") || strstr(task, "表头");
+    int math_words = strstr(task, "多少页") || strstr(task, "全书") || strstr(task, "剩余")
+                  || strstr(task, "剩下") || strstr(task, "还剩") || strstr(task, "第一天") || strstr(task, "第二天")
+                  || strstr(task, "每天") || strstr(task, "几天") || strstr(task, "分数")
+                  || strstr(task, "百分之") || strstr(task, "百分")
+                  || strstr(task, "比例") || strstr(task, "平均");
+    if (math_words && !tab_hint && !data_hint) return 0;
+
     int n = top_n(task);
     int asc = 0;
     /* top/bottom 路径必须认到列才算表格任务：任务里写着列名（"播放量 top10"）
@@ -3772,6 +3857,15 @@ int main(int argc, char **argv) {
 
         plugin_desc_t *p = find_plugin(tool);
 
+        /* prompt 里已经排除了，但小模型仍可能凭记忆写出 math/table。
+           应用题没有明确数学动作或表格语境时，直接跳过，别让它报错。 */
+        if (p && ((g_block_math && !strcmp(p->name, "math"))
+               || (g_block_table && !strcmp(p->name, "table")))) {
+            printf("  ! 该任务是应用题，跳过插件 %s\n", p->name);
+            free(content);
+            continue;
+        }
+
         /* 模型选错插件：op 其实属于别的插件。
          * 典型：让 sys 执行 logread / iwinfo / uci_get —— 这些是 owrt 的 op。
          * 框架本来就有 op→插件 的映射表（直连时用），这里复用它纠正，
@@ -3823,7 +3917,8 @@ int main(int argc, char **argv) {
          * 纯方程题不受影响：模板匹配不上会回落到 solve。 */
         char extra[2100] = {0};
         if ((!strcmp(p->name, "math") || !strcmp(tool, "math"))
-            && !strstr(content, "\"task\"") && task && task[0]) {
+            && task && task[0]
+            && (!strstr(content, "\"task\"") || strstr(content, "\"task\":\"\""))) {
             snprintf(extra, sizeof(extra), ",\"task\":\"%s\"", task_esc);
         }
 

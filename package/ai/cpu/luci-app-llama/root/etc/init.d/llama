@@ -22,7 +22,7 @@ start_mediad() {
 
 start_service() {
 	config_load llama
-	local enabled binary model port threads ctx key_file
+	local enabled binary model port threads ctx key_file log_verbosity
 	config_get_bool enabled main enabled 1
 	config_get binary    main binary
 	config_get model     main model
@@ -31,6 +31,9 @@ start_service() {
 	config_get ctx       main ctx       "2048"
 	config_get parallel  main parallel  "1"
 	config_get key_file  main key_file
+	# 3=info（llama.cpp 默认）会把每 3 秒的 slot print_timing 全倒进 syslog。
+	# 1=error；模型加载/推理错误仍会保留。
+	config_get log_verbosity main log_verbosity "1"
 
 	[ "$enabled" = "1" ] || return 0
 
@@ -64,6 +67,7 @@ start_service() {
 		-c "$ctx" \
 		-np "$parallel" \
 		--cors-origins "*" \
+		--log-verbosity "$log_verbosity" \
 		--no-webui
 
 	# access key: file only, keeps it out of argv

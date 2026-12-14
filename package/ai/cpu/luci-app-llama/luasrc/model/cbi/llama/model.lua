@@ -11,6 +11,7 @@ local DL = {
     ["qwen2.5-3b-q4_k_m"]   = "/opt/llama/qwen2.5-3b-q4_k_m.gguf",
     ["qwen2.5-1.5b-q4_k_m"] = "/opt/llama/qwen2.5-1.5b-q4_k_m.gguf",
     ["qwen2.5-0.5b-q4_k_m"] = "/opt/llama/qwen2.5-0.5b-q4_k_m.gguf",
+    ["qwen3-4b-q4_k_m"]     = "/opt/llama/qwen3-4b-q4_k_m.gguf",
 }
 local dl_sel
 
@@ -51,6 +52,7 @@ o = s:option(ListValue, "_mdl", translate("Model to download"))
 o:value("qwen2.5-3b-q4_k_m",   translate("Qwen2.5-3B Q4_K_M  (2.0 GB, recommended)"))
 o:value("qwen2.5-1.5b-q4_k_m", translate("Qwen2.5-1.5B Q4_K_M  (1.0 GB)"))
 o:value("qwen2.5-0.5b-q4_k_m", translate("Qwen2.5-0.5B Q4_K_M  (0.4 GB)"))
+o:value("qwen3-4b-q4_k_m",    translate("Qwen3-4B Q4_K_M  (2.4 GB, 8G RAM only)"))
 o.default = "qwen2.5-3b-q4_k_m"
 o.cfgvalue = function() return dl_sel or "qwen2.5-3b-q4_k_m" end
 o.write = function(self, section, value) dl_sel = value end   -- 只记在内存，不写 UCI

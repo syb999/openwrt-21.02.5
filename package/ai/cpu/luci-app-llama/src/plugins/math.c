@@ -2218,8 +2218,112 @@ static char *do_num(const char *js) {
 /* 把原题文字挨个题型试一遍。
  * 模型常常猜错 op（把火车题写成 meet），所以任何应用题类 op 失败后
  * 都要回落到这里，让它有机会被正确的模板接住。 */
+/* ---------- “读页数 / 分数 / 百分比 / 剩余”应用题 ----------
+ * 例：一本书第一天读了15页，占全书的3/5，第二天读了20%，还剩10页，全书多少页？
+ * 这类题不是行程/工程模板，之前 math 会直接报“没识别出题型”，模型只好瞎答。
+ * 这里按 T - first - pct*T = remain 求 T，并检查“第一天=3/5T”是否一致；
+ * 条件矛盾就明确说出来，不要硬编一个错误答案。 */
+static int num_after_word(const char *p, double *v) {
+    if (!p) return 0;
+    while (*p && !(*p >= '0' && *p <= '9')) p++;
+    if (!*p) return 0;
+    char *e = NULL;
+    double x = strtod(p, &e);
+    if (e == p) return 0;
+    *v = x;
+    return 1;
+}
+static char *do_pages(const char *task) {
+    if (!task) return NULL;
+    int bookish = strstr(task, "全书") || strstr(task, "多少页") || strstr(task, "还剩")
+               || strstr(task, "剩下") || (strstr(task, "书") && strstr(task, "页"));
+    if (!bookish) return NULL;
+
+    double first = 0, pct = 0, rem = 0, fa = 0, fb = 0;
+    int has_first = 0, has_pct = 0, has_rem = 0, has_frac = 0;
+    const char *p = strstr(task, "第一天");
+    if (p) has_first = num_after_word(p, &first);
+    if (!has_first) {
+        p = strstr(task, "读了");
+        if (!p) p = strstr(task, "看了");
+        if (p) has_first = num_after_word(p, &first);
+    }
+    p = strstr(task, "还剩");
+    if (!p) p = strstr(task, "剩下");
+    if (!p) p = strstr(task, "剩余");
+    if (p) has_rem = num_after_word(p, &rem);
+    const char *pc = strchr(task, '%');
+    if (pc) {
+        const char *q = pc;
+        while (q > task && (isdigit((unsigned char)q[-1]) || q[-1] == '.')) q--;
+        if (q < pc) { char *e = NULL; pct = strtod(q, &e); has_pct = (e > q); }
+    }
+    for (const char *q = task; *q; q++) {
+        if (!isdigit((unsigned char)*q)) continue;
+        char *e = NULL;
+        double a = strtod(q, &e);
+        if (e && *e == '/' && isdigit((unsigned char)e[1])) {
+            char *e2 = NULL;
+            double b = strtod(e + 1, &e2);
+            if (b > 0) { fa = a; fb = b; has_frac = 1; }
+            break;
+        }
+    }
+    if (!has_frac && !(has_first && has_pct && has_rem)) return NULL;
+
+    double total = 0, expect_first = 0, expect_second = 0, expect_rem = 0;
+    int conflict = 0;
+    char why[256] = {0};
+    if (has_frac && has_first) {
+        total = first * fb / fa;
+        if (has_pct) expect_second = total * pct / 100.0;
+        expect_rem = total - first - expect_second;
+        if (has_rem && fabs(expect_rem - rem) > 0.01) {
+            conflict = 1;
+            snprintf(why, sizeof(why),
+                "第一天 %.10g 页是 3/5 全书 → 全书 %.10g 页；再读 %.10g%%、剩 %.10g 页，剩余应为 %.10g 页，不是 %.10g 页",
+                first, total, pct, rem, expect_rem, rem);
+        }
+    } else if (has_frac && has_pct && has_rem) {
+        double left = 1.0 - fa / fb - pct / 100.0;
+        if (left > 1e-9) total = rem / left;
+        else { conflict = 1; snprintf(why, sizeof(why), "已读比例 %.10g/%.10g 加 %.10g%% 已超过 100%%", fa, fb, pct); }
+    } else if (has_first && has_pct && has_rem) {
+        total = (first + rem) / (1.0 - pct / 100.0);
+    } else if (has_frac && has_rem) {
+        total = rem / (1.0 - fa / fb);
+    }
+    if (total <= 0 && !conflict) return NULL;
+
+    char bt[64], bt2[64], br[64], bp[64], bo[64];
+    fmt_num(bt, sizeof(bt), total);
+    fmt_num(bt2, sizeof(bt2), expect_second);
+    fmt_num(br, sizeof(br), rem);
+    fmt_num(bp, sizeof(bp), pct);
+    fmt_num(bo, sizeof(bo), expect_rem);
+    char md[2048], ans[256];
+    if (conflict) {
+        snprintf(md, sizeof(md),
+            "**已知条件**\n\n| 条件 | 数值 |\n|---|---|\n| 第一天 | %.10g 页 |\n| 占全书 | %.10g/%.10g |\n| 第二天 | %.10g%% |\n| 还剩 | %.10g 页 |\n\n**检验**\n\n%s。\n\n**结论：题目条件互相矛盾，不能同时成立。**",
+            first, fa, fb, pct, rem, why);
+        snprintf(ans, sizeof(ans), "题目条件矛盾，无法得到唯一答案");
+    } else {
+        snprintf(md, sizeof(md),
+            "**设全书为 x 页**\n\n| 条件 | 数值 |\n|---|---|\n"
+            "%s%s%s\n"
+            "**列式**\n\nx = %s\n\n**答案：全书 %s 页。**",
+            has_first ? "| 第一天 | 已给 |\n" : "",
+            has_frac  ? "| 占全书 | 分数已给 |\n" : "",
+            has_rem   ? "| 还剩 | 已给 |\n" : "",
+            bt, bt);
+        snprintf(ans, sizeof(ans), "全书 %s 页", bt);
+    }
+    return json_pair(md, ans, NULL);
+}
+
 static char *try_all(const char *task) {
     char *r;
+    if ((r = do_pages(task)))  return r;
     if ((r = do_ring(task)))    return r;
     if ((r = do_train(task)))   return r;
     if ((r = do_meet(task)))    return r;
@@ -2291,7 +2395,20 @@ static char *run(const char *json_in) {
         return do_solve(eq);
     }
     if (!strcmp(op, "system") || !strcmp(op, "equations")) {
-        return do_system(json_in);
+        char *r = do_system(json_in);
+        if (r && strstr(r, "\"error\"")) {
+            /* 模型常把 system 当成“解应用题方程组”，只塞一个 15 或空 eqs；
+               agent 已经把原题补进 task，这里直接按应用题重试，别再报
+               “需要两个方程/缺少 eqs 数组”。 */
+            char tbuf[2048] = {0};
+            jget(json_in, "task", tbuf, sizeof(tbuf));
+            if (!tbuf[0]) jget(json_in, "_task", tbuf, sizeof(tbuf));
+            if (tbuf[0]) {
+                char *rt = try_all(tbuf);
+                if (rt) { free(r); return rt; }
+            }
+        }
+        return r;
     }
     /* 所有"应用题"类 op：先按名字对应的模板试，不行就全题型扫一遍。
      * 模型经常把火车题写成 meet、把工程量题写成 plan，不能让它猜错 op 就整题失败。 */
@@ -2313,6 +2430,7 @@ static char *run(const char *json_in) {
         return err_json("没识别出题型（行程/环形/火车/工程/鸡兔/计划vs实际都不匹配，"
                         "需要把原题文字完整传给 task）");
     }
+    if (!strcmp(op, "pages") || !strcmp(op, "book") || !strcmp(op, "read")) return do_pages(json_in);
     if (!strcmp(op, "stat") || !strcmp(op, "stats")) return do_stat(json_in);
     if (!strcmp(op, "num") || !strcmp(op, "number")) return do_num(json_in);
     if (!strcmp(op, "plan")) {
@@ -2333,7 +2451,9 @@ static char *run(const char *json_in) {
         return do_calc(bob);
     }
     char task[2048] = {0};
-    if (jget(json_in, "task", task, sizeof(task)) == 0 && task[0]) {
+    jget(json_in, "task", task, sizeof(task));
+    if (!task[0]) jget(json_in, "_task", task, sizeof(task));
+    if (task[0]) {
         /* 应用题：机械题型挨个试。这类题模型最容易自己乱列式子，
          * 结构固定，让插件直接解比让它算可靠。 */
         char *rt = try_all(task);

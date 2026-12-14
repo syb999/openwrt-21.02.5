@@ -257,11 +257,27 @@ static const char *ff_hw_path(void) {
     return NULL;
 }
 
-/* 硬件编码是否可用：有 ffmpeg-rkrga 且它带 h264_rkmpp 编码器 */
+/* RK3566/3568 的 MPP 编码器（vepu541）与 ffmpeg-rkrga 里的
+ * rk3576 hal 不匹配；只看到 -encoders 里有 h264_rkmpp 就上硬件，
+ * 会得到 "hal_h264e_vepu541_init ... could not found coding type 7"。
+ * 只有 RK3576/RK3588 才允许走 MPP，其余一律软编。 */
+static int soc_supports_mpp(void) {
+    char buf[512] = {0};
+    FILE *f = fopen("/proc/device-tree/compatible", "rb");
+    if (!f) f = fopen("/proc/device-tree/model", "rb");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return strstr(buf, "rk3576") || strstr(buf, "rk3588") || strstr(buf, "rk3588s");
+}
+
+/* 硬件编码是否可用：SoC 支持 + 有 ffmpeg-rkrga + 带 h264_rkmpp 编码器 */
 static int hw_ok(void) {
     static int cached = -1;
     if (cached >= 0) return cached;
     cached = 0;
+    if (!soc_supports_mpp()) return 0;
     const char *hw = ff_hw_path();
     if (!hw) return 0;
     char cmd[256];

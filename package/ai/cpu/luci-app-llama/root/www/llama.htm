@@ -446,10 +446,10 @@
 /* 环境 + LaTeX 公式（客户端渲染，不依赖外部库/CDN） */
 .tex{font-family:"Latin Modern Math","Cambria Math","Times New Roman",serif;
   font-style:italic;white-space:nowrap}
-.tex .frc{display:inline-flex;flex-direction:column;vertical-align:middle;
+.tex .frc,.texblk .frc{display:inline-flex;flex-direction:column;vertical-align:middle;
   text-align:center;font-size:.85em;line-height:1.08;margin:0 .15em}
-.tex .frc .num{border-bottom:1px solid currentColor;padding:0 4px}
-.tex .frc .den{padding:0 4px}
+.tex .frc .num,.texblk .frc .num{border-bottom:1px solid currentColor;padding:0 4px}
+.tex .frc .den,.texblk .frc .den{padding:0 4px}
 .tex .sqrt{white-space:nowrap}
 .tex .sqrt .rad{border-top:1px solid currentColor;padding:0 3px;margin-left:-1px}
 .texblk{text-align:center;margin:12px 0;font-size:calc(16px * var(--fs));
@@ -635,7 +635,7 @@
     </div>
   </main>
 
-  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.203</span></div>
+  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.216</span></div>
 
   <div class="envpanel" id="envpanel">
     <h4>底层运行时</h4>
@@ -655,7 +655,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
       </button>
       <input type="file" id="fileinput" hidden
-             accept=".pdf,.docx,.doc,.xlsx,.xlsm,.pptx,.txt,.md,.csv,.json,.log,.jpg,.jpeg,.png,.bmp,.webp,.mp3,.wav,.m4a,.ogg,.flac,.aac">
+             accept=".pdf,.docx,.doc,.xlsx,.xlsm,.pptx,.txt,.md,.csv,.json,.log,.jpg,.jpeg,.png,.bmp,.webp,.mp3,.wav,.m4a,.ogg,.flac,.aac,.mp4,.mkv,.mov,.m4v,.avi,.flv,.ts,.m2ts">
       <textarea id="input" rows="1" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
     </div>
     <button id="send"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 8 6 8z"/></svg></button>
@@ -686,6 +686,8 @@
                "普通问答保持简洁；但用户要代码、脚本或详细步骤时，必须给出完整可运行的内容，" +
                "不要用「...」「略」跳过大段代码。" +
                "不会就直说不会，不要编造。" +
+               "数学应用题必须先列已知条件、设未知数、列式、求解并验算；" +
+               "如果条件互相矛盾，要明确指出矛盾在哪里，不要直接猜一个答案。" +
                "用户和你不是同一个人：用户说的「我」指用户自己。";
 
   var history = [], ctrl = null, busy = false, stickBottom = true;
@@ -745,8 +747,11 @@
       .replace(/\\sqrt\s*\{([^{}]*)\}/g, function(m, inner){
         return /^[\w\u0370-\u03ff]$/.test(inner) ? "√" + inner : "√(" + inner + ")";
       })
-      .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)")
+      .replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)")
       .replace(/\\[a-zA-Z]+/g, "")
+      /* 非公式路径也要清 left( / right) 和 \%：插件卡片经常走 demathLight */
+      .replace(/\b(?:left|right)\s*([()\[\]])/g, "$1")
+      .replace(/\\%/g, "%").replace(/\\&/g, "&")
       .replace(/[{}]/g, "")
       .replace(/\^\{?-\}?/g, "⁻").replace(/\^\{?\+\}?/g, "⁺")
       .replace(/_\{?(\d+)\}?/g, function(m, d){ return toSub(d); });
@@ -773,7 +778,7 @@
       .replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{([^{}]*)\}/g, "$1")
       /* 关系 / 运算 */
       .replace(/\\approx/g, "≈").replace(/\\neq|\\ne\b/g, "≠")
-      .replace(/\\leq?/g, "≤").replace(/\\geq?/g, "≥")
+      .replace(/\\leq\b/g, "≤").replace(/\\geq\b/g, "≥")
       .replace(/\\ll\b/g, "≪").replace(/\\gg\b/g, "≫")
       .replace(/\\equiv/g, "≡").replace(/\\propto/g, "∝")
       .replace(/\\pm/g, "±").replace(/\\mp/g, "∓")
@@ -797,6 +802,10 @@
       .replace(/\\Phi/g, "Φ").replace(/\\Psi/g, "Ψ").replace(/\\Omega/g, "Ω")
       /* 排版命令残渣 */
       .replace(/\\(?:left|right|big|Big|bigg|Bigg)\s*/g, "")
+      /* 有些模型会吐不带反斜杠的 left( / right)，以及 \% / \& 这类残渣 */
+      .replace(/\b(?:left|right)\s*([()\[\]])/g, "$1")
+      .replace(/\\%/g, "%").replace(/\\&/g, "&")
+      .replace(/\\#/g, "#").replace(/\\_/g, "_")
       .replace(/\\[,;:!]/g, " ").replace(/\\q?quad/g, "  ")
       .replace(/\\ldots|\\cdots|\\dots/g, "…")
       .replace(/\^\{?2\}?/g, "²").replace(/\^\{?3\}?/g, "³").replace(/\^\{?n\}?/g, "ⁿ")
@@ -886,7 +895,7 @@
       out.push(inline(L));
       i++;
     }
-    return out.join("\n");
+    return out.join("\n").replace(/\n{3,}/g, "\n\n");
   }
 
   /* 极简语法高亮（不引第三方库）。
@@ -940,7 +949,8 @@
     var s = esc(tex);
     /* 分数（允许嵌套几层） */
     for (var i = 0; i < 3; i++) {
-      s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g,
+      /* rac {1} {2} / \dfrac{1}{2} 都认；模型经常在命令和花括号间留空格 */
+      s = s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,
         '<span class="frc"><span class="num">$1</span><span class="den">$2</span></span>');
     }
     /* 根号 */
@@ -951,10 +961,13 @@
     /* 上下标 */
     s = s.replace(/\^\{([^{}]*)\}/g, '<sup>$1</sup>').replace(/\^([\w.])/g, '<sup>$1</sup>');
     s = s.replace(/_\{([^{}]*)\}/g, '<sub>$1</sub>').replace(/_([\w.])/g, '<sub>$1</sub>');
-    /* 命令 → 符号；认不出的命令直接去掉反斜杠 */
-    s = s.replace(/\\([a-zA-Z]+)/g, function(m, n){ return TEX_MAP[n] || n; });
-    /* 排版指令扔掉 */
+    /* 排版指令必须先扔，再跑通用命令映射；否则 \left 会先变成 left，
+       后面那条 /\left/ 永远匹配不到，气泡里就漏出 left( right)。
+       \frac 已在上面的循环处理，这里只清理 left/right 等。 */
     s = s.replace(/\\(left|right|displaystyle|limits|quad|qquad|,|;|!| )/g, ' ');
+    s = s.replace(/\b(?:left|right)\s*([()\[\]])/g, '$1');
+    s = s.replace(/\\%/g, '%').replace(/\\&/g, '&');
+    s = s.replace(/\\([a-zA-Z]+)/g, function(m, n){ return TEX_MAP[n] || n; });
     s = s.replace(/\\\\/g, ' ');
     s = s.replace(/[{}]/g, '');
     return s;
@@ -1414,6 +1427,18 @@
           + (dn ? ',"denoise":1' : '') + '}';
     }
     else if (a.getAttribute('data-min')) txt = '{"op":"minutes","path":"' + p + '"}';
+    else if (a.getAttribute('data-vportrait')) txt = '{"op":"portrait","path":"' + p + '","mode":"blur"}';
+    else if (a.getAttribute('data-vcompress')) txt = '{"op":"compress","path":"' + p + '"}';
+    else if (a.getAttribute('data-vgif')) txt = '{"op":"gif","path":"' + p + '","duration":5}';
+    else if (a.getAttribute('data-vtrim')) txt = '{"op":"trim","path":"' + p + '","start":0,"duration":10}';
+    else if (a.getAttribute('data-vthumb')) txt = '{"op":"thumb","path":"' + p + '"}';
+    else if (a.getAttribute('data-veffects')) txt = '{"op":"effects","path":"' + p + '","grayscale":1}';
+    else if (a.getAttribute('data-vaudio')) txt = '{"op":"audio","path":"' + p + '","format":"mp3"}';
+    else if (a.getAttribute('data-vconvert')) txt = '{"op":"convert","path":"' + p + '","to":"mkv"}';
+    else if (a.getAttribute('data-vdetect')) txt = '{"op":"detect","path":"' + p + '"}';
+    else if (a.getAttribute('data-vsheet')) txt = '{"op":"sheet","path":"' + p + '"}';
+    else if (a.getAttribute('data-vsr')) txt = '{"op":"sr","path":"' + p + '"}';
+    else if (a.getAttribute('data-vdesub')) txt = '{"op":"desub","path":"' + p + '"}';
     else txt = '{"op":"fix","path":"' + p + '","scale":' + sc + '}';
     if (window.sendTask) { window.sendTask(txt); return; }
     if (box) { box.value = txt; box.dispatchEvent(new Event('input')); }
@@ -1799,6 +1824,26 @@
     return render(t, false, true);
   }
 
+  function finalAnswerText(s){
+    var t = String(s || "").trim();
+    /* agent-c 的最终行是 {"tool":"final","answer":"..."}；直接当文本渲染时，
+       \n 只是两个字面字符，整个代码块会被压成一行，而且没有语言头。
+       先按 JSON 解一次，拿到真正的 answer。 */
+    if (t.charAt(0) === "{") {
+      try {
+        var j = JSON.parse(t);
+        if (j && typeof j.answer === "string") return j.answer;
+        if (j && typeof j.value === "string") return j.value;
+      } catch (e) {}
+      /* 日志行可能被截断/拼接，退回把转义序列还原 */
+      t = t.replace(/\\n/g, "\n").replace(/\\t/g, "\t")
+           .replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      var m = t.match(/"answer"\s*:\s*"([\s\S]*?)"\s*}\s*$/);
+      if (m) return m[1].replace(/\\"/g, '"');
+    }
+    return t;
+  }
+
   function renderAgentLog(text){
     var src = String(text || "");
     /* 自动化插件的输出没有「第 N 步 / 最终回答」这种结构，
@@ -1891,7 +1936,7 @@
           i++;
           finLines.push(lines[i]);
         }
-        tail.push({type:"final", text: finLines.join("\n")});
+        tail.push({type:"final", text: finalAnswerText(finLines.join("\n"))});
         continue;
       }
       if (/^\[统计\]/.test(L)){ tail.push({type:"stat", text:L}); continue; }
@@ -1930,7 +1975,7 @@
     }
     for (var j = 0; j < tail.length; j++){
       var o = tail[j];
-      if (o.type === "final") h += '<div class="afinal">' + linkFiles(render(o.text, false)) + '</div>';
+      if (o.type === "final") h += '<div class="afinal">' + linkFiles(render(o.text, true)) + '</div>';
       else if (o.type === "stat") h += '<div class="astat">' + esc(o.text) + '</div>';
       else h += '<div class="awarn">' + esc(o.text) + '</div>';
     }
@@ -1960,6 +2005,30 @@
       + '<a href="javascript:void 0" class="fixlink alt2" data-m="2" data-p="' + p + '">📺 去摩尔纹</a>'
       + '<a href="javascript:void 0" class="fixlink alt" data-omr="1" data-p="' + p + '">🎼 五线谱转 MIDI</a>'
       + '<a href="javascript:void 0" class="fixlink alt" data-jp="1" data-p="' + p + '">🎵 简谱转 MIDI</a>'
+      + '</div></div>';
+  }
+
+  function videoFixCardHtml(j){
+    var fbase = String(j.path || "").split("/").pop();
+    var pp = esc(j.path || "");
+    return '<div class="fixcard">'
+      + '<div class="fixt">视频已上传</div>'
+      + '<video controls preload="none" src="/cgi-bin/agent?file=' + encodeURIComponent(fbase)
+      + '" style="width:100%;max-width:480px;margin:6px 0;border-radius:6px"></video>'
+      + '<div class="fixd">继续处理：竖屏、压缩、GIF、截取、抽帧。</div>'
+      + '<div class="fixb">'
+      + '<a href="javascript:void 0" class="fixlink" data-p="' + pp + '" data-vportrait="1">📱 转竖屏</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vcompress="1">🗜 压缩</a>'
+      + '<a href="javascript:void 0" class="fixlink alt2" data-p="' + pp + '" data-vgif="1">🎞 GIF 5秒</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-p="' + pp + '" data-vtrim="1">✂ 截取10秒</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vthumb="1">🖼 抽帧</a>'
+      + '<a href="javascript:void 0" class="fixlink alt2" data-p="' + pp + '" data-veffects="1">🎨 黑白特效</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vaudio="1">🎵 提取音轨</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-p="' + pp + '" data-vconvert="1">📦 转 MKV</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vdetect="1">🔍 检测黑场/转场</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-p="' + pp + '" data-vsheet="1">🖼 缩略图集</a>'
+      + '<a href="javascript:void 0" class="fixlink alt2" data-p="' + pp + '" data-vsr="1">✨ 画面优化</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vdesub="1">🧹 去字幕</a>'
       + '</div></div>';
   }
 
@@ -2017,11 +2086,16 @@
     var f = fileInput.files && fileInput.files[0];
     fileInput.value = "";
     if (!f) return;
-    var isAudio = /\.(mp3|m4a|wav|ogg|aac|flac|webm|mp4)$/i.test(f.name);
-    if (f.size > 17 * 1024 * 1024 && !isAudio){
-      toast("文件太大（非音频上限 17MB；音频走分片上传，没有这个限制）"); return;
+    /* mp4 是视频，不能放进音频分支：之前 mp4 被 ASR 当录音，
+       上传完还弹“转成文字/会议纪要”。 */
+    var isVideo = /\.(mp4|mkv|mov|m4v|avi|flv|ts|m2ts)$/i.test(f.name)
+               || String(f.type || "").indexOf("video/") === 0;
+    var isAudio = !isVideo && (/\.(mp3|m4a|wav|ogg|aac|flac|webm)$/i.test(f.name)
+               || String(f.type || "").indexOf("audio/") === 0);
+    if (f.size > 17 * 1024 * 1024 && !isAudio && !isVideo){
+      toast("文件太大（普通文件上限 17MB；音频/视频走分片上传，没有这个限制）"); return;
     }
-    if (isAudio && f.size > 6 * 1024 * 1024){
+    if (isVideo || (isAudio && f.size > 6 * 1024 * 1024)){
       var upId0 = "upmsg_" + Date.now();
       addMsg("bot", '<div class="awarn" id="' + upId0 + '">准备上传 <b>' + esc(f.name) + '</b> …</div>');
       scrollDown(true);
@@ -2033,9 +2107,10 @@
       uploadAudioChunked(f,
         function(txt){ upd0('<div class="awarn">' + esc(txt) + '</div>'); },
         function(path, total, secs){
-          upd0('<div class="awarn">已上传 <b>' + esc(f.name) + '</b>（音频，'
+          upd0('<div class="awarn">已上传 <b>' + esc(f.name) + '</b>（'
+            + (isVideo ? '视频' : '音频') + '，'
             + (total / 1048576).toFixed(1) + ' MB，用时 ' + secs + 's）</div>'
-            + audioFixCardHtml({path: path}));
+            + (isVideo ? videoFixCardHtml({path: path}) : audioFixCardHtml({path: path})));
           toast("");
         },
         function(msg){
@@ -2554,9 +2629,45 @@
     return Math.min(3072, Math.round(chars * 2.0) + 200);
   }
 
+  /* 数学应用题走对话流式：Agent 模式要等插件/模型完整返回，用户看到的是
+     “直接蹦出一个答案”。这类题不需要插件，切到对话模式边生成边显示，
+     并且 SYSTEM 里要求先列式、验算、条件矛盾要说明。 */
+  function isMathWordChat(t){
+    if (!/(多少页|全书|还剩|剩下|第一天|第二天|每天|几天)/.test(t)) return false;
+    if (!/(页|百分|%|分数|\d+\s*\/\s*\d+)/.test(t)) return false;
+    if (/(表格|表里|csv|xlsx|excel|文件|目录|上传|视频|音频|下载|http|插件|日志|抓包)/i.test(t)) return false;
+    return true;
+  }
+  function isBigModel(){
+    return /qwen3|4b|4B/i.test(CONF.model || "");
+  }
+  /* 4B 推理足够好：所有数学题直接对话流式，不让 math 插件抢走。
+     3B 仍然走 Agent 的 math 插件，避免小模型自由心算出错。 */
+  function isMathTaskForChat(t){
+    if (!/(数学|计算|算一下|算式|解方程|方程式|方程组|应用题|多少|几|比例|百分|分数|面积|周长|体积|平均|中位数|方差|质数|质因数|阶乘|排列|组合|相遇|追及|鸡兔|工程|浓度|利润|打折|根号|平方|立方)/.test(t)) return false;
+    if (/(文件|目录|表格|表里|csv|xlsx|excel|日志|抓包|视频|音频|上传|下载|http|插件)/i.test(t)) return false;
+    return true;
+  }
+  function switchToChat(){
+    MODE = "chat";
+    var btn = document.getElementById("modebtn");
+    if (btn){
+      btn.textContent = "对话";
+      btn.classList.remove("on");
+      input.placeholder = "说点什么…（Enter 发送，Shift+Enter 换行）";
+    }
+  }
+
   function send(){
     var text = input.value.trim();
     if (!text || busy) return;
+    /* 4B（Qwen3）推理更稳，切对话流式；3B 继续走 Agent 的 math
+       确定性插件，避免小模型自己乱算。 */
+    if (MODE === "agent" && isBigModel()
+        && (isMathTaskForChat(text) || isMathWordChat(text))) {
+      switchToChat();
+      toast("4B 数学题自动切到对话模式，流式显示推理过程，不调用 math 插件");
+    }
     if (MODE === "agent"){ runAgent(text); return; }
     input.value = ""; autosize();
     history.push({role:"user", content:text});
@@ -2569,8 +2680,18 @@
     setTps("");
 
     var t0 = 0, nChunks = 0, acc = "", finishReason = "";
+    /* Qwen3 默认会先输出很长的 reasoning_content，页面只收 content 时看起来
+       像“没有流式、半天不出字”。聊天请求加 /no_think，让它直接回答；
+       3B 的 qwen2.5 不受影响。 */
+    var chatMsgs = history.slice(-6).map(function(m){
+      if (m.role === "user" && /qwen3/i.test(CONF.model || "")
+          && !/^\/no_think/.test(String(m.content || ""))) {
+        return {role:"user", content:"/no_think\n" + m.content};
+      }
+      return m;
+    });
     var body = {
-      messages: [{role:"system", content:SYSTEM}].concat(history.slice(-6)),
+      messages: [{role:"system", content:SYSTEM}].concat(chatMsgs),
       stream: true, max_tokens: wantTokens(text), temperature: 0.7, top_p: 0.9,
       /* 0.5B 很容易把同一段代码复读十几遍，默认 repeat_penalty 是 1.0（不惩罚） */
       repeat_penalty: 1.15, repeat_last_n: 256, frequency_penalty: 0.3
@@ -2601,7 +2722,7 @@
             var d = j.choices && j.choices[0] && j.choices[0].delta;
             var fr = j.choices && j.choices[0] && j.choices[0].finish_reason;
             if (fr) finishReason = fr;
-            var piece = (d && d.content) || "";
+            var piece = (d && (d.content || d.reasoning_content)) || "";
             if (piece){
               if (!t0) t0 = performance.now();
               acc += piece; nChunks++;
@@ -3321,6 +3442,7 @@
   }
   function asrInstall(name, btn){
     btn.disabled = true; btn.textContent = '启动…';
+    toast('正在请求下载 ' + name + ' …', 3000);
     plugCall({op:'asr_model_install', name: name}).then(function(j){
       if (j && j.error) { btn.textContent = '重试'; btn.disabled = false; toast(j.error, 5000); return; }
       (function tick(){
@@ -3330,8 +3452,11 @@
           if (s.installed) { toast('安装完成，点「选为当前」生效'); renderAsrModels(); return; }
           btn.textContent = '重试'; btn.disabled = false;
           toast(s.state || '安装失败（看模型目录 install.log）', 6000);
-        });
+        }).catch(function(){ setTimeout(tick, 2000); });
       })();
+    }).catch(function(){
+      btn.textContent = '重试'; btn.disabled = false;
+      toast('请求下载接口失败（agent/cgi 不可达）', 6000);
     });
   }
 
@@ -3778,7 +3903,7 @@
           '<div id="vmeet" class="vmeet"></div>' +
         "</div>" +
         '<div class="qask-foot">' +
-          '<span class="ver">htm 3.1.203</span>' +
+          '<span class="ver">htm 3.1.216</span>' +
           '<button class="cancel">取消</button>' +
           '<button class="ok">保存</button>' +
         "</div>" +

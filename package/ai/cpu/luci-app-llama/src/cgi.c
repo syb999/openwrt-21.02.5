@@ -46,6 +46,10 @@ static const mdl_t MDLS[] = {
     {"qwen2.5-0.5b-q4_k_m",
      "https://modelscope.cn/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/master/qwen2.5-0.5b-instruct-q4_k_m.gguf",
      "/opt/llama/qwen2.5-0.5b-q4_k_m.gguf", 491400032LL},
+    /* 4B 只建议 8G 机器；4G 机器仍用 3B/1.5B。 */
+    {"qwen3-4b-q4_k_m",
+     "https://modelscope.cn/models/Qwen/Qwen3-4B-GGUF/resolve/master/Qwen3-4B-Q4_K_M.gguf",
+     "/opt/llama/qwen3-4b-q4_k_m.gguf", 2497280256LL},
     {NULL, NULL, NULL, 0}
 };
 
