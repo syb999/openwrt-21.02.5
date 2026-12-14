@@ -361,17 +361,56 @@ static int utf8_emit(char *out, unsigned cp) {
  *   data: [DONE]
  * 返回累积的完整文本（malloc），失败 NULL。
  */
+/* Qwen3 默认先输出 <think> 推理，正文在 reasoning_content 里，content 为空。
+ * agent 和写作通道只取 content，所以 4B 会出现"每段返回空 / 到 200 token
+ * 被截断其实全是思考"。llama-server 支持 chat_template_kwargs 关闭思考，
+ * 直接注入到请求 body 里（不依赖模型标签——CGI 启动 agent-c 时没传
+ * --model，传的一直是默认的 qwen2.5 名字，必须看 UCI 里的实际模型）。 */
+static int g_no_think = 0;
+
+static void detect_no_think(const char *model) {
+    if (model && strcasestr(model, "qwen3")) g_no_think = 1;
+    if (g_no_think) return;
+    FILE *p = popen("uci -q get llama.main.model 2>/dev/null", "r");
+    if (!p) return;
+    char b[512] = {0};
+    if (fgets(b, sizeof(b), p) && strcasestr(b, "qwen3")) g_no_think = 1;
+    pclose(p);
+}
+
+static char *with_no_think(const char *body) {
+    if (!g_no_think || !body || !strstr(body, "\"messages\"")
+        || strstr(body, "chat_template_kwargs"))
+        return strdup(body);
+    const char *end = strrchr(body, '}');
+    if (!end) return strdup(body);
+    static const char kw[] = ",\"chat_template_kwargs\":{\"enable_thinking\":false}";
+    size_t pre = (size_t)(end - body);
+    char *out = malloc(pre + sizeof(kw) + 2);
+    if (!out) return strdup(body);
+    memcpy(out, body, pre);
+    memcpy(out + pre, kw, sizeof(kw) - 1);
+    out[pre + sizeof(kw) - 1] = '}';
+    out[pre + sizeof(kw)] = 0;
+    return out;
+}
+
 /* 调用 /v1/chat/completions 并在模型"还在加载"时自动等一会儿重试。
  * 装完包/重启后 llama-server 要 10~30 秒才 ready，以前这里直接判失败，
- * 整个任务白跑（用户看到的就是"模型服务没响应"）。 */
+ * 整个任务白跑（用户看到的就是"模型服务没响应"）。
+ * 注意：只有明确的"还在加载"才重试；连接失败/超时（http_post 返回 NULL）
+ * 直接失败返回。以前 NULL 也重试 6 次，每次又等满一整轮 timeout，
+ * 一个卡住的请求能把任务拖上一个多小时。 */
 static char *http_post_chat(const char *host, int port, const char *body, int timeout) {
     for (int att = 1; att <= 6; att++) {
-        char *r = http_post(host, port, "/v1/chat/completions", body, timeout);
-        int retry = 0;
-        if (!r) retry = 1;
-        else if (strstr(r, "Loading model") || strstr(r, "\"code\":503")
-                 || strstr(r, "unavailable_error")) retry = 1;
-        if (!retry) return r;
+        char *nb = with_no_think(body);
+        char *r = http_post(host, port, "/v1/chat/completions",
+                            nb ? nb : body, timeout);
+        free(nb);
+        if (!r) return NULL;
+        if (!strstr(r, "Loading model") && !strstr(r, "\"code\":503")
+            && !strstr(r, "unavailable_error"))
+            return r;
         if (att == 6) return r;
         printf("（模型正在加载，%d 秒后重试 %d/6…）\n", 6, att + 1);
         fflush(stdout);
@@ -2184,6 +2223,16 @@ static int want_chars(const char *t) {
     return 0;
 }
 
+/* 按用户点名的字数换算 token 上限（Qwen 中文约 1.3~1.6 字/token）。 */
+static int want_tokens(const char *t) {
+    int w = want_chars(t);
+    if (w < 100) return 0;
+    int tok = w * 2 + 200;
+    if (tok < 512) tok = 512;
+    if (tok > 3072) tok = 3072;
+    return tok;
+}
+
 static int is_article_task(const char *t) {
     int w = strstr(t, "文章") || strstr(t, "作文") || strstr(t, "短文")
          || strstr(t, "报告") || strstr(t, "文案") || strstr(t, "总结")
@@ -2215,13 +2264,47 @@ static int is_article_task(const char *t) {
  */
 static void jesc(const char *in, char *out, size_t cap) {
     size_t k = 0;
-    for (const char *p = in; *p && k + 8 < cap; p++) {
-        if (*p == '"' || *p == '\\') { out[k++] = '\\'; out[k++] = *p; }
-        else if (*p == '\n') { out[k++] = '\\'; out[k++] = 'n'; }
-        else if (*p == '\r') { out[k++] = '\\'; out[k++] = 'r'; }
-        else out[k++] = *p;
+    /* 多字节字符整字拷贝：以前逐字节判 k+8<cap，正好切在汉字中间时
+     * 会生成非法 UTF-8，llama-server 解析 JSON 直接 400。 */
+    for (const char *p = in; *p; ) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x80) {
+            if (k + 8 >= cap) break;
+            if (*p == '"' || *p == '\\') { out[k++] = '\\'; out[k++] = *p; }
+            else if (*p == '\n') { out[k++] = '\\'; out[k++] = 'n'; }
+            else if (*p == '\r') { out[k++] = '\\'; out[k++] = 'r'; }
+            else out[k++] = *p;
+            p++;
+        } else {
+            size_t cl = ((c & 0xE0) == 0xC0) ? 2 : ((c & 0xF0) == 0xE0) ? 3
+                      : ((c & 0xF8) == 0xF0) ? 4 : 1;
+            if (k + cl + 8 >= cap) break;
+            size_t i = 0;
+            for (; i < cl && p[i]; i++) out[k++] = p[i];
+            p += i;
+        }
     }
     out[k] = 0;
+}
+
+/* 在 UTF-8 字符边界上找分隔符（换行 / 全角分号 / 半角分号 / 句号）。
+ * 不能用 strcspn(q, "。")：它按字节集合匹配，"。" = E3 80 82，其中 0x80
+ * 是大量常用汉字的最后一个字节（"开" = E5 BC 80）。按字节切会把汉字从
+ * 中间切断，拼进 JSON 就是非法 UTF-8 → llama-server 直接 400，
+ * 上层只看到"每段返回空"。 */
+static size_t split_len(const char *q) {
+    const char *p = q;
+    while (*p) {
+        if (*p == '\n' || *p == ';') break;
+        if (!strncmp(p, "；", 3) || !strncmp(p, "。", 3)) break;
+        unsigned char c = (unsigned char)*p;
+        size_t cl = 1;
+        if ((c & 0xE0) == 0xC0) cl = 2;
+        else if ((c & 0xF0) == 0xE0) cl = 3;
+        else if ((c & 0xF8) == 0xF0) cl = 4;
+        for (size_t i = 0; i < cl && *p; i++) p++;
+    }
+    return (size_t)(p - q);
 }
 
 static char *write_by_sections(const char *task, int target, const char *host,
@@ -2234,6 +2317,7 @@ static char *write_by_sections(const char *task, int target, const char *host,
     if (each < 120) each = 120;
 
     printf("（长文分段：%d 段，每段约 %d 字）\n", nsec, each);
+    fflush(stdout);
 
     char *all = calloc(1, 40000);
     if (!all) return NULL;
@@ -2246,20 +2330,29 @@ static char *write_by_sections(const char *task, int target, const char *host,
     {
         char te[6000], body[BIG];
         jesc(task, te, sizeof(te));
+        printf("（生成提纲…）\n");
+        fflush(stdout);
         snprintf(body, BIG,
             "{\"model\":\"%s\",\"messages\":["
             "{\"role\":\"system\",\"content\":\"只输出提纲，每行一个要点，"
             "每行不超过 12 个字，不要编号不要解释，共 %d 行。\"},"
             "{\"role\":\"user\",\"content\":\"%s\"}],"
-            "\"max_tokens\":220,\"temperature\":0.5,\"stream\":false}",
-            model, nsec, te);
-        char *r = http_post_chat(host, port, body, 300);
+            "\"max_tokens\":%d,\"temperature\":0.5,\"stream\":false}",
+            model, nsec, te, nsec * 40 + 60);
+        int oto = nsec * 40 + 60 + 240;
+        if (oto > 900) oto = 900;
+        char *r = http_post_chat(host, port, body, oto);
         if (r) {
             char *c = extract_content(r);
             free(r);
             if (c) snprintf(outline, sizeof(outline), "%s", c);
             free(c);
-            if (outline[0]) printf("（提纲：%.80s…）\n", outline);
+            if (outline[0]) {
+                char ocut[240];
+                snprintf(ocut, sizeof(ocut), "%s", outline);
+                utf8_cut(ocut, 80);
+                printf("（提纲：%s…）\n", ocut);
+            }
         }
     }
 
@@ -2275,33 +2368,33 @@ static char *write_by_sections(const char *task, int target, const char *host,
             const char *q = outline;
             while (*q) {
                 /* 模型常把提纲挤成一行用分号连起来，换行/；/。 都当分隔 */
-                size_t L = strcspn(q, "\n");
-                size_t s1 = strcspn(q, "；");
-                size_t s2 = strcspn(q, ";");
-                size_t s3 = strcspn(q, "。");
-                if (s1 < L) L = s1;
-                if (s2 < L) L = s2;
-                if (s3 < L) L = s3;
+                size_t L = split_len(q);
                 const char *e = q + L;
                 if (!*e) e = NULL;
                 if (L) {
                     ln++;
                     if (ln == i) {
-                        size_t k = 0;
-                        while (k < L && k + 1 < sizeof(point)) {
-                            char c = q[k];
-                            if (c == '*' || c == '#' || c == '-' || c == ' ')
-                                { k++; continue; }
-                            break;
+                        size_t k = 0, m = 0;
+                        while (k < L && (q[k] == '*' || q[k] == '#' || q[k] == '-'
+                                         || q[k] == ' ' || q[k] == '\t'))
+                            k++;
+                        while (k < L && m + 4 < sizeof(point)) {
+                            unsigned char c = (unsigned char)q[k];
+                            size_t cl = 1;
+                            if ((c & 0xE0) == 0xC0) cl = 2;
+                            else if ((c & 0xF0) == 0xE0) cl = 3;
+                            else if ((c & 0xF8) == 0xF0) cl = 4;
+                            if (k + cl > L) break;
+                            memcpy(point + m, q + k, cl);
+                            k += cl; m += cl;
                         }
-                        size_t m = 0;
-                        for (; k < L && m + 1 < sizeof(point); k++, m++) point[m] = q[k];
                         point[m] = 0;
                         break;
                     }
                 }
                 if (!e) break;
-                q = e + 1;
+                /* 跳过整个分隔符（。是 3 字节，不能只 +1） */
+                q = e + ((*e == '\n' || *e == ';') ? 1 : 3);
             }
         }
 
@@ -2326,6 +2419,10 @@ static char *write_by_sections(const char *task, int target, const char *host,
                 "分 2~3 个自然段，不要重复前面的内容%s。",
                 task, i, nsec, point[0] ? point : "继续", each, floor_chars,
                 (i == nsec ? "，这一段做个收尾" : ""));
+        /* 4B 实测只有 ~1.4 tok/s，而 Qwen 中文正文约 1.3~1.6 字/token。
+         * 以前 max_tokens = each*3+200（250 字给 950 token），模型经常
+         * 写满上限，光一段就十几分钟。按 1.6 字/token 留余量：each*1.5+100。 */
+        int sectok = each + each / 2 + 100;
         jesc(plain, pie, sizeof(pie));
 
         if (i == 1)
@@ -2335,7 +2432,7 @@ static char *write_by_sections(const char *task, int target, const char *host,
                 "不要标题、不要解释、不要标注字数。\"},"
                 "{\"role\":\"user\",\"content\":\"%s\"}],"
                 "\"max_tokens\":%d,\"temperature\":0.7,\"stream\":false}",
-                model, pie, each * 3 + 200);
+                model, pie, sectok);
         else
             snprintf(body, BIG,
                 "{\"model\":\"%s\",\"messages\":["
@@ -2344,23 +2441,29 @@ static char *write_by_sections(const char *task, int target, const char *host,
                 "{\"role\":\"assistant\",\"content\":\"…%s\"},"
                 "{\"role\":\"user\",\"content\":\"%s\"}],"
                 "\"max_tokens\":%d,\"temperature\":0.7,\"stream\":false}",
-                model, tl, pie, each * 3 + 200);
+                model, tl, pie, sectok);
 
-        int to = each * 3 + 300;
-        if (to < 240) to = 240;
+        /* 超时按 token 上限算（1 tok/s 的最坏情况）+ 预热余量 */
+        int to = sectok + 240;
+        if (to < 300) to = 300;
         if (to > 900) to = 900;
+        printf("（第 %d/%d 段生成中…）\n", i, nsec);
+        fflush(stdout);
         char *resp = http_post_chat(host, port, body, to);
-        if (!resp) { printf("（第 %d 段超时/断连，跳过）\n", i); continue; }
+        if (!resp) { printf("（第 %d 段超时/断连，跳过）\n", i); fflush(stdout); continue; }
         char *c = extract_content(resp);
         free(resp);
-        if (!c) {
+        if (!c || !c[0]) {
             printf("（第 %d 段返回空，跳过）\n", i);
+            fflush(stdout);
+            free(c);
             if (getenv("ART_DEBUG")) printf("  [body] %.500s\n", body);
             continue;
         }
 
         int n = count_chars(c);
         printf("（第 %d/%d 段：%d 字）\n", i, nsec, n);
+        fflush(stdout);
         if (used + strlen(c) + 4 < 40000) {
             memcpy(all + used, c, strlen(c));
             used += strlen(c);
@@ -2386,6 +2489,9 @@ static char *write_by_sections(const char *task, int target, const char *host,
         char te2[6000], ae[24000], body[BIG];
         jesc(task, te2, sizeof(te2));
         jesc(all, ae, sizeof(ae));
+        int ctok = target + target / 2 + 100;
+        printf("（压缩：%d 字 → 目标 %d 字…）\n", *out_chars, target);
+        fflush(stdout);
         snprintf(body, BIG,
             "{\"model\":\"%s\",\"messages\":["
             "{\"role\":\"system\",\"content\":\"你是中文编辑。只输出压缩后的正文，"
@@ -2394,8 +2500,10 @@ static char *write_by_sections(const char *task, int target, const char *host,
             "（不超过 %d 字），保留全部关键事实和结构，删掉重复和铺陈，"
             "直接输出压缩后的完整正文：\\n\\n%s\"}],"
             "\"max_tokens\":%d,\"temperature\":0.3,\"stream\":false}",
-            model, target, target + target / 10, ae, target * 3 + 200);
-        char *r = http_post_chat(host, port, body, target * 2 + 300);
+            model, target, target + target / 10, ae, ctok);
+        int cto = ctok + 240;
+        if (cto > 900) cto = 900;
+        char *r = http_post_chat(host, port, body, cto);
         if (r) {
             char *c = extract_content(r);
             free(r);
@@ -2420,6 +2528,9 @@ static char *write_by_sections(const char *task, int target, const char *host,
         jesc(tail, tl, sizeof(tl));
         int want = lack;
         if (want > 400) want = 400;
+        int tptok = want * 2 + 80;
+        printf("（补写：还差 %d 字…）\n", lack);
+        fflush(stdout);
         snprintf(body, BIG,
             "{\"model\":\"%s\",\"messages\":["
             "{\"role\":\"system\",\"content\":\"你是中文写作助手。直接输出正文，"
@@ -2429,8 +2540,8 @@ static char *write_by_sections(const char *task, int target, const char *host,
             "{\"role\":\"user\",\"content\":\"接着上面再写一段，主题换成这条：%s，"
             "写 %d 字（不少于 %d 字），分 2 个自然段，要有具体例子。\"}],"
             "\"max_tokens\":%d,\"temperature\":0.7,\"stream\":false}",
-            model, te, tl, te, want, want * 8 / 10, want * 3 + 150);
-        int to = want * 3 + 200;
+            model, te, tl, te, want, want * 8 / 10, tptok);
+        int to = tptok + 240;
         if (to > 900) to = 900;
         char *r = http_post_chat(host, port, body, to);
         if (r) {
@@ -3227,6 +3338,10 @@ static int try_video_direct(const char *task) {
 }
 
 int main(int argc, char **argv) {
+    /* job 日志是文件（非 tty），stdout 默认 4KB 全缓冲：写作通道的
+     * "第 1/2 段生成中…" 进度会一直卡在缓冲区里，前端轮询看着像卡死
+     * （实测 1600 秒页面只显示"模型正在加载"）。改成行缓冲。 */
+    setvbuf(stdout, NULL, _IOLBF, 0);
     /* AGENT_DIRECT_ANSWER=0 关掉"插件给答案就直接收" */
     { const char *da = getenv("AGENT_DIRECT_ANSWER");
       if (da && !strcmp(da, "0")) g_direct_answer = 0; }
@@ -3273,6 +3388,7 @@ int main(int argc, char **argv) {
 
     read_plugoff();            /* 用户在页面上停用的插件名单 */
     reload_plugins(plugdir);   /* 每次启动重扫：新增/删除 .so 都生效，不用改框架 */
+    detect_no_think(model);    /* Qwen3 默认开思考，正文在 reasoning_content 里 */
 
     /* 任务本身就是一条插件命令（{"op":"probe",...}）→ 直接执行，不惊动模型。
      * 3B 模型不认识这种输入，会当普通文本乱答。 */
@@ -3698,7 +3814,9 @@ int main(int argc, char **argv) {
          * "content":"# ...  原样显示出来。现在一律丢弃 + 预算翻 4 倍重试。 */
         char *content = NULL;
         char fin[24] = {0};
-        int tok = is_pure_chat(itask) ? 180 : 240;
+        int tok = 512;
+        if (!is_pure_chat(itask)) tok = 384;
+        { int wt = want_tokens(itask); if (wt > tok) tok = wt; }
         for (int att = 0; att < 3; att++) {
             char *body = malloc(BIG);
             if (!body) { free(log_esc); log_esc = NULL; break; }
@@ -3721,7 +3839,8 @@ int main(int argc, char **argv) {
                 free(resp);
             }
             if (content && !strcmp(fin, "length")) {
-                printf("\n⚠ 输出撞到长度上限（%d token）被截断 —— 这段是残缺的，已丢弃并加倍重试\n", tok);
+                printf("\n⚠ 输出撞到长度上限（%d token）被截断 —— 这段是残缺的，"
+                       "已丢弃并把上限提高 4 倍重试\n", tok);
                 free(content);
                 content = NULL;
                 if (tok >= 4000) break;      /* 到顶了，别无限翻 */

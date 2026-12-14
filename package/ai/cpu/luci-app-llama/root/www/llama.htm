@@ -635,7 +635,7 @@
     </div>
   </main>
 
-  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.216</span></div>
+  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.218</span></div>
 
   <div class="envpanel" id="envpanel">
     <h4>底层运行时</h4>
@@ -1143,22 +1143,32 @@
   }
 
   function probe(){
-    fetch(API + "/health", {cache: "no-store", headers: authHeaders()})
+    /* 同源代理查健康：页面不再直连 :8090 —— https 页面直连明文端口会被浏览器
+       拦成"网络错误"，跨域/keep-alive 也常常只给一个笼统的 NetworkError。 */
+    fetch("/cgi-bin/agent?health=1&_=" + Date.now(), {cache: "no-store", headers: authHeaders()})
       .then(function(r){
-        if (r.status === 401){
+        return r.json().then(function(j){ return {code: r.status, j: j}; },
+                             function(){ return {code: r.status, j: null}; });
+      })
+      .then(function(x){
+        var j = x.j;
+        if (x.code === 401 || (j && j.status === "unauthorized")){
           setState("err", "需要口令");
           if (!probe._asked){
             probe._asked = 1;
             if (askKey("服务开启了访问口令，请输入：")) setTimeout(probe, 300);
           }
-          return null;
+          return;
         }
-        return r.json();
-      })
-      .then(function(j){
-        if (!j) return;
-        if (j.status === "ok"){
+        if (j && j.status === "ok"){
           setState("ok", CONF.model || "已就绪");
+        } else if (j && j.status === "down"){
+          setState("err", "服务未启动");
+          if (!probe._warned){
+            probe._warned = 1;
+            toast("后端没响应：检查 llama-server 是否启用、端口是否对", 5000);
+          }
+          setTimeout(probe, 5000);
         } else {
           setState("load", "模型加载中…");
           setTimeout(probe, 3000);
@@ -1172,6 +1182,37 @@
         }
         setTimeout(probe, 5000);
       });
+  }
+
+  /* 请求一发出就把左上角标成忙碌：不用等下一次 3 秒轮询，用户点了就有反馈 */
+  function markBusy(){
+    var s = document.getElementById("stat");
+    if (s){ s.className = "stat busy"; s.textContent = "（忙碌）"; }
+  }
+  function markIdle(){
+    var s = document.getElementById("stat");
+    if (s){ s.className = "stat idle"; s.textContent = "（空闲）"; }
+  }
+  /* 粗估一段文本的 token 数（中文约 1 字/token，ASCII 约 4 字符/token）。
+     多轮对话必须按它裁历史，否则 4K 上下文一满，llama-server 直接 400。 */
+  function estTok(s){
+    s = String(s || "");
+    var t = 0;
+    for (var i = 0; i < s.length; i++){
+      var c = s.charCodeAt(i);
+      if (c >= 0x2E80) t += 0.9;
+      else if (c > 127) t += 0.9;
+      else t += 0.28;
+    }
+    return t + 4;
+  }
+  function friendlyErr(m){
+    m = String(m || "请求失败");
+    if (/exceeds the available context size/i.test(m))
+      return "对话内容超出模型上下文（4K），请点清空对话或缩短问题后重试";
+    if (/Failed to fetch|NetworkError|Load failed|network error/i.test(m))
+      return "网络连接失败，请确认浏览器和板子在同一网络后重试";
+    return m;
   }
 
   /* ---------- 发送 ---------- */
@@ -1940,6 +1981,7 @@
         continue;
       }
       if (/^\[统计\]/.test(L)){ tail.push({type:"stat", text:L}); continue; }
+      if (/^【字数】/.test(L)){ tail.push({type:"stat", text:L.trim()}); continue; }
       if (/^(⚠|✗|!|↻|  ✗|  !|  ↻)/.test(L)){ tail.push({type:"warn", text:L.trim()}); continue; }
       /* 都不匹配的行：当作上一条工具结果的续行（多行输出很常见） */
       if (cur) cur.result += (cur.result ? "\n" : "") + L.trim();
@@ -2446,19 +2488,48 @@
     var bubble = addMsg("bot", '<span class="typing"><i></i><i></i><i></i></span>');
     bubble.classList.add("agent-bubble");
     setBusy(true);
+    markBusy();
     setTps("");
 
-    fetch("/cgi-bin/agent", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({task: ref + task, max_steps: 5})
-    }).then(function(r){ return r.json(); })
-      .then(function(j){
-        if (!j.ok) throw new Error(j.error || "启动失败");
-        pollAgent(j.job, bubble, Date.now(), task);
-      })
-      .catch(function(e){
-        bubble.innerHTML = '<span class="err">' + esc(e.message || "启动失败") + '</span>';
+    /* 提交任务：20 秒没响应就明确报超时（以前会一直挂着，用户只看到"没跳忙碌"，
+       等浏览器自己超时后弹一个网络错误）。网络层失败自动重试一次。 */
+    function submitAgent(payload, cb, errcb, tryNo){
+      var ac = new AbortController();
+      var timer = setTimeout(function(){ try { ac.abort(); } catch(e){} }, 20000);
+      fetch("/cgi-bin/agent", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: payload,
+        signal: ac.signal
+      }).then(function(r){
+        clearTimeout(timer);
+        return r.json();
+      }).then(function(j){
+        if (!j.ok){
+          var er = new Error(j.error || "启动失败");
+          er.noRetry = true;
+          throw er;
+        }
+        cb(j);
+      }).catch(function(e){
+        clearTimeout(timer);
+        if (e && e.name === "AbortError"){
+          errcb(new Error("提交任务超时（uhttpd 20 秒没响应）"));
+          return;
+        }
+        /* 请求根本没到服务端（keep-alive 连接恰好被对端关掉 / 短暂断网）：重试一次 */
+        if ((tryNo || 0) < 1 && !(e && e.noRetry)){
+          setTimeout(function(){ submitAgent(payload, cb, errcb, (tryNo || 0) + 1); }, 800);
+          return;
+        }
+        errcb(e || new Error("启动失败"));
+      });
+    }
+    submitAgent(JSON.stringify({task: ref + task, max_steps: 5}),
+      function(j){ pollAgent(j.job, bubble, Date.now(), task); },
+      function(e){
+        bubble.innerHTML = '<span class="err">' + esc(friendlyErr(e.message || "启动失败")) + '</span>';
+        markIdle();
         setBusy(false);
       });
   }
@@ -2677,13 +2748,30 @@
 
     ctrl = new AbortController();
     setBusy(true);
+    markBusy();
     setTps("");
 
     var t0 = 0, nChunks = 0, acc = "", finishReason = "";
+    /* 按 token 预算裁历史：4B 的 n_ctx=4096，固定 slice(-6) 在几轮长回答后
+       必然撑爆，llama-server 返回 400（"exceeds the available context size"）。
+       从最新往前收，算上 SYSTEM 和本次要留的 max_tokens。 */
+    var outTok = wantTokens(text);
+    var promptBudget = Math.max(600, 3900 - outTok);
+    var picked = [];
+    var usedTok = estTok(SYSTEM);
+    for (var hi = history.length - 1; hi >= 0; hi--){
+      var hm = history[hi];
+      var htxt = String(hm.content || "");
+      var tti = estTok(htxt) + 6;
+      if (usedTok + tti > promptBudget && picked.length) break;
+      picked.unshift(hm);
+      usedTok += tti;
+      if (picked.length >= 8) break;
+    }
     /* Qwen3 默认会先输出很长的 reasoning_content，页面只收 content 时看起来
        像“没有流式、半天不出字”。聊天请求加 /no_think，让它直接回答；
        3B 的 qwen2.5 不受影响。 */
-    var chatMsgs = history.slice(-6).map(function(m){
+    var chatMsgs = picked.map(function(m){
       if (m.role === "user" && /qwen3/i.test(CONF.model || "")
           && !/^\/no_think/.test(String(m.content || ""))) {
         return {role:"user", content:"/no_think\n" + m.content};
@@ -2692,57 +2780,87 @@
     });
     var body = {
       messages: [{role:"system", content:SYSTEM}].concat(chatMsgs),
-      stream: true, max_tokens: wantTokens(text), temperature: 0.7, top_p: 0.9,
+      stream: true, max_tokens: outTok, temperature: 0.7, top_p: 0.9,
       /* 0.5B 很容易把同一段代码复读十几遍，默认 repeat_penalty 是 1.0（不惩罚） */
       repeat_penalty: 1.15, repeat_last_n: 256, frequency_penalty: 0.3
     };
 
-    fetch(API + "/v1/chat/completions", {
-      method: "POST",
-      headers: authHeaders({"Content-Type": "application/json"}),
-      body: JSON.stringify(body),
-      signal: ctrl.signal
-    }).then(function(resp){
-      if (resp.status === 401) throw new Error("401");
-      if (!resp.ok || !resp.body) throw new Error("HTTP " + resp.status);
-      var reader = resp.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
-      function pump(){
-        return reader.read().then(function(r){
-          if (r.done) return;
-          buf += dec.decode(r.value, {stream:true});
-          var lines = buf.split("\n");
-          buf = lines.pop();
-          for (var i = 0; i < lines.length; i++){
-            var line = lines[i].trim();
-            if (line.indexOf("data:") !== 0) continue;
-            var payload = line.slice(5).trim();
-            if (payload === "[DONE]") continue;
-            var j;
-            try { j = JSON.parse(payload); } catch(e){ continue; }
-            var d = j.choices && j.choices[0] && j.choices[0].delta;
-            var fr = j.choices && j.choices[0] && j.choices[0].finish_reason;
-            if (fr) finishReason = fr;
-            var piece = (d && (d.content || d.reasoning_content)) || "";
-            if (piece){
-              if (!t0) t0 = performance.now();
-              acc += piece; nChunks++;
-              bubble.innerHTML = render(acc, false, true) + '<span class="caret"></span>';
-              scrollDown(false);
-              if (nChunks % 10 === 0 && t0){
-                var secs = (performance.now() - t0) / 1000;
-                if (secs > 0.5) setTps((nChunks / secs).toFixed(1) + " t/s");
+    /* 对话也走同源 CGI 转发（POST /cgi-bin/agent?chat=1）：不再让浏览器
+       直连 8090。https 页面直连明文端口、跨域预检、keep-alive 复用失败，
+       以前都只报一句模糊的"网络错误"。网络层失败且还没收到任何字时自动重试一次。 */
+    function attemptChat(tryNo){
+      var thisCtrl = ctrl;
+      return fetch("/cgi-bin/agent?chat=1", {
+        method: "POST",
+        headers: authHeaders({"Content-Type": "application/json"}),
+        body: JSON.stringify(body),
+        signal: thisCtrl.signal
+      }).then(function(resp){
+        if (resp.status === 401) throw new Error("401");
+        var cty = (resp.headers.get("content-type") || "");
+        if (!resp.ok || !resp.body || cty.indexOf("event-stream") < 0){
+          return resp.text().then(function(t){
+            var msg = "HTTP " + resp.status;
+            try {
+              var j = JSON.parse(t);
+              if (j && j.error) msg = (typeof j.error === "string" ? j.error : (j.error.message || msg));
+              else if (j && j.status === "down") msg = "连不上 llama-server";
+            } catch(e){}
+            if (/^\s*\{/.test(t) && msg === "HTTP 200") msg = t.slice(0, 160);
+            var er = new Error(friendlyErr(msg));
+            er.noRetry = true;
+            throw er;
+          });
+        }
+        var reader = resp.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
+        function pump(){
+          return reader.read().then(function(r){
+            if (r.done) return;
+            buf += dec.decode(r.value, {stream:true});
+            var lines = buf.split("\n");
+            buf = lines.pop();
+            for (var i = 0; i < lines.length; i++){
+              var line = lines[i].trim();
+              if (line.indexOf("data:") !== 0) continue;
+              var payload = line.slice(5).trim();
+              if (payload === "[DONE]") continue;
+              var j;
+              try { j = JSON.parse(payload); } catch(e){ continue; }
+              var d = j.choices && j.choices[0] && j.choices[0].delta;
+              var fr = j.choices && j.choices[0] && j.choices[0].finish_reason;
+              if (fr) finishReason = fr;
+              var piece = (d && (d.content || d.reasoning_content)) || "";
+              if (piece){
+                if (!t0) t0 = performance.now();
+                acc += piece; nChunks++;
+                bubble.innerHTML = render(acc, false, true) + '<span class="caret"></span>';
+                scrollDown(false);
+                if (nChunks % 10 === 0 && t0){
+                  var secs = (performance.now() - t0) / 1000;
+                  if (secs > 0.5) setTps((nChunks / secs).toFixed(1) + " t/s");
+                }
               }
             }
-          }
-          return pump();
-        });
-      }
-      return pump();
-    }).then(function(){
+            return pump();
+          });
+        }
+        return pump();
+      }).catch(function(e){
+        if (e && e.name === "AbortError") throw e;
+        if (!acc && (tryNo || 0) < 1 && !(e && (e.message === "401" || e.noRetry))){
+          return new Promise(function(res){ setTimeout(res, 800); }).then(function(){
+            bubble.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+            return attemptChat((tryNo || 0) + 1);
+          });
+        }
+        throw e;
+      });
+    }
+    attemptChat(0).then(function(){
       finish(null);
     }).catch(function(e){
       if (e && e.name === "AbortError") { finish("__stop__"); return; }
-      finish(e && e.message ? e.message : "请求失败");
+      finish(friendlyErr(e && e.message ? e.message : "请求失败"));
     });
 
     function finish(err){
@@ -2767,7 +2885,7 @@
         toast("输出达到长度上限被截断，可以说「继续写」接着生成", 5000);
       }
       if (err && err !== "__stop__" && err !== "401"){
-        toast(err === "HTTP 503" ? "模型还在加载，稍等再发" : ("请求失败：" + err), 4000);
+        toast(/加载|loading/i.test(err) ? "模型还在加载，稍等再发" : ("请求失败：" + err), 4000);
       }
       ctrl = null;
       scrollDown(false);
@@ -3903,7 +4021,7 @@
           '<div id="vmeet" class="vmeet"></div>' +
         "</div>" +
         '<div class="qask-foot">' +
-          '<span class="ver">htm 3.1.216</span>' +
+          '<span class="ver">htm 3.1.218</span>' +
           '<button class="cancel">取消</button>' +
           '<button class="ok">保存</button>' +
         "</div>" +
@@ -4288,7 +4406,8 @@
       .then(function(d){
         if (!d || !d.ok) { missCnt++; setState('unknown', '（未知）'); return; }
         missCnt = 0;
-        if (d.busy) setState('busy', '（忙碌）');
+        /* busy = agent 任务；model_busy = llama-server 正在算（对话流式/排队） */
+        if (d.busy || d.model_busy) setState('busy', '（忙碌）');
         else setState('idle', '（空闲）');
       })
       .catch(function(){

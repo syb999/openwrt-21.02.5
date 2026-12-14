@@ -27,6 +27,9 @@
 #include <sys/statfs.h>
 #include <sys/wait.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <strings.h>
 #include <ctype.h>
 
@@ -308,7 +311,313 @@ static void prune_jobs(void) {
     closedir(dp);
 }
 
-/* ---------------- 起任务 ---------------- */
+/* ---------------- 本机 llama-server 小客户端 ----------------
+ * 页面只和同源的 /cgi-bin/agent 打交道，不再让浏览器直连 :8090：
+ *   - HTTPS 页面直连明文 8090 会被浏览器拦截/握手超时，表现就是"网络错误"；
+ *   - 跨源/keep-alive 复用/预检失败也都可能只报一个笼统的 NetworkError；
+ *   - 忙闲判断（左上角"忙碌"）需要能问到 llama-server 的 /slots，
+ *     不能只看 agent-c —— 对话流式生成时 agent-c 根本不存在。 */
+static int llama_port(void) {
+    int port = 8090;
+    FILE *f = fopen("/etc/config/llama", "r");
+    if (!f) return port;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        char *p = strstr(line, "option port");
+        if (!p) continue;
+        p += 11;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\'') p++;
+        int v = atoi(p);
+        if (v > 0 && v < 65536) { port = v; break; }
+    }
+    fclose(f);
+    return port;
+}
+
+static int llama_connect(int timeout_ms) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((uint16_t)llama_port());
+    inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) { close(fd); return -1; }
+    return fd;
+}
+
+static int send_all(int fd, const char *buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = send(fd, buf + off, len - off, MSG_NOSIGNAL);
+        if (w <= 0) return -1;
+        off += (size_t)w;
+    }
+    return 0;
+}
+
+static const char *upstream_auth(void) {
+    const char *a = getenv("HTTP_AUTHORIZATION");
+    if (!a || !a[0]) a = getenv("REDIRECT_HTTP_AUTHORIZATION");
+    return (a && a[0]) ? a : NULL;
+}
+
+/* 追加 Authorization 头（去掉 CR/LF，避免头注入） */
+static int append_auth(char *hdr, size_t cap, size_t off) {
+    const char *a = upstream_auth();
+    if (!a || off + 32 >= cap) return (int)off;
+    char clean[512];
+    size_t j = 0;
+    for (; *a && j + 1 < sizeof(clean); a++)
+        if (*a != '\r' && *a != '\n') clean[j++] = *a;
+    clean[j] = 0;
+    if (!j) return (int)off;
+    int n = snprintf(hdr + off, cap - off, "Authorization: %s\r\n", clean);
+    return n > 0 ? (int)(off + (size_t)n) : (int)off;
+}
+
+static int llama_busy(void) {
+    int fd = llama_connect(800);
+    if (fd < 0) return 0;
+    static const char req[] = "GET /slots HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    int busy = 0;
+    if (send_all(fd, req, sizeof(req) - 1) == 0) {
+        char buf[8192];
+        ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
+        if (n > 0) {
+            buf[n] = 0;
+            if (strstr(buf, "\"is_processing\":true") || strstr(buf, "\"is_processing\": true"))
+                busy = 1;
+        }
+    }
+    close(fd);
+    return busy;
+}
+
+/* 把 llama-server 的上游 body 从 chunked 里解出来（/health 用，小响应） */
+static void dechunk_small(const char *src, char *dst, size_t cap) {
+    size_t o = 0;
+    const char *p = src;
+    while (*p && o + 1 < cap) {
+        char *endp = NULL;
+        unsigned long cl = strtoul(p, &endp, 16);
+        if (endp == p) break;
+        const char *eol = strstr(p, "\r\n");
+        if (!eol) break;
+        p = eol + 2;
+        if (cl == 0) break;
+        size_t take = cl < cap - 1 - o ? (size_t)cl : cap - 1 - o;
+        memcpy(dst + o, p, take);
+        o += take;
+        p += cl;
+        if (p[0] == '\r' && p[1] == '\n') p += 2;
+    }
+    dst[o] = 0;
+}
+
+/* GET ?health=1：同源代理 llama-server 的 /health */
+static void do_health(void) {
+    int fd = llama_connect(1500);
+    if (fd < 0) {
+        printf("Content-Type: application/json; charset=utf-8\r\n"
+               "Cache-Control: no-store\r\n\r\n{\"status\":\"down\"}");
+        return;
+    }
+    char hdr[1024];
+    int hn = snprintf(hdr, sizeof(hdr),
+        "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
+    hn = append_auth(hdr, sizeof(hdr), (size_t)hn);
+    hn += snprintf(hdr + hn, sizeof(hdr) - (size_t)hn, "\r\n");
+    if (send_all(fd, hdr, (size_t)hn) != 0) {
+        close(fd);
+        printf("Content-Type: application/json; charset=utf-8\r\n"
+               "Cache-Control: no-store\r\n\r\n{\"status\":\"down\"}");
+        return;
+    }
+    char buf[8192];
+    size_t tot = 0;
+    ssize_t n;
+    while (tot < sizeof(buf) - 1
+           && (n = recv(fd, buf + tot, sizeof(buf) - 1 - tot, 0)) > 0)
+        tot += (size_t)n;
+    close(fd);
+    buf[tot] = 0;
+    int code = 200;
+    if (buf[0]) sscanf(buf, "HTTP/1.%*d %d", &code);
+    char *sep = strstr(buf, "\r\n\r\n");
+    const char *body = sep ? sep + 4 : "{\"status\":\"down\"}";
+    char decoded[2048];
+    if (sep && strcasestr(buf, "Transfer-Encoding: chunked")) {
+        dechunk_small(body, decoded, sizeof(decoded));
+        body = decoded;
+    }
+    printf("Status: %d %s\r\n", code, code == 200 ? "OK" : "Service Unavailable");
+    printf("Content-Type: application/json; charset=utf-8\r\n"
+           "Cache-Control: no-store\r\n\r\n%s", body);
+    fflush(stdout);
+}
+
+/* POST ?chat=1：把 /v1/chat/completions 流式转发到同源 CGI。
+ * 上游必回 chunked（哪怕请求写的是 HTTP/1.0），这里解包后原样吐 SSE；
+ * 转发前先送一行 SSE 注释把响应头冲出去，长时间 prefill 期间浏览器也能
+ * 立刻进入"已响应"状态，不会看着像卡死。 */
+static void do_chat_proxy(const char *body, size_t blen) {
+    int fd = llama_connect(3000);
+    if (fd < 0) {
+        out_json("{\"ok\":0,\"error\":\"连不上 llama-server（端口 %d）\"}", llama_port());
+        return;
+    }
+    struct timeval tv = { 1800, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    char hdr[1400];
+    int hn = snprintf(hdr, sizeof(hdr),
+        "POST /v1/chat/completions HTTP/1.0\r\nHost: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\nContent-Length: %zu\r\n", blen);
+    hn = append_auth(hdr, sizeof(hdr), (size_t)hn);
+    hn += snprintf(hdr + hn, sizeof(hdr) - (size_t)hn, "\r\n");
+    if (send_all(fd, hdr, (size_t)hn) != 0 || send_all(fd, body, blen) != 0) {
+        close(fd);
+        out_json("{\"ok\":0,\"error\":\"向 llama-server 发请求失败\"}");
+        return;
+    }
+
+    char rbuf[8192];
+    size_t have = 0;
+    char *hdend = NULL;
+    while (have < sizeof(rbuf) - 1) {
+        ssize_t n = recv(fd, rbuf + have, sizeof(rbuf) - 1 - have, 0);
+        if (n <= 0) break;
+        have += (size_t)n;
+        rbuf[have] = 0;
+        hdend = strstr(rbuf, "\r\n\r\n");
+        if (hdend) break;
+    }
+    if (!hdend) {
+        close(fd);
+        out_json("{\"ok\":0,\"error\":\"llama-server 没有返回有效响应\"}");
+        return;
+    }
+    int code = 0;
+    sscanf(rbuf, "HTTP/1.%*d %d", &code);
+    size_t hdrlen = (size_t)(hdend + 4 - rbuf);
+    size_t rest = have - hdrlen;
+    int chunked = strcasestr(rbuf, "Transfer-Encoding: chunked") != NULL;
+
+    if (code != 200) {
+        char eb[8192];
+        size_t et = 0;
+        if (rest > 0) {
+            size_t c = rest < sizeof(eb) - 1 ? rest : sizeof(eb) - 1;
+            memcpy(eb, rbuf + hdrlen, c);
+            et = c;
+        }
+        while (et < sizeof(eb) - 1) {
+            ssize_t n = recv(fd, eb + et, sizeof(eb) - 1 - et, 0);
+            if (n <= 0) break;
+            et += (size_t)n;
+        }
+        eb[et] = 0;
+        close(fd);
+        if (chunked) { char cut[8192]; dechunk_small(eb, cut, sizeof(cut)); snprintf(eb, sizeof(eb), "%s", cut); }
+        printf("Status: %d %s\r\n", code,
+               code == 400 ? "Bad Request" : (code == 401 ? "Unauthorized" : "Error"));
+        printf("Content-Type: application/json; charset=utf-8\r\n"
+               "Cache-Control: no-store\r\n\r\n%s", eb);
+        fflush(stdout);
+        return;
+    }
+
+    printf("Content-Type: text/event-stream; charset=utf-8\r\n"
+           "Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n");
+    printf(": connected\n\n");
+    fflush(stdout);
+
+    if (!chunked) {
+        if (rest > 0) { fwrite(rbuf + hdrlen, 1, rest, stdout); fflush(stdout); }
+        for (;;) {
+            ssize_t n = recv(fd, rbuf, sizeof(rbuf), 0);
+            if (n <= 0) break;
+            if (fwrite(rbuf, 1, (size_t)n, stdout) != (size_t)n) break;
+            fflush(stdout);
+        }
+        close(fd);
+        return;
+    }
+
+    /* chunked 解包并边收边发 */
+    char raw[16384];
+    size_t rl = 0;
+    if (rest > 0) {
+        size_t c = rest < sizeof(raw) ? rest : sizeof(raw);
+        memcpy(raw, rbuf + hdrlen, c);
+        rl = c;
+    }
+    size_t chunk_left = 0;
+    int need_crlf = 0;
+    for (;;) {
+        if (rl == 0) {
+            ssize_t n = recv(fd, raw, sizeof(raw), 0);
+            if (n <= 0) break;
+            rl = (size_t)n;
+        }
+        if (chunk_left > 0) {
+            size_t take = rl < chunk_left ? rl : chunk_left;
+            if (fwrite(raw, 1, take, stdout) != take) break;
+            fflush(stdout);
+            memmove(raw, raw + take, rl - take);
+            rl -= take;
+            chunk_left -= take;
+            if (chunk_left == 0) need_crlf = 1;
+            continue;
+        }
+        if (need_crlf) {
+            if (rl < 2) {
+                ssize_t n = recv(fd, raw + rl, sizeof(raw) - rl, 0);
+                if (n <= 0) break;
+                rl += (size_t)n;
+                continue;
+            }
+            size_t skip = (raw[0] == '\r' && raw[1] == '\n') ? 2 : (raw[0] == '\n' ? 1 : 2);
+            memmove(raw, raw + skip, rl - skip);
+            rl -= skip;
+            need_crlf = 0;
+            continue;
+        }
+        char *nl = memchr(raw, '\n', rl);
+        if (!nl) {
+            if (rl < sizeof(raw) - 1) {
+                ssize_t n = recv(fd, raw + rl, sizeof(raw) - rl, 0);
+                if (n <= 0) break;
+                rl += (size_t)n;
+                continue;
+            }
+            break;
+        }
+        char hex[32] = {0};
+        size_t cpy = (size_t)(nl - raw);
+        if (cpy > sizeof(hex) - 1) cpy = sizeof(hex) - 1;
+        memcpy(hex, raw, cpy);
+        char *semi = strchr(hex, ';');
+        if (semi) *semi = 0;
+        unsigned long cl = strtoul(hex, NULL, 16);
+        size_t line_len = (size_t)(nl - raw) + 1;
+        memmove(raw, raw + line_len, rl - line_len);
+        rl -= line_len;
+        if (cl == 0) break;
+        chunk_left = (size_t)cl;
+    }
+    close(fd);
+}
+
+/* ---------------- 收尾：转发完把剩余 buffered 数据送出的占位（当前同函数内处理） ---------------- */
+
 static int job_running(pid_t *pid_out) {
     FILE *f = fopen(JOBS "/.running", "r");
     if (!f) return 0;
@@ -316,8 +625,37 @@ static int job_running(pid_t *pid_out) {
     if (fscanf(f, "%d", &pid) != 1) { fclose(f); return 0; }
     fclose(f);
     if (pid <= 0) return 0;
-    if (kill((pid_t)pid, 0) == 0) { if (pid_out) *pid_out = (pid_t)pid; return 1; }
-    return 0;
+    if (kill((pid_t)pid, 0) != 0) {
+        /* 进程已经结束：别留脏 pid —— 这台机器 pid 回绕很快（32768），
+         * 旧 pid 被别的进程复用后，会一直误判"有任务在跑"、拒收新任务，
+         * 甚至把无关进程当成任务 kill 掉。 */
+        unlink(JOBS "/.running");
+        return 0;
+    }
+    /* 进程还在：确认它真的是 agent 任务，而不是被复用的 pid */
+    char cp[64], cb[512];
+    snprintf(cp, sizeof(cp), "/proc/%d/cmdline", pid);
+    int cfd = open(cp, O_RDONLY);
+    int n = -1;
+    if (cfd >= 0) { n = (int)read(cfd, cb, sizeof(cb) - 1); close(cfd); }
+    if (n > 0) {
+        cb[n] = 0;
+        const char *base = strrchr(cb, '/');
+        base = base ? base + 1 : cb;
+        if (strcmp(base, "agent-c") != 0
+            && !(strcmp(base, "agent") == 0 && strstr(cb, "/opt/llama/agent/"))) {
+            /* do_task 刚 fork、还没 execl 的瞬间 cmdline 还是 /www/cgi-bin/agent：
+             * 5 秒内且 .running 刚写，算在启动中；否则判为 pid 复用。 */
+            struct stat st;
+            int fresh = (stat(JOBS "/.running", &st) == 0 && time(NULL) - st.st_mtime < 5);
+            if (!(fresh && strstr(cb, "/www/cgi-bin/agent"))) {
+                unlink(JOBS "/.running");
+                return 0;
+            }
+        }
+    }
+    if (pid_out) *pid_out = (pid_t)pid;
+    return 1;
 }
 
 /* 停掉当前 agent 任务：读 .running 里的 pid，先 SIGTERM，
@@ -485,25 +823,23 @@ static void do_model_dl(const char *key) {
 }
 
 static void do_stop_job(void) {
-    char pf[600];
-    snprintf(pf, sizeof(pf), "%s/.running", JOBS);
-    FILE *f = fopen(pf, "r");
-    int pid = 0;
-    if (f) { if (fscanf(f, "%d", &pid) != 1) pid = 0; fclose(f); }
-    if (pid <= 0 || kill((pid_t)pid, 0) != 0) {
-        unlink(pf);
+    pid_t pid = 0;
+    /* 先校验 .running 里的 pid 真是 agent 任务：pid 回绕后直接 kill 会误杀
+     * 无关进程（例如刚好复用了这个号的 CGI/daemon）。 */
+    if (!job_running(&pid)) {
+        unlink(JOBS "/.running");
         out_json("{\"ok\":1,\"stopped\":0,\"note\":\"没有在跑的任务\"}");
         return;
     }
-    kill((pid_t)pid, SIGTERM);
+    kill(pid, SIGTERM);
     for (int i = 0; i < 20; i++) {          /* 最多等 2 秒 */
         usleep(100000);
-        if (kill((pid_t)pid, 0) != 0) break;
+        if (kill(pid, 0) != 0) break;
     }
     int hard = 0;
-    if (kill((pid_t)pid, 0) == 0) { kill((pid_t)pid, SIGKILL); hard = 1; }
-    unlink(pf);
-    out_json("{\"ok\":1,\"stopped\":1,\"pid\":%d,\"hard\":%d}", pid, hard);
+    if (kill(pid, 0) == 0) { kill(pid, SIGKILL); hard = 1; }
+    unlink(JOBS "/.running");
+    out_json("{\"ok\":1,\"stopped\":1,\"pid\":%d,\"hard\":%d}", (int)pid, hard);
 }
 
 static void do_task(const char *body) {
@@ -773,14 +1109,18 @@ static int find_agent_proc(pid_t *out) {
         close(fd);
         if (n <= 0) continue;
         buf[n] = 0;
-        /* 先按 argv[0] 的 basename 判断：命令行直接跑的叫 agent，
-         * CGI 起的是 agent-c，两个都要认。用 basename 比 strstr 准，
-         * 否则 "grep agent" 之类的进程也会被误判成忙。 */
+        /* 只认 /opt/llama/agent/{agent-c,agent}（含 argv[0] 为相对路径但参数里带
+         * /opt/llama/agent/ 的直跑）。不要把 /www/cgi-bin/agent（CGI 自己）算进去：
+         * 一次缓慢的 CGI（上传/插件）会让左上角误闪"忙碌"，更糟的是 do_task
+         * 的互斥逻辑和它不一致。CI 起的进程 argv[0] 是 /opt/llama/agent/agent-c。 */
         {
             const char *b = strrchr(buf, '/');
             b = b ? b + 1 : buf;
-            if (strcmp(b, "agent") != 0 && strcmp(b, "agent-c") != 0) continue;
+            if (strcmp(b, "agent-c") != 0
+                && !(strcmp(b, "agent") == 0 && strstr(buf, "/opt/llama/agent/")))
+                continue;
         }
+        if (strstr(buf, "/www/cgi-bin/agent")) continue;
         for (ssize_t i = 0; i < n; i++) if (buf[i] == '\0') buf[i] = ' ';
         if (strstr(buf, "--env") || strstr(buf, "--auto-list")) continue;  /* 查询类，不算忙 */
         if (strstr(buf, "--daemon")) continue;   /* 后台守护，不是用户等的任务 */
@@ -792,12 +1132,19 @@ static int find_agent_proc(pid_t *out) {
     return found;
 }
 
-/* 页面左上角那个（忙碌）/（空闲）就是问这个 */
+/* 页面左上角那个（忙碌）/（空闲）就是问这个。
+ * 除了 agent 任务，还要看 llama-server 的 slot：对话模式流式生成、
+ * 以及排队等在后面的请求，agent-c 都不存在，以前永远显示"空闲"。
+ * 顺便：请求在 llama-server 排队时 is_processing 也可能是 false，
+ * 但通常占着 slot 的那个处于处理中，足够用来提示"模型在忙"。 */
 static void do_status(void) {
     pid_t pid = 0;
     int busy = job_running(&pid);            /* 先看 .running（CGI 提交的任务） */
     if (!busy) busy = find_agent_proc(&pid); /* 再看真实进程（命令行直接跑的） */
-    out_json("{\"ok\":1,\"busy\":%d,\"pid\":%d}", busy ? 1 : 0, busy ? (int)pid : 0);
+    int model_busy = 0;
+    if (!busy) model_busy = llama_busy();
+    out_json("{\"ok\":1,\"busy\":%d,\"pid\":%d,\"model_busy\":%d}",
+             busy ? 1 : 0, busy ? (int)pid : 0, model_busy);
 }
 
 /* ---------------- base64 解码 ---------------- */
@@ -1543,6 +1890,7 @@ int main(void) {
     char q[1024];
     snprintf(q, sizeof(q), "%s", qs);
     char *pjob = NULL, *penv = NULL, *pfile = NULL, *pupload = NULL, *pstat = NULL;
+    char *pchat = NULL, *phealth = NULL;
     char *pplug = NULL, *preq = NULL, *pop = NULL, *pname = NULL, *purl = NULL;  /* ?plug=插件名&req=base64(JSON) 或 &op=&name=&url= */
     char *pauto = NULL, *pargs = NULL, *pautolist = NULL, *pdaemon = NULL, *pautostop = NULL;
     char *pautostate = NULL;
@@ -1567,6 +1915,8 @@ int main(void) {
         else if (!strcmp(t, "raw")) g_raw = (v && v[0] == '1');
         else if (!strcmp(t, "offset")) g_off = atol(v);
         else if (!strcmp(t, "status")) pstat = v;
+        else if (!strcmp(t, "chat")) pchat = v;
+        else if (!strcmp(t, "health")) phealth = v;
         else if (!strcmp(t, "auto")) pauto = v;
         else if (!strcmp(t, "args")) pargs = v;
         else if (!strcmp(t, "auto_list")) pautolist = v;
@@ -1614,6 +1964,7 @@ int main(void) {
         return 0;
     }
     if (pstat && !strcmp(pstat, "1")) { do_status(); return 0; }
+    if (phealth && !strcmp(phealth, "1")) { do_health(); return 0; }
     if (penv && !strcmp(penv, "1")) { do_env(); return 0; }
     if (pfile && pfile[0])          { do_file(pfile); return 0; }
     if (pjob && pjob[0])            { do_poll(pjob); return 0; }
@@ -1691,6 +2042,11 @@ int main(void) {
         size_t blen = 0;
         char *body = read_body(&blen);
         if (!body) { out_json("{\"ok\":0,\"error\":\"请求体为空或过大\"}"); return 0; }
+        if (pchat && !strcmp(pchat, "1")) {
+            do_chat_proxy(body, blen);
+            free(body);
+            return 0;
+        }
         if (pupload && !strcmp(pupload, "1")) {
             if (g_raw) do_raw_upload(body, blen, pname);
             else do_upload(body);
