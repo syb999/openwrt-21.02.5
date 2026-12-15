@@ -1,18 +1,67 @@
 #!/bin/sh
-# imgup <输入图片> <输出图片> [倍数 2|4] [av3|general]
+# imgup-rk3576 <输入图片> <输出图片> [倍数 2|4] [av3|general]
 # 用 RKNPU 跑 Real-ESRGAN：解图 → 分块超分 → 编码回图片
-set -e
-IN="$1"; OUT="$2"; SCALE="${3:-4}"; WHICH="${4:-general}"
-[ -f "$IN" ] || { echo "用法: imgup 输入 输出 [2|4] [general]"; exit 2; }
+# 出错时把原因打到 stderr（上层 image 插件会收集进错误提示），不再静默失败。
+set -u
+IN="${1:-}"; OUT="${2:-}"; SCALE="${3:-4}"; WHICH="${4:-general}"
+[ -f "$IN" ] || { echo "用法: imgup 输入 输出 [2|4] [general] (输入不存在: $IN)" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "缺少输出路径" >&2; exit 2; }
+case "$SCALE" in 2|4) ;; *) SCALE=4 ;; esac
+
+FF=$(command -v ffmpeg 2>/dev/null || true)
+[ -n "$FF" ] && [ -x "$FF" ] || FF=/usr/bin/ffmpeg-rkrga
+[ -x "$FF" ] || { echo "找不到 ffmpeg（stock 或 ffmpeg-rkrga）" >&2; exit 3; }
+FP=$(command -v ffprobe 2>/dev/null || true)
+[ -n "$FP" ] && [ -x "$FP" ] || FP=/usr/bin/ffprobe-rkrga
+if [ ! -x "$FP" ]; then
+    echo "找不到 ffprobe（stock ffprobe 或 ffprobe-rkrga 都没装，装 ffprobe 包）" >&2
+    exit 3
+fi
+
+SR=/opt/realesrgan-rk3576/sr_img
+LD=/opt/glibc/ld-linux-aarch64.so.1
+[ -x "$LD" ] || { echo "缺少 $LD（rk35xx-npu-runtime 未装好）" >&2; exit 3; }
+[ -x "$SR" ] || { echo "缺少 $SR（realesrgan-rk3576 未正确安装，sr_img 没解包出来）" >&2; exit 3; }
+
 MODEL=/opt/realesrgan-rk3576/models/realesr-general-x4v3_640x360.rknn
-[ -f "$MODEL" ] || MODEL=$(ls /opt/realesrgan-rk3576/models/*.rknn | head -1)
-W=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$IN")
-H=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$IN")
-T=/tmp/imgup_$$; mkdir -p "$T"
-ffmpeg -v error -y -i "$IN" -pix_fmt rgb24 "$T/in.rgb"
-env LD_LIBRARY_PATH=/opt/glibc:/opt/rknpu /opt/glibc/ld-linux-aarch64.so.1 \
-    /opt/realesrgan-rk3576/sr_img "$MODEL" "$T/in.rgb" "$W" "$H" "$T/out.rgb" "$SCALE" 32
-OW=$((W*SCALE)); OH=$((H*SCALE))
-ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s ${OW}x${OH} -i "$T/out.rgb" "$OUT"
-rm -rf "$T"
+[ -f "$MODEL" ] || MODEL=$(ls /opt/realesrgan-rk3576/models/*.rknn 2>/dev/null | head -1)
+[ -n "${MODEL:-}" ] && [ -f "$MODEL" ] || { echo "缺少 Real-ESRGAN 模型（/opt/realesrgan-rk3576/models/*.rknn）" >&2; exit 3; }
+
+W=$("$FP" -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$IN" 2>/dev/null | tr -dc '0-9')
+H=$("$FP" -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$IN" 2>/dev/null | tr -dc '0-9')
+if [ -z "$W" ] || [ -z "$H" ] || [ "$W" -le 0 ] 2>/dev/null || [ "$H" -le 0 ] 2>/dev/null; then
+    echo "读不出图片尺寸（ffprobe 无法解析 $IN）" >&2
+    exit 4
+fi
+
+OW=$((W * SCALE)); OH=$((H * SCALE))
+NEED_KB=$(( (W * H * 3 + OW * OH * 3) / 1024 + 400 * 1024 ))
+AVAIL_KB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)
+if [ -n "${AVAIL_KB:-}" ] && [ "$AVAIL_KB" -gt 0 ] 2>/dev/null && [ "$AVAIL_KB" -lt "$NEED_KB" ]; then
+    echo "图片太大：${W}x${H} 放大 ${SCALE} 倍约需 $((NEED_KB / 1024))MB 内存，当前可用 $((AVAIL_KB / 1024))MB" >&2
+    exit 5
+fi
+
+T=/tmp/imgup_$$
+trap 'rm -rf "$T"' EXIT INT TERM
+mkdir -p "$T" || { echo "建临时目录失败: $T" >&2; exit 5; }
+
+"$FF" -v error -y -i "$IN" -pix_fmt rgb24 -f rawvideo "$T/in.rgb" 2>"$T/ff1.err" || {
+    echo "ffmpeg 解图失败: $(cat "$T/ff1.err" 2>/dev/null | head -c 300)" >&2
+    exit 6
+}
+[ -s "$T/in.rgb" ] || { echo "ffmpeg 解图结果为空" >&2; exit 6; }
+
+env LD_LIBRARY_PATH=/opt/glibc:/opt/rknpu "$LD" \
+    "$SR" "$MODEL" "$T/in.rgb" "$W" "$H" "$T/out.rgb" "$SCALE" 32 2>"$T/sr.err" || {
+    echo "NPU 推理失败: $(cat "$T/sr.err" 2>/dev/null | head -c 400)" >&2
+    exit 7
+}
+[ -s "$T/out.rgb" ] || { echo "sr_img 没有产生输出数据（$T/out.rgb 为空）" >&2; exit 7; }
+
+"$FF" -v error -y -f rawvideo -pix_fmt rgb24 -s "${OW}x${OH}" -i "$T/out.rgb" "$OUT" 2>"$T/ff2.err" || {
+    echo "ffmpeg 编码输出失败: $(cat "$T/ff2.err" 2>/dev/null | head -c 300)" >&2
+    exit 8
+}
+[ -s "$OUT" ] || { echo "输出文件为空: $OUT" >&2; exit 8; }
 echo "完成: $IN ${W}x${H} -> $OUT ${OW}x${OH}"

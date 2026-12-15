@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=realesrgan-rk3576
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_ARCH:=aarch64_cortex-a53
 PKG_LICENSE:=BSD-3-Clause
 
@@ -29,7 +29,9 @@ endef
 
 define Package/realesrgan-rk3576/install
 	$(INSTALL_DIR) $(1)/opt/realesrgan-rk3576/models
-	$(INSTALL_DATA) ./files/sr_img.tgz $(1)/opt/realesrgan-rk3576/
+	$(INSTALL_DIR) $(1)/opt/realesrgan-rk3576
+	tar xzf ./files/sr_img.tgz -C $(1)/opt/realesrgan-rk3576/
+	chmod 755 $(1)/opt/realesrgan-rk3576/sr_img
 	$(INSTALL_DATA) ./files/models/*.rknn $(1)/opt/realesrgan-rk3576/models/
 	$(INSTALL_BIN) ./files/demoire.py $(1)/opt/realesrgan-rk3576/demoire.py
 	$(INSTALL_DIR) $(1)/usr/bin
@@ -39,7 +41,11 @@ endef
 define Package/realesrgan-rk3576/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
-cd /opt/realesrgan-rk3576 && tar xzf sr_img.tgz && rm -f sr_img.tgz && chmod +x sr_img imgup-rk3576 2>/dev/null
+# 同 rk3566：固件镜像构建时 postinst 不执行，sr_img 必须在 install 阶段就装好
+if [ -f /opt/realesrgan-rk3576/sr_img.tgz ]; then
+	(cd /opt/realesrgan-rk3576 && tar xzf sr_img.tgz && rm -f sr_img.tgz)
+fi
+chmod +x /opt/realesrgan-rk3576/sr_img /usr/bin/imgup-rk3576 2>/dev/null
 exit 0
 endef
 

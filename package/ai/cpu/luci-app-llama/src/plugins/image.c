@@ -67,10 +67,18 @@ static int jget_int(const char *js, const char *key, int def) {
     return n ? atoi(buf) : def;
 }
 
+static void jesc(const char *src, char *dst, size_t cap);
+
 static char *jerr(const char *msg) {
-    char *o = malloc(strlen(msg) + 40);
-    if (!o) return NULL;
-    snprintf(o, strlen(msg) + 40, "{\"error\":\"%s\"}", msg);
+    size_t sl = strlen(msg);
+    char *esc = malloc(sl * 2 + 16);
+    if (!esc) return NULL;
+    jesc(msg, esc, sl * 2 + 16);
+    size_t el = strlen(esc);
+    char *o = malloc(el + 32);
+    if (!o) { free(esc); return NULL; }
+    snprintf(o, el + 32, "{\"error\":\"%s\"}", esc);
+    free(esc);
     return o;
 }
 
@@ -155,12 +163,46 @@ static char *run_fix(const char *json_in) {
     /* 简单 shell 引号：路径里不会有单引号就够用 */
     snprintf(q1, sizeof(q1), "'%s'", path);
     snprintf(q2, sizeof(q2), "'%s'", out);
+    char logf[900];
+    snprintf(logf, sizeof(logf), WORK_DIR "/gen/fix_%ld_%d.err", (long)time(NULL), (int)getpid());
     char cmd[4000];
-    snprintf(cmd, sizeof(cmd), "/usr/bin/imgup %s %s %d >/dev/null 2>&1", q1, q2, scale);
-    if (system(cmd) != 0) {
+    /* 保留 imgup 的 stderr：以前丢进 /dev/null，出错只能报一句含糊的
+     * "NPU推理出错或内存不够"，没法知道是缺 sr_img / 缺 ffprobe / 图太大。 */
+    snprintf(cmd, sizeof(cmd), "/usr/bin/imgup %s %s %d >%s 2>&1", q1, q2, scale, logf);
+    int rc = system(cmd);
+    if (rc != 0) {
+        char reason[700] = {0};
+        FILE *lf = fopen(logf, "r");
+        if (lf) {
+            size_t n = fread(reason, 1, sizeof(reason) - 1, lf);
+            fclose(lf);
+            /* 压成一行，去掉尾部不完整的 UTF-8 序列 */
+            for (size_t i = 0; i < n; i++) {
+                if (reason[i] == '\n' || reason[i] == '\r' || reason[i] == '\t') reason[i] = ' ';
+            }
+            while (n > 0 && reason[n - 1] == ' ') n--;
+            if (n > 0 && ((unsigned char)reason[n - 1] & 0x80)) {
+                size_t st = n;
+                while (st > 0 && n - st < 4 && ((unsigned char)reason[st - 1] & 0xC0) == 0x80) st--;
+                if (st > 0) st--;
+                unsigned char lead = (unsigned char)reason[st];
+                int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+                if (n - st < (size_t)need) n = st;
+            }
+            reason[n] = 0;
+        }
         unlink(out);
-        return jerr("修复失败（NPU 推理出错，或图片太大内存不够）");
+        unlink(logf);
+        if (reason[0]) {
+            char m[900];
+            snprintf(m, sizeof(m), "修复失败：%s", reason);
+            return jerr(m);
+        }
+        char m[200];
+        snprintf(m, sizeof(m), "修复失败：imgup 退出码 %d（NPU 推理出错，或图片太大内存不够）", rc);
+        return jerr(m);
     }
+    unlink(logf);
     struct stat st;
     if (stat(out, &st) != 0 || st.st_size < 1000) { unlink(out); return jerr("没生成输出文件"); }
 
