@@ -618,6 +618,21 @@ static void handle_chat(int fd, const char *hdrs, const char *body, size_t blen)
         else send_all(fd, "data: [DONE]\n\n", 14);
         fprintf(stderr, "[rkllm-server] run ret=%d error=%d wall=%.2fs\n", ret, q.error, wall);
     } else if (q.stream) {
+        /* 流式：result_cb 在没有 </think> 壳且正文 <256 字节时会一直攒在
+           q->acc 里等 /think。Qwen3-4B-Instruct-2507 这类不输出思考壳的模型，
+           短回答永远不会触发发送，结束时必须把剩余的正文补发出去，否则 SSE
+           只有空的 finish chunk，页面会显示"出错：null"。 */
+        if (!q.prologue_done && q.acc.p && q.acc.len) {
+            const char *out = q.acc.p;
+            char *c = strstr(out, THINK_CLOSE);
+            if (c) {
+                out = c + strlen(THINK_CLOSE);
+            } else if ((c = strstr(out, THINK_OPEN))) {
+                out = c + strlen(THINK_OPEN);
+            }
+            while (*out == '\n' || *out == ' ' || *out == '\t') out++;
+            if (*out) sse_text(&q, out);
+        }
         buf_t b = {0};
         bprintf(&b, "data: {\"id\":\"%s\",\"object\":\"chat.completion.chunk\","
                     "\"created\":%ld,\"model\":\"%s\",\"choices\":[{\"index\":0,\"delta\":{},"

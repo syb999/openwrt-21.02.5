@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import threading
@@ -102,10 +103,12 @@ def die(msg):
 
 def probe(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
-                        '-show_entries', 'stream=width,height,r_frame_rate,sample_aspect_ratio,display_aspect_ratio',
+                        '-show_entries', 'stream=width,height,r_frame_rate,sample_aspect_ratio,display_aspect_ratio:format=duration',
                         '-of', 'json', path], capture_output=True, text=True)
     try:
-        st = json.loads(r.stdout)['streams'][0]
+        j = json.loads(r.stdout)
+        st = j['streams'][0]
+        dur = float(j.get('format', {}).get('duration') or 0)
     except Exception:
         die('ffprobe 失败: %s' % path)
     w, h = int(st['width']), int(st['height'])
@@ -131,7 +134,7 @@ def probe(path):
                 dar = 0.0
     if dar <= 0:
         dar = w / float(h)
-    return w, h, fps, dar
+    return w, h, fps, dar, dur
 
 
 
@@ -168,7 +171,7 @@ def main():
     if not os.path.exists(src):
         die('文件不存在: %s' % src)
 
-    w, h, fps, dar = probe(src)
+    w, h, fps, dar, dur = probe(src)
     if max(w, h) > 1280 and min(w, h) > 720:
         die('源片 %dx%d 已经是高清，不需要跑超分' % (w, h))
     score, mname, model, tw, th, nx, ny, waste = pick_model(w, h)
@@ -200,16 +203,49 @@ def main():
                 best = (d, free)
         return best[0] if best else '/tmp'
 
-    # 需求按 1GB 估（更准的算法要在解码后才知道帧数，而解码本身就好几分钟）
-    _need = int(1024 * 1024 * 1024)
-    _tmpdir = _pick_tmpdir(_need)
+    # 中间文件（整段未压缩 RGB）会很大：按帧数估算输入+输出总大小。
+    # /tmp 是 tmpfs（内存盘，快很多，但会吃内存），只有剩余内存够才用它；
+    # 否则退到磁盘 /opt/rkllm/out，避免把内存挤爆。
+    nfr = int(dur * fps + 0.5) if dur > 0 else 1
+    need_bytes = (w * h * 3 + (w * 2) * (h * 2) * 3) * max(1, nfr) + (64 << 20)
+    mem_avail = 0
+    try:
+        with open('/proc/meminfo') as f:
+            for ln in f:
+                if ln.startswith('MemAvailable:'):
+                    mem_avail = int(ln.split()[1]) * 1024
+                    break
+    except Exception:
+        pass
+    cands = []
+    if os.environ.get('SR_TMP'):
+        cands.append(os.environ['SR_TMP'])
+    cands += ['/tmp', '/opt/rkllm/out', '/opt/sr-tmp']
+    _tmpdir = None
+    for d in cands:
+        try:
+            if not os.path.isdir(d):
+                os.makedirs(d, exist_ok=True)
+            st = os.statvfs(d)
+            free = st.f_bavail * st.f_frsize
+        except Exception:
+            continue
+        if free < need_bytes:
+            continue
+        if d == '/tmp' and mem_avail and mem_avail < need_bytes + (768 << 20):
+            continue
+        _tmpdir = d
+        break
+    if not _tmpdir:
+        _tmpdir = '/opt/rkllm/out'
     tmp = tempfile.mkdtemp(prefix='sr_', dir=_tmpdir)
-    sys.stderr.write('临时目录：%s（中间文件会放在这里，别用 tmpfs）\n' % tmp)
+    sys.stderr.write('临时目录：%s\n' % tmp)
     raw_in = os.path.join(tmp, 'in.rgb')
     raw_out = os.path.join(tmp, 'out.rgb')
     env = dict(os.environ, LD_LIBRARY_PATH=LIBPATH)
     fsz = w * h * 3
     n = 0                      # 提前定义：解码失败时 finally 里的进度也要能算
+    proc = None                # 常驻推理子进程（异常时 finally 里收尸）
 
     try:
         sys.stderr.write('解码...\n')
@@ -288,6 +324,42 @@ def main():
             xi = np.arange(tw_out) * W // tw_out
             return o4[yi][:, xi].astype(np.float32)
 
+        BIN2 = os.path.join(DIR, 'sr_infer')
+        use_fast = os.path.exists(BIN2) and os.access(BIN2, os.X_OK)
+        if not use_fast:
+            die('缺少 %s（sr-rk3576 包没装全）' % BIN2)
+        hmode = 'out4x' if single else 'out2x'
+        proc = subprocess.Popen([LOADER, BIN2, model, str(tw), str(th), hmode],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                env=env, bufsize=0)
+
+        def pipe_send_batch(payload, count):
+            hdr = struct.pack('<I', count)
+            mv = memoryview(hdr + payload)
+            fd = proc.stdin.fileno()
+            while len(mv):
+                n = os.write(fd, mv)
+                if n <= 0:
+                    raise IOError('sr_infer stdin closed')
+                mv = mv[n:]
+
+        def pipe_recv(n):
+            fd = proc.stdout.fileno()
+            chunks = []
+            got = 0
+            while got < n:
+                b = os.read(fd, min(1 << 20, n - got))
+                if not b:
+                    raise IOError('sr_infer exited unexpectedly (rc=%s)' % proc.poll())
+                chunks.append(b)
+                got += len(b)
+            return b''.join(chunks)
+
+        if single:
+            _H, _W = th * 4, tw * 4
+            yi_single = (np.arange(th_out) * _H // th_out).astype(np.int32)
+            xi_single = (np.arange(tw_out) * _W // tw_out).astype(np.int32)
+
         fin = open(raw_in, 'rb')
         # 输出不走中间文件：处理完一帧就塞进 ffmpeg 的 stdin，
         # 省掉"整段未压缩 RGB 落盘"（1080p 2x 约 25MB/帧，十分钟要 25GB）。
@@ -301,24 +373,22 @@ def main():
             if len(buf) < fsz:
                 break
             img = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3)
-            out = np.zeros((th_out, tw_out, 3), np.float32)
-            wsum = np.zeros((th_out, tw_out, 1), np.float32)   # 羽化加权累加
+            out = np.zeros((th_out, tw_out, 3), np.uint8)
             if single:
                 tile = fit_tile(img)
-                np.ascontiguousarray(tile.astype(np.uint8)).tofile(os.path.join(tmp, 't.rgb'))
-                r = subprocess.run([LOADER, BIN, model, os.path.join(tmp, 't.rgb'),
-                                    os.path.join(tmp, 'o.rgb'), str(tw), str(th)],
-                                   env=env, capture_output=True)
-                if r.returncode != 0:
-                    die('推理失败：%s' % r.stderr[-200:])
-                o4 = np.fromfile(os.path.join(tmp, 'o.rgb'), dtype=np.uint8).reshape(th * 4, tw * 4, 3)
-                out = fit_out(o4) + 0.5
-                fout.write(np.clip(out, 0, 255).astype(np.uint8).tobytes())
+                pipe_send_batch(np.ascontiguousarray(tile.astype(np.uint8)).tobytes(), 1)
+                o4 = np.frombuffer(pipe_recv(th * 4 * tw * 4 * 3),
+                                   dtype=np.uint8).reshape(th * 4, tw * 4, 3)
+                frame_u8 = o4[yi_single][:, xi_single]
+                fout.write(np.ascontiguousarray(frame_u8).tobytes())
                 n += 1
                 progress(n / fps)
                 if n % 25 == 0:
                     sys.stderr.write('  %d frames\n' % n)
                 continue
+            # 一帧所有 tile 拼成一批：一次写、一次读，省掉 16 次管道同步
+            tiles = []
+            geo = []
             for y0 in ys:
                 for x0 in xs:
                     tile = img[y0:y0 + th, x0:x0 + tw]
@@ -326,35 +396,39 @@ def main():
                     if th_ < th or tw_ < tw:
                         tile = np.pad(tile, ((0, th - th_), (0, tw - tw_), (0, 0)),
                                       mode='edge')
-                    np.ascontiguousarray(tile).tofile(os.path.join(tmp, 't.rgb'))
-                    r = subprocess.run([LOADER, BIN, model, os.path.join(tmp, 't.rgb'),
-                                        os.path.join(tmp, 'o.rgb'), str(tw), str(th)],
-                                       env=env, capture_output=True)
-                    if r.returncode != 0:
-                        die('推理失败（块 %d,%d）：%s' % (y0, x0, r.stderr[-200:]))
-                    o = np.fromfile(os.path.join(tmp, 'o.rgb'), dtype=np.uint8).reshape(th * 4, tw * 4, 3)
-                    half = o.reshape(th * 2, 2, tw * 2, 2, 3).mean(axis=(1, 3))
-                    # 只取"中心"部分：离块的边界 >= M（贴画面外沿的那侧除外）
+                    tiles.append(np.ascontiguousarray(tile))
                     cx0 = 0 if x0 == 0 else M
                     cx1 = min(tw_, tw - M) if x0 + tw < w else tw_
                     cy0 = 0 if y0 == 0 else M
                     cy1 = min(th_, th - M) if y0 + th < h else th_
-                    if cx1 <= cx0 or cy1 <= cy0:
-                        continue
-                    # 羽化加权：块在"内部边"渐变到 0，重叠区两个块平滑融合。
-                    # 画面最外沿（x0==0 / 右/上/下贴边）不羽化，否则边缘会变暗。
-                    # 权重按"输出分辨率"建（输出是输入的 2 倍），否则形状对不上
-                    # 原版：每块只写自己的中心区，硬切覆盖（改坏了，已回退）
-                    out[(y0 + cy0) * 2:(y0 + cy1) * 2,
-                        (x0 + cx0) * 2:(x0 + cx1) * 2] = \
-                        half[cy0 * 2:cy1 * 2, cx0 * 2:cx1 * 2] + 0.5
-            fout.write(np.clip(out, 0, 255).astype(np.uint8).tobytes())
+                    geo.append((y0, x0, cx0, cy0, cx1, cy1))
+            batch = np.stack(tiles).tobytes()
+            pipe_send_batch(batch, len(tiles))
+            out_sz = (tw * 2) * (th * 2) * 3
+            raws = pipe_recv(out_sz * len(tiles))
+            for i, (y0, x0, cx0, cy0, cx1, cy1) in enumerate(geo):
+                if cx1 <= cx0 or cy1 <= cy0:
+                    continue
+                half = np.frombuffer(raws, dtype=np.uint8,
+                                     count=out_sz, offset=i * out_sz).reshape(th * 2, tw * 2, 3)
+                out[(y0 + cy0) * 2:(y0 + cy1) * 2,
+                    (x0 + cx0) * 2:(x0 + cx1) * 2] = \
+                    half[cy0 * 2:cy1 * 2, cx0 * 2:cx1 * 2]
+            fout.write(out.tobytes())
             n += 1
             progress(n / fps)
             if n % 25 == 0:
                 sys.stderr.write('  %d frames\n' % n)
         fin.close()
         fout.close()
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
         sys.stderr.write('编码...\n')
         enc_cands = []
         for e in (_pick_encoder(), 'h264_v4l2m2m', 'libx264'):
@@ -363,14 +437,21 @@ def main():
         last_err = ''
         for _ENC in enc_cands:
             _PF = 'nv12' if ('rkmpp' in _ENC or 'v4l2m2m' in _ENC) else 'yuv420p'
+            _EOPT = []
+            if _ENC == 'libx264':
+                # 软件 x264 在高分辨率下很慢：默认 medium 约 11s/29 帧（1792x1344），
+                # veryfast + crf 只要约 4s 且画质足够。
+                _EOPT = ['-preset', 'veryfast', '-crf', '19']
+            else:
+                _EOPT = ['-b:v', '20M']
             r = subprocess.run([FF, '-y', '-v', 'error',
                                 '-f', 'rawvideo', '-pix_fmt', 'rgb24',
                                 '-s', '%dx%d' % (tw_out, th_out), '-r', '%.6f' % fps,
                                 '-i', raw_out, '-i', src,
                                 '-map', '0:v:0', '-map', '1:a?',
                                 '-aspect', ('%d:%d' % (round(dar * 1000), 1000)),
-                                '-c:v', _ENC, '-pix_fmt', _PF, '-b:v', '20M',
-                                '-c:a', 'copy', '-shortest', dst],
+                                '-c:v', _ENC, '-pix_fmt', _PF] + _EOPT +
+                               ['-c:a', 'copy', '-shortest', dst],
                                capture_output=True, text=True)
             if r.returncode == 0:
                 break
@@ -385,6 +466,11 @@ def main():
     finally:
         # 失败时不要写 progress=end —— 那会让插件把崩溃当成"完成 100%"。
         # 正常结束的 end 在编码之后单独写。
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
 
     progress(n / fps, done=True)

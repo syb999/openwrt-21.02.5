@@ -27,6 +27,10 @@
 #include <sys/statfs.h>
 #include <sys/wait.h>
 #include <sys/types.h>
+#include <sys/time.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <strings.h>
 #include <ctype.h>
 
@@ -45,6 +49,12 @@ static const mdl_t MDLS[] = {
     {"qwen2.5-1.5b-rk3576-1k",
      "https://modelscope.cn/models/RKNNAI/RK3576-LLM-Qwen2.5-1.5B-Instruct/resolve/master/Qwen2.5-1.5B-Instruct-w4a16-2-1024/Qwen2.5-1.5B-Instruct.rkllm",
      "/opt/rkllm/models/qwen2.5-1.5b_w4a16_rk3576_1k.rkllm", 1392836374LL},
+    /* 已转换好的 Qwen3-4B-Instruct-2507 RK3576 官方模型（w4a16，2.84 GiB，runtime v1.2.4 <= 本板）。
+     * 走 ModelScope：国内设备可直接访问，HuggingFace 在国内网络经常分片/超时。
+     * 文件名和用户手工上传的区分开，避免覆盖。 */
+    {"qwen3-4b-rk3576-w4a16",
+     "https://modelscope.cn/models/RKNNAI/RK3576-LLM-Qwen3-4B-Instruct-2507/resolve/master/Qwen3-4B-Instruct-2507-w4a16-2-4096/Qwen3-4B-Instruct-2507.rkllm",
+     "/opt/rkllm/models/Qwen3-4B-Instruct-2507_w4a16_rk3576.rkllm", 3045634382LL},
     /* GGUF 只是给转换机用的源文件，rkllm-server 不能直接加载；
      * 下载后要在 x86_64 转成 .rkllm 再传回来。 */
     {"qwen3-4b-q4_k_m-gguf",
@@ -358,6 +368,54 @@ static void do_set_plugoff(const char *val) {
     out_json("{\"ok\":1,\"disabled\":%d}", n);
 }
 
+/* 读下载失败原因：.part.log（curl 输出）+ .part.err（退出码），压成一行。 */
+static void model_dl_errmsg(const char *part, char *out, size_t cap, int *failed) {
+    char errf[620], logf[620], rcstr[32] = {0};
+    snprintf(errf, sizeof(errf), "%s.err", part);
+    snprintf(logf, sizeof(logf), "%s.log", part);
+    out[0] = 0;
+    if (failed) *failed = 0;
+    FILE *ef = fopen(errf, "r");
+    if (ef) {
+        if (fgets(rcstr, sizeof(rcstr), ef)) { /* 退出码 */ }
+        fclose(ef);
+        if (failed) *failed = 1;
+    }
+    if (failed && !*failed) return;
+    FILE *lf = fopen(logf, "r");
+    if (lf) {
+        char raw[700];
+        size_t n = fread(raw, 1, sizeof(raw) - 1, lf);
+        fclose(lf);
+        raw[n] = 0;
+        for (size_t i = 0; i < n; i++)
+            if (raw[i] == '\n' || raw[i] == '\r' || raw[i] == '\t') raw[i] = ' ';
+        while (n > 0 && (raw[n - 1] == ' ' || raw[n - 1] == '\0')) n--;
+        /* 去掉尾部不完整 UTF-8 序列 */
+        if (n > 0 && ((unsigned char)raw[n - 1] & 0x80)) {
+            size_t st = n;
+            while (st > 0 && n - st < 4 && ((unsigned char)raw[st - 1] & 0xC0) == 0x80) st--;
+            if (st > 0) st--;
+            unsigned char lead = (unsigned char)raw[st];
+            int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+            if (n - st < (size_t)need) n = st;
+        }
+        raw[n] = 0;
+        /* 取最后一行非空，curl 的报错通常在最后 */
+        char *last = raw, *p = raw;
+        while (*p) {
+            if (*p == '\n') { *p = 0; if (last[0]) last = p + 1; }
+            p++;
+        }
+        snprintf(out, cap, "%s", last[0] ? last : raw);
+    }
+    if (failed && *failed && !out[0]) {
+        char *nl = strpbrk(rcstr, "\r\n");
+        if (nl) *nl = 0;
+        snprintf(out, cap, "curl 退出码 %s", rcstr[0] ? rcstr : "?");
+    }
+}
+
 /* 模型状态。fmt=text 时给 LuCI 页面用（省得页面里解 JSON），默认输出 JSON。 */
 static void do_model_status(int as_text) {
     /* 必须先发 CGI 头，否则 uhttpd 直接回 "Bad Gateway / The process did not
@@ -391,10 +449,15 @@ static void do_model_status(int as_text) {
             long pid = 0;
             FILE *f = fopen(pidf, "r");
             if (f) { if (fscanf(f, "%ld", &pid) != 1) pid = 0; fclose(f); }
-            printf("dl=%s total=%lld bytes=%lld pct=%d running=%d done=%d\n",
+            int failed = 0;
+            char errb[700], err1[760];
+            model_dl_errmsg(part, errb, sizeof(errb), &failed);
+            for (size_t k = 0; errb[k]; k++) if (errb[k] == '\n' || errb[k] == '\r') errb[k] = ' ';
+            snprintf(err1, sizeof(err1), "%.700s", errb);
+            printf("dl=%s total=%lld bytes=%lld pct=%d running=%d done=%d failed=%d err=%s\n",
                    MDLS[i].key, MDLS[i].total, ps > 0 ? ps : 0,
                    MDLS[i].total ? (int)((ps > 0 ? ps : 0) * 100 / MDLS[i].total) : 0,
-                   (ps >= 0 && pid_alive(pid)) ? 1 : 0, have > 0 ? 1 : 0);
+                   pid_alive(pid) ? 1 : 0, have > 0 ? 1 : 0, failed, err1);
         }
         return;
     }
@@ -410,12 +473,16 @@ static void do_model_status(int as_text) {
         long pid = 0;
         FILE *f = fopen(pidf, "r");
         if (f) { if (fscanf(f, "%ld", &pid) != 1) pid = 0; fclose(f); }
+        int failed = 0;
+        char errb[700], esce[1500];
+        model_dl_errmsg(part, errb, sizeof(errb), &failed);
+        jesc(esce, sizeof(esce), errb);
         printf("%s{\"key\":\"%s\",\"dest\":\"%s\",\"total\":%lld,\"bytes\":%lld,"
-               "\"pct\":%d,\"running\":%d,\"done\":%d}",
+               "\"pct\":%d,\"running\":%d,\"done\":%d,\"failed\":%d,\"error\":\"%s\"}",
                i ? "," : "", MDLS[i].key, MDLS[i].dest, MDLS[i].total,
                ps > 0 ? ps : 0,
                MDLS[i].total ? (int)((ps > 0 ? ps : 0) * 100 / MDLS[i].total) : 0,
-               (ps >= 0 && pid_alive(pid)) ? 1 : 0, have > 0 ? 1 : 0);
+               pid_alive(pid) ? 1 : 0, have > 0 ? 1 : 0, failed, esce);
     }
     printf("]}");
 }
@@ -469,14 +536,35 @@ static void do_model_dl(const char *key) {
         out_json("{\"ok\":0,\"error\":\"目标路径异常\"}");
         return;
     }
+    /* 全新固件里 /opt/rkllm/models 可能还没建（以前要到上传时才 mkdir_p），
+     * 这里先把目标目录建好，否则 curl -o 直接报 "Failed to open the file" 退 23。 */
+    {
+        char ddir[600];
+        snprintf(ddir, sizeof(ddir), "%s", m->dest);
+        char *sl = strrchr(ddir, '/');
+        if (sl) { *sl = 0; mkdir_p(ddir); }
+    }
+    char errf[640], logf[640];
+    snprintf(errf, sizeof(errf), "%s.err", part);
+    snprintf(logf, sizeof(logf), "%s.log", part);
+    unlink(errf);
+    unlink(logf);
     /* 直接 & 后台：busybox 没有 setsid 命令（用了会 not found 静默失败），
      * uhttpd 也不会回收 cgi 的子进程，所以普通后台就够。
-     * 下完才改名，避免半截文件被当成模型加载。 */
+     * 下完才改名，避免半截文件被当成模型加载。
+     * -f：HTTP 4xx/5xx 直接失败，别把 404 页面当成模型存下来。
+     * 失败写 .part.err（退出码），curl 输出写 .part.log，model_status 返回给 LuCI 显示。 */
     snprintf(cmd, sizeof(cmd),
              "sh -c 'echo $$ > %s; "
-             "curl -L --retry 5 --retry-delay 3 --connect-timeout 20 -C - -o %s %s "
-             "&& mv %s %s' >/dev/null 2>&1 &",
-             pidf, part, m->url, part, m->dest);
+             "curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -C - -o %s \"%s\" >%s 2>&1; rc=$?; "
+             "if [ $rc -eq 0 ]; then "
+             "  if mv -f %s %s; then rm -f %s %s %s; "
+             "  else echo 90 > %s; echo 移动文件失败 > %s; rm -f %s; fi; "
+             "else echo $rc > %s; rm -f %s; fi' >/dev/null 2>&1 &",
+             pidf, part, m->url, logf,
+             part, m->dest, errf, logf, pidf,
+             errf, logf, pidf,
+             errf, pidf);
     if (system(cmd) != 0) {
         out_json("{\"ok\":0,\"error\":\"启动下载失败\"}");
         return;
@@ -792,12 +880,71 @@ static int find_agent_proc(pid_t *out) {
     return found;
 }
 
+/* rkllm-server 在流式对话/生成时没有 agent-c 进程，只看 .running 会误报空闲。
+ * 直接问本机 rkllm-server 的 /health（里面的 busy 是 trylock g_lock 得到的），
+ * 端口从 UCI 读，避免把 8095 写死。 */
+static int rkllm_server_busy(void) {
+    char port[16] = "8095";
+    FILE *p = popen("uci -q get rkllm.main.port 2>/dev/null", "r");
+    if (p) {
+        char line[32] = {0};
+        if (fgets(line, sizeof(line), p)) {
+            char *e = strpbrk(line, "\r\n ");
+            if (e) *e = 0;
+            if (line[0] && atoi(line) > 0) snprintf(port, sizeof(port), "%s", line);
+        }
+        pclose(p);
+    }
+    int portn = atoi(port);
+    if (portn <= 0 || portn > 65535) portn = 8095;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 300000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((unsigned short)portn);
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(fd);
+        return 0;
+    }
+    const char *req = "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if (send(fd, req, strlen(req), 0) < 0) {
+        close(fd);
+        return 0;
+    }
+    char buf[1024];
+    size_t off = 0;
+    ssize_t n;
+    while (off < sizeof(buf) - 1 && (n = recv(fd, buf + off, sizeof(buf) - 1 - off, 0)) > 0)
+        off += (size_t)n;
+    close(fd);
+    buf[off] = 0;
+    return strstr(buf, "\"busy\":true") != NULL || strstr(buf, "\"busy\": true") != NULL;
+}
+
 /* 页面左上角那个（忙碌）/（空闲）就是问这个 */
 static void do_status(void) {
     pid_t pid = 0;
     int busy = job_running(&pid);            /* 先看 .running（CGI 提交的任务） */
     if (!busy) busy = find_agent_proc(&pid); /* 再看真实进程（命令行直接跑的） */
-    out_json("{\"ok\":1,\"busy\":%d,\"pid\":%d}", busy ? 1 : 0, busy ? (int)pid : 0);
+    int model_busy = rkllm_server_busy();     /* 最后看 rkllm-server 是否在流式生成 */
+    if (model_busy && !pid) {
+        /* 没有 agent 任务但 NPU 在忙：尽量把 rkllm-server 的 pid 带出来 */
+        FILE *sp = popen("pidof rkllm-server 2>/dev/null", "r");
+        if (sp) {
+            char pb[32] = {0};
+            if (fgets(pb, sizeof(pb), sp)) pid = (pid_t)atoi(pb);
+            pclose(sp);
+        }
+    }
+    out_json("{\"ok\":1,\"busy\":%d,\"pid\":%d,\"model_busy\":%d}",
+             (busy || model_busy) ? 1 : 0, (busy || model_busy) ? (int)pid : 0, model_busy);
 }
 
 /* ---------------- base64 解码 ---------------- */

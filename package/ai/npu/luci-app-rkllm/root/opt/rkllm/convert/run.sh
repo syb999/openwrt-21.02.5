@@ -22,7 +22,10 @@ CTX="${3:-4096}"
 OUT="${OUT%.rkllm}.rkllm"
 
 python3 -c "from rkllm.api import RKLLM" 2>/dev/null || {
-    echo "!! 没有 rkllm-toolkit，先装：pip install rkllm-toolkit torch transformers"
+    echo "!! 没有 rkllm-toolkit（它不在 PyPI，要装官方 whl，按 cp310/cp311/cp312 选）："
+    echo "   curl -fL -o /tmp/rkllm_toolkit-1.3.1-cp310-cp310-linux_x86_64.whl \\"
+    echo "     https://raw.githubusercontent.com/airockchip/rknn-llm/main/rkllm-toolkit/packages/rkllm_toolkit-1.3.1-cp310-cp310-linux_x86_64.whl"
+    echo "   pip install /tmp/rkllm_toolkit-1.3.1-cp310-cp310-linux_x86_64.whl"
     exit 1
 }
 echo "== 输入: $MODEL"
