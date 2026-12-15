@@ -652,12 +652,18 @@
  * NPU (RK3566, 0.8 TOPS).  The vendor driver is back-ported to this 5.4
  * kernel with two deliberate limitations, both reflected here:
  *
- *  - IOMMU IS used now: files/drivers/rknpu/rknpu_iommu.c is the vendor 6.1
- *    implementation ported to 5.4 (built unconditionally by the Makefile),
- *    together with 475-dma-iommu-large-np2-iova.patch,
- *    478-rknpu-explicit-iommu-pm.patch and 473-dma-heap-system-scattered-pages.
- *    The earlier "mainline 5.4 has no DMA-IOMMU internals" limitation is gone,
- *    so the iommus phandle from rk3568.dtsi is kept and the MMU is enabled.
+ *  - IOMMU is DISABLED (non-iommu mode): on this 5.4 back-port every IOMMU-
+ *    mode job hangs in hardware until the driver's 6 s/120 s timeout
+ *    (RKNPU: "job timeout", "task counter: 0", raw status 0x10000, the NPU
+ *    IRQ line in /proc/interrupts never increments; rknn_run returns -1 and
+ *    soft-reset runs).  It happens with every rk3566 model (realesrgan,
+ *    omr, rknn-demo) and matches the known RK3566 rknpu problem where only
+ *    the first runtime init works with the MMU enabled.  Dropping the
+ *    iommus phandle and leaving rknpu_mmu disabled puts the driver in
+ *    non-iommu mode (CMA/dma-heap buffers, physically contiguous), where
+ *    inference works normally (~2 ms for a 64x48 4x upscale).  The vendor
+ *    rknpu_iommu.c/iommu patches (473/475/478) stay in the tree for boards
+ *    that can use them.
  *  - no DVFS: the vendor OPP/leakage/pvtpll framework is not part of the
  *    port, so no operating-points table is referenced and the NPU keeps the
  *    clock rate the SoC dtsi assigns (600 MHz) with vdd_npu as a fixed rail.
@@ -679,10 +685,11 @@
 };
 
 &rknpu_mmu {
-	status = "okay";
+	status = "disabled";
 };
 
 &rknpu {
+	/delete-property/ iommus;
 	/delete-property/ operating-points-v2;
 	power-domains = <&power RK3568_PD_NPU>;
 	clocks = <&cru CLK_NPU>, <&cru ACLK_NPU>, <&cru HCLK_NPU>;
