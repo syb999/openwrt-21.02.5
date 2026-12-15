@@ -26,6 +26,9 @@ PKG_BUILD_DEPENDS:=libcups fontconfig qpdf
 
 include $(INCLUDE_DIR)/package.mk
 
+CONFIGURE_VARS += PATH="$(STAGING_DIR)/usr/bin:$(TARGET_PATH_PKG):$$PATH"
+
+
 CONFIGURE_ARGS += \
 	--disable-dbus \
 	--disable-avahi \
@@ -48,6 +51,9 @@ CONFIGURE_ARGS += \
 	--without-tiff \
 	--with-fontdir=/usr/share/fonts \
 	--without-php
+
+TARGET_CFLAGS+= -I$(STAGING_DIR)/usr/include -Wl,-rpath-link=$(STAGING_DIR)/usr/lib
+TARGET_LDFLAGS+= -L$(STAGING_DIR)/usr/lib
 
 define Package/cups-filters
   SECTION:=net
