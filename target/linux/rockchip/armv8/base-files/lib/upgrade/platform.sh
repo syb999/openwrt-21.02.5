@@ -47,6 +47,23 @@ rk3576_platform_check_image() {
 	return 0
 }
 
+# 切换 ramfs 前不能动 overlay：本板 / 仍是 overlayfs，upper 就是 p15 尾部的 f2fs。
+# 此时 jffs2reset/umount 会让旧 rootfs 里的 /lib/upgrade/do_stage2 读不出来，stage2
+# 直接失败并重启回旧 rootfs（表现为“刷了但 rootfs 没变”）。改成在 do_upgrade 里、
+# 已经切换 ramfs 且旧 overlay 卸载之后再清旧 f2fs 头。
+rk3576_clear_overlay() {
+	local used off
+
+	[ "$(dd if="$PART_ROOTFS" bs=1 count=4 2>/dev/null | hexdump -v -e '4/1 "%02x"')" = "68737173" ] || return 0
+	# squashfs bytes_used 位于 superblock +40（小端 32 位），与 libfstools 一样按 64K 向上取整
+	set -- $(dd if="$PART_ROOTFS" bs=1 skip=40 count=4 2>/dev/null | hexdump -v -e '4/1 "%02x "')
+	[ -n "${4:-}" ] || return 0
+	used=$((0x$4$3$2$1))
+	off=$(( (used + 65535) / 65536 * 65536 ))
+	echo "清除旧 overlay 头 -> $PART_ROOTFS @ $off"
+	dd if=/dev/zero of="$PART_ROOTFS" bs=4096 seek=$((off / 4096)) count=1 conv=fsync
+}
+
 rk3576_platform_do_upgrade() {
 	local f="$1" rf psz
 
@@ -71,6 +88,12 @@ rk3576_platform_do_upgrade() {
 		tar -xOzf "$f" vbmeta.img > /tmp/su-vbmeta.img
 		echo "写入 vbmeta -> $PART_VBMETA"
 		dd if=/tmp/su-vbmeta.img of="$PART_VBMETA" bs=4096 conv=fsync
+	fi
+
+	# 不保留配置时，旧 overlay 已随 ramfs 切换卸载，这里清零它的 f2fs 头；
+	# 保留配置时不动，保留下一步根分区里原有 overlay（若偏移未变）。
+	if [ -z "${UPGRADE_BACKUP:-}" ]; then
+		rk3576_clear_overlay
 	fi
 
 	# ramfs 里没有 head，用 awk 取第一行
@@ -213,6 +236,11 @@ generic_platform_do_upgrade() {
 # 这块板的 overlay 是 p15 后面的 loop f2fs；jffs2reset 是标准入口，
 # 比在 platform_do_upgrade 里自己清零/调 firstboot 可靠。
 platform_pre_upgrade() {
+	case "$(board_name)" in
+	rockchip,rk3576-test1-v10)
+		# 见 rk3576_clear_overlay 注释：不能在 cut-over 前清处于 upper 位置的 f2fs
+		return 0 ;;
+	esac
 	[ -n "${UPGRADE_BACKUP:-}" ] && return 0
 	jffs2reset -y >/dev/null 2>&1 || true
 	umount /overlay 2>/dev/null || true
