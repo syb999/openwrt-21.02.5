@@ -715,19 +715,25 @@ static plugin_desc_t desc = {
     PLUGIN_API_VERSION,
     "browser",
     "登录态网站（chrome+selenium）：probe 探测登录框/按钮/验证码 → "
-    "autologin 自动猜输入框填表点击 / login 按步骤执行 → 导出 cookie。免登录的网站用 curl 更快",
+    "autologin 自动猜输入框填表点击（支持 qr:true 扫码，二维码显示在 rkllm 气泡里；"
+    "captcha 图片验证码用本机 OCR 自动识别（rkocr→ppocr→rapidocr CPU 兜底） / login 按 steps 执行（同样支持 qr/captcha）"
+    " → 导出 cookie；login 成功会保存登录态，hunt 自动复用（不会因为新开浏览器而丢登录）。"
+    "免登录的网站用 curl 更快",
     "探测 {\"op\":\"probe\",\"url\":\"https://x.com/login\"}"
     " ｜登录 {\"op\":\"login\",\"url\":\"...\",\"steps\":["
     "{\"act\":\"fill\",\"i\":0,\"value\":\"账号\"},"
     "{\"act\":\"fill\",\"i\":1,\"value\":\"密码\"},"
     "{\"act\":\"click\",\"i\":0}]}"
     " ｜自动登录 {\"op\":\"autologin\",\"url\":\"...\",\"user\":\"账号\",\"pass\":\"密码\"}"
+    " ｜自动识别验证码 {\"op\":\"login\",\"url\":\"...\",\"captcha\":true,\"steps\":[...]}"
+    " ｜扫码登录 {\"op\":\"autologin\",\"url\":\"...\",\"qr\":true} → 返回 qr_png + sid，"
+    "扫完再 {\"op\":\"autologin\",\"qr_sid\":\"<sid>\"} 取 cookie"
     " ｜取 cookie {\"op\":\"cookie\",\"url\":\"...\"}"
     " ｜截图 {\"op\":\"shot\",\"url\":\"...\",\"path\":\"/tmp/a.png\"}"
     " ｜生成定位/操作代码 {\"op\":\"gen\",\"html\":\"<input name=\\\"wd\\\" class=\\\"s\\\">\",\"action\":\"type\"}"
     "（action 可 type/click/select/hover/scroll/get_text/auto；不启浏览器，纯生成）",
     run,
-    "browse,selenium,chrome,login,cookie,登录,验证码,抓取"
+    "browse,selenium,chrome,login,cookie,登录,验证码,抓取,二维码,扫码"
 };
 
 plugin_desc_t *plugin_entry(void) { return &desc; }

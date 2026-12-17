@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=rk35xx-npu-ocr
 PKG_VERSION:=2026-09-27
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_LICENSE:=Apache-2.0 LGPL-2.1-or-later GPL-2.0-or-later GPL-3.0-with-GCC-exception
 PKG_MAINTAINER:=RK3566 Panther X2 project

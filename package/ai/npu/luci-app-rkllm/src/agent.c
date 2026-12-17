@@ -3450,7 +3450,11 @@ int main(int argc, char **argv) {
          "\"path\":\"/tmp/rkllm_agent/gen/a.pptx\",\"markdown\":\"# 页标题\\n- 要点\"}\n"},
         {"jq", "probe get query csv table keys（JSON）", ""},
         {"table", "sort（文本表格排序）", ""},
-        {"browser", "probe autologin hunt drag captcha cookie shot", ""},
+        {"browser", "probe autologin login hunt drag captcha cookie shot",
+         "用户：扫码登录这个网站 https://x.com/login\n→ {\"tool\":\"browser\",\"op\":\"autologin\",\"url\":\"https://x.com/login\",\"qr\":true}\n"
+         "（先把返回的二维码给用户扫；用户说已扫码后）\n"
+         "→ {\"tool\":\"browser\",\"op\":\"autologin\",\"qr_sid\":\"返回的sid\"}\n"
+         "用户：登录带验证码的网站\n→ {\"tool\":\"browser\",\"op\":\"login\",\"url\":\"...\",\"captcha\":true,\"steps\":[...]}\n"},
         {"music", "bgm midi render import omr jianpu（omr=五线谱→MIDI，jianpu=简谱→MIDI）", ""},
         {"curl", "parse（吃浏览器 Copy as cURL 的整段原文，不是网址）", ""},
         {"video", "portrait effects compress audio watermark crop scale concat split "

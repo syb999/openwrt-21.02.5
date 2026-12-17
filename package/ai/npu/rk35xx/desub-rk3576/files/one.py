@@ -15,7 +15,7 @@ DESUB_DIR = os.environ.get('DESUB_DIR', os.path.dirname(os.path.abspath(__file__
 sys.path.insert(0, DESUB_DIR)
 # 主脚本名带横线（desub-rk3566.py），不能直接 import，按路径加载
 _spec = importlib.util.spec_from_file_location(
-    'desub_rk3566', os.path.join(DESUB_DIR, 'desub-rk3566.py'))
+    'desub_rk3576', os.path.join(DESUB_DIR, 'desub-rk3576.py'))
 D = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(D)
 
@@ -58,9 +58,9 @@ raw = subprocess.run([FF, '-v', 'error', '-ss', str(a.secs), '-i', a.video, '-fr
 frame = np.frombuffer(raw[:W * H * 3], np.uint8).reshape(H, W, 3)
 
 big = D.resize(frame, SZ, SZ)
-g = D.gray_of(frame)
-gs = D.resize(g[..., None], SZ, SZ)[..., 0]
-hole = D.refine_rows(D.text_mask_lc(gs, a.band, a.white, a.lc_radius))
+hsz = SZ // 2
+hole_h = D.refine_rows(D.text_mask_lc(D.resize(frame, hsz, hsz), a.band, a.white, max(4, a.lc_radius // 2)))
+hole = np.repeat(np.repeat(hole_h, 2, axis=0), 2, axis=1)[:SZ, :SZ]
 print('mask px(raw)=%d' % hole.sum())
 hole = D.dilate(D.dilate(hole, a.dilate), a.margin)
 print('mask px(dilated)=%d' % hole.sum())
@@ -79,6 +79,11 @@ r = subprocess.run(cmd, capture_output=True, text=True, env=env)
 print('harness rc=%d %s' % (r.returncode, r.stderr.strip().splitlines()[:2]))
 
 gen = np.fromfile('/tmp/one_o.rgb', dtype=np.uint8).reshape(SZ, SZ, 3)
+# 保存模型原始输出（色调对齐/贴回前），方便排查花屏来自模型还是后处理
+open('/tmp/one_gen.rgb', 'wb').write(gen.tobytes())
+subprocess.run([FF, '-y', '-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
+                '-s', '%dx%d' % (SZ, SZ), '-i', '/tmp/one_gen.rgb', '-frames:v', '1',
+                a.out.replace('.png', '_gen.png')])
 ring = D.dilate(hole, a.dilate + a.ring) & ~hole
 ys, xs = np.where(hole)
 pad = a.dilate + a.ring + a.ring_pad

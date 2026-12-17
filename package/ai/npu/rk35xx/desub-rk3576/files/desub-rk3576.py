@@ -41,13 +41,37 @@ def _idx(ih, iw, h, w):
 
 
 def resize_f(img, w, h):
-    """float 版双线性缩放（背景估计用）。"""
+    """float 版双线性缩放（背景估计用）。就地乘加，减少临时数组。"""
     ih, iw = img.shape[:2]
     y0, y1, wy, x0, x1, wx = _idx(ih, iw, h, w)
-    wy = wy[:, None, None]
-    wx = wx[None, :, None]
-    v = img[y0] * (1.0 - wy) + img[y1] * wy
-    return v[:, x0] * (1.0 - wx) + v[:, x1] * wx
+    a = img if img.dtype == np.float32 else img.astype(np.float32)
+    wy0 = 1.0 - wy
+    v = a[y0]
+    v *= wy0[:, None, None]
+    t = a[y1]
+    t *= wy[:, None, None]
+    v += t
+    wx0 = 1.0 - wx
+    out = v[:, x0]
+    out *= wx0[None, :, None]
+    t = v[:, x1]
+    t *= wx[None, :, None]
+    out += t
+    return out
+
+
+def resize_nn(img, w, h):
+    """Nearest-neighbour resize (uint8 mask/detection path); much faster than bilinear."""
+    ih, iw = img.shape[:2]
+    key = ('nn', ih, iw, h, w)
+    c = _RCACHE.get(key)
+    if c is None:
+        ys = np.clip(((np.arange(h) + 0.5) * ih / float(h)).astype(np.int32), 0, ih - 1)
+        xs = np.clip(((np.arange(w) + 0.5) * iw / float(w)).astype(np.int32), 0, iw - 1)
+        c = (ys, xs)
+        _RCACHE[key] = c
+    ys, xs = c
+    return img[ys][:, xs]
 
 
 def resize(img, w, h):
@@ -74,50 +98,114 @@ def box_blur(g, r):
     return s / n
 
 
-def text_mask_lc(gray, band_frac, contrast=30, radius=12):
+def text_mask_lc(rgb, band_frac, contrast=30, radius=12):
     """Local-contrast (white top-hat) text mask.
 
     字幕是"比紧邻背景亮一截"的笔划；用绝对亮度阈值会把画面里本来就亮的
     东西（金币、白衣服、天空）也选进去，结果整片场景被重绘。
     用 gray - box_blur(gray) 只留下比周围亮的细节。
+
+    但只比亮度时，白字落在亮黄色/青色/浅色背景上（亮度接近）会漏检，
+    留下半截字并让后续补丁闪烁。白字在 RGB 三通道都高，彩色背景总有
+    至少一个通道很低，因此再叠加 min(R,G,B) 的 top-hat 检测。
     """
+    gray = gray_of(rgb).astype(np.float32)
+    wmin = rgb.min(axis=2).astype(np.float32)
     bg = box_blur(gray, radius)
-    m = (gray.astype(np.float32) - bg) > contrast
+    mbg = box_blur(wmin, radius)
+    m = ((gray - bg) > contrast) | ((wmin - mbg) > contrast)
     m[:int(gray.shape[0] * band_frac), :] = False
     return m
 
 
-def refine_rows(mask, pad=4, frac=0.30, min_px=10):
-    """只保留一条字幕行：在所有"行掩码密集"的连续段里取质量最大的那段。
-
-    底层带里常混有别的亮细节（金币边缘、衣角），它们在竖直方向连不成一条
-    和字幕同样密的带。按段取质量最大的一段，掩码包围盒就不会被拉到画面里，
-    后面取"周边环带"时也就不会被画面内容污染。
-    """
+def refine_rows(mask, pad=4, frac=0.30, min_px=10, rgb=None):
+    """保留字幕行（可多行）：优先取"行掩码密集"的连续段；此外按字形带兜底
+    （单个汉字如"好"密度高但行像素少）。rgb 传入时按白色填充率过滤假掩码。"""
+    H = mask.shape[0]
     rows = mask.sum(1)
-    if rows.max() < min_px:
-        return np.zeros_like(mask)
-    thr = max(min_px, rows.max() * frac)
-    sel = rows > thr
 
-    best, cur = None, None
-    for y in range(len(sel) + 1):
-        on = y < len(sel) and sel[y]
-        if on and cur is None:
-            cur = [y, y]
-        elif on:
-            cur[1] = y
-        elif cur is not None:
-            if best is None or rows[cur[0]:cur[1] + 1].sum() > rows[best[0]:best[1] + 1].sum():
-                best = cur
-            cur = None
-    if best is None:
-        return np.zeros_like(mask)
+    def band(y0, y1):
+        out = np.zeros_like(mask)
+        a = max(0, y0 - pad)
+        b = min(H, y1 + pad + 1)
+        out[a:b] = mask[a:b]
+        return out
 
+    def seg_stats(y0, y1):
+        sub = mask[y0:y1 + 1]
+        ys, xs = np.where(sub)
+        if len(ys) == 0:
+            return None
+        x0, x1 = int(xs.min()), int(xs.max())
+        ww = x1 - x0 + 1
+        hh = y1 - y0 + 1
+        n = int(sub.sum())
+        st = dict(y0=y0, y1=y1, x0=x0, x1=x1, ww=ww, hh=hh, n=n,
+                  d=n / float(ww * hh), cx=(x0 + x1) / 2.0 / mask.shape[1])
+        if rgb is not None:
+            wp = rgb[y0 + ys, xs]
+            st['wf'] = float((wp.min(axis=1) > 215).mean())
+        return st
+
+    def white_ok(st):
+        return rgb is None or st.get('wf', 0.0) >= 0.10
+
+    valid = []
+    # 密集行方案（宽字幕行效果最好；多行字幕会得到多个段，全部保留）
+    if rows.max() >= min_px:
+        thr = max(min_px, rows.max() * frac)
+        sel = rows > thr
+        cur = None
+        for y in range(len(sel) + 1):
+            on = y < len(sel) and sel[y]
+            if on and cur is None:
+                cur = [y, y]
+            elif on:
+                cur[1] = y
+            elif cur is not None:
+                y0, y1 = cur
+                cur = None
+                st = seg_stats(y0, y1)
+                if not st or st['hh'] < 6 or st['ww'] < 4:
+                    continue
+                bottom_art = (st['y1'] >= H - 1 and st['hh'] < 12)
+                narrow_sparse = (st['hh'] < 12 and st['ww'] < 40 and st['d'] < 0.20)
+                if not bottom_art and not narrow_sparse and white_ok(st):
+                    valid.append(st)
+
+    # 兜底：按行带找字形（单字通常高度 15~20px @256、宽 10~16、填充率 0.25~0.40）
+    idx = np.where(rows > 0)[0]
+    if len(idx):
+        segs = []
+        st0 = prev = idx[0]
+        for y in idx[1:]:
+            if y - prev <= 3:
+                prev = y
+            else:
+                segs.append((st0, prev))
+                st0 = prev = y
+        segs.append((st0, prev))
+        for y0, y1 in segs:
+            st = seg_stats(y0, y1)
+            if not st:
+                continue
+            if (10 <= st['hh'] <= 30 and st['ww'] >= 4 and st['n'] >= 15
+                    and 0.24 <= st['d'] <= 0.75 and 0.05 <= st['cx'] <= 0.95
+                    and white_ok(st)):
+                valid.append(st)
+
+    if not valid:
+        return np.zeros_like(mask)
     out = np.zeros_like(mask)
-    y0 = max(0, best[0] - pad)
-    y1 = min(mask.shape[0], best[1] + pad + 1)
-    out[y0:y1] = mask[y0:y1]
+    seen = []
+    for st in valid:
+        y0, y1 = st['y0'], st['y1']
+        if any(y0 >= a and y1 <= b for a, b in seen):
+            continue
+        seen.append((y0, y1))
+        a = max(0, y0 - pad)
+        b = min(H, y1 + pad + 1)
+        out[a:b] |= mask[a:b]
     return out
 
 
@@ -147,7 +235,9 @@ def feather_blend(base, filled, hole, width=5):
     cur = core.copy()
     for i in range(width, 0, -1):
         nxt = dilate(cur, 1) & sh
-        alpha[nxt & ~cur] = 1.0 - (i / float(width + 1))
+        # 核心区 alpha=1，向洞边界逐层衰减到 ~0（原来写成 1-i/(w+1) 会反向，
+        # 在最外圈留下 0.86 的硬边 -> 字幕修补区边缘闪烁/矩形接缝）。
+        alpha[nxt & ~cur] = i / float(width + 1)
         cur = nxt
 
     a = alpha[..., None]
@@ -175,15 +265,18 @@ def ring_std(big, ring):
     return float(np.std(big[ys, xs].astype(np.float32), axis=0).max())
 
 
-def match_background(gen, big, hole, ring, flat_thr=13.0, add_noise=False, seed=1234,
+def match_background(gen, big, hole, ring, flat_thr=0.0, add_noise=False, seed=1234,
                      state=None, absorb=False):
     """把修补结果的低频色调对齐到周边背景。
 
     纯色底：铺拟合出来的平面色；纹理底：模型输出原样用。
+    仅当显式传入 flat_thr>0 时启用纯色铺平；默认关闭（0），始终保留 NPU 模型修补结果。
     state 用于跨帧平滑（避免填充色逐帧微变造成的闪烁）。
     """
     if hole.sum() < 100 or ring.sum() < 200:
         return gen, hole
+    if flat_thr <= 0:
+        return gen, hole                      # 默认关闭纯色铺平，保留 NPU 结果
 
     out = gen.astype(np.float32).copy()
     ys, xs = np.nonzero(ring)
@@ -322,9 +415,9 @@ def main():
     ap.add_argument('--absorb', action='store_true', help='再做一遍残余吸收（慢，通常不需要）')
     ap.add_argument('--no-thread', action='store_true', help='关掉流水线重叠（同步跑，调试用）')
     ap.add_argument('--no-reuse', action='store_true', help='关掉逐句复用')
-    ap.add_argument('--reuse-mask', type=float, default=0.15, help='复用：掩码变化阈值')
-    ap.add_argument('--reuse-bg', type=float, default=12.0, help='复用：背景平均差阈值')
-    ap.add_argument('--flat-thr', type=float, default=13.0, help='纯色底判定阈值')
+    ap.add_argument('--reuse-mask', type=float, default=0.03, help='复用：掩码变化阈值')
+    ap.add_argument('--reuse-bg', type=float, default=6.0, help='复用：背景平均差阈值')
+    ap.add_argument('--flat-thr', type=float, default=0.0, help='纯色底判定阈值（0=关闭纯色铺平，始终走 NPU；>0 时低纹理背景会用局部背景色铺平，可能像模糊）')
     ap.add_argument('--noise', action='store_true', help='纯色底填充时加匹配噪声（默认不加）')
     ap.add_argument('--temporal', type=float, default=0.65, help='跨帧修补结果融合权重（0=只用当前帧，1=尽量用上一帧）')
     ap.add_argument('--no-temporal', action='store_true', help='关闭跨帧融合')
@@ -444,9 +537,30 @@ def main():
     npu = NpuWorker(a)
 
     def paste(ctx, gen, hole_used):
-        small = resize(gen, W, H)
-        hw = resize(hole_used.astype(np.uint8)[..., None] * 255, W, H)[..., 0] > 127
-        fw.write(feather_blend(ctx['frame'], small, hw, a.feather).tobytes())
+        # 只缩放/羽化字幕洞的包围盒；整帧 512->W,H 双线性很吃 CPU。
+        ys, xs = np.nonzero(hole_used)
+        if len(ys) == 0:
+            fw.write(ctx['frame'].tobytes())
+            return
+        fh, fw0 = ctx['frame'].shape[:2]
+        # 留足羽化（feather+2 输出像素）所需的 512 空间边距，否则裁剪会截断羽化边，
+        # 在修补区边界留下可见硬边并逐帧闪。
+        mpad = max(8, int((a.feather + 4) * SZ / float(min(fh, fw0))) + 3)
+        y0 = max(0, int(ys.min()) - mpad)
+        y1 = min(SZ, int(ys.max()) + mpad + 1)
+        x0 = max(0, int(xs.min()) - mpad)
+        x1 = min(SZ, int(xs.max()) + mpad + 1)
+        oy0 = max(0, y0 * fh // SZ)
+        oy1 = min(fh, (y1 * fh + SZ - 1) // SZ)
+        ox0 = max(0, x0 * fw0 // SZ)
+        ox1 = min(fw0, (x1 * fw0 + SZ - 1) // SZ)
+        rh, rw = oy1 - oy0, ox1 - ox0
+        fill = resize(gen[y0:y1, x0:x1], rw, rh)
+        hmask = resize_nn(hole_used[y0:y1, x0:x1].astype(np.uint8) * 255, rw, rh) > 127
+        base = ctx['frame'][oy0:oy1, ox0:ox1]
+        out = ctx['frame'].copy()
+        out[oy0:oy1, ox0:ox1] = feather_blend(base, fill, hmask, a.feather)
+        fw.write(out.tobytes())
 
     def finish(ctx, gen):
         """色调对齐 → 时域中值/融合 → 质量门限 → 贴回。
@@ -456,28 +570,49 @@ def main():
         结果与环带色差过大时回退上一帧稳定补丁，宁可不动也不贴花。
         """
         nonlocal cache
+        fi = tstate.get('fi', 0) + 1
+        tstate['fi'] = fi
         g2, hh = match_background(gen, ctx['big'], ctx['hole'], ctx['ring'],
                                   a.flat_thr, a.noise, state=tstate, absorb=a.absorb)
         yy = int(SZ * a.band)
         bg_diff = 999.0
         if cache is not None and cache.get('big') is not None:
-            bg_diff = float(np.abs(ctx['big'][yy:] - cache['big'][yy:]).mean())
+            bg_diff = float(np.abs(ctx['big'][yy:].astype(np.int16) -
+                                   cache['big'][yy:].astype(np.int16)).mean())
+        bg_thr = max(a.reuse_bg * 3.0, 24.0)
+        # 转场/大变化：旧补丁属于旧镜头，必须彻底丢弃，不能混进新画面
+        if cache is not None and bg_diff > bg_thr:
+            cache = None
         common = hh if cache is None or cache.get('hole') is None else (hh & cache['hole'])
+        valid_sum = 0
+        med_on = 0
+        q_diff = 0.0
+        q_blend = 0
+        ema_on = 0
 
         # 背景变化太大（转场/推拉）就清空历史，避免把上一镜头贴进来
-        if bg_diff > max(a.reuse_bg * 3.0, 24.0):
+        if bg_diff > bg_thr:
             history.clear()
 
-        # 时域中值：只对共同洞像素取中值，小面积字幕块不会互相污染
+        # 时域中值：只对"所有历史帧都被 hole 覆盖"的像素取中值。
+        # 历史帧在各自 hole 之外存的是原始画面（可能带旧字幕），直接对当前
+        # common 取中值会把旧字幕/旧背景混进来，表现为花屏和闪烁。
         if not a.no_median:
             history.append({'gen': g2.copy(), 'hole': hh.copy(), 'big': ctx['big']})
             if len(history) >= 3 and common.sum() > 80:
-                stack = np.stack([h['gen'][common] for h in history]).astype(np.float32)
-                med = np.median(stack, axis=0)
-                g2 = g2.copy()
-                g2[common] = np.clip(med + 0.5, 0, 255).astype(np.uint8)
+                valid = common.copy()
+                for h in history:
+                    valid &= h['hole']
+                if valid.sum() > 80:
+                    valid_sum = int(valid.sum())
+                    med_on = 1
+                    stack = np.stack([h['gen'][valid] for h in history]).astype(np.float32)
+                    med = np.median(stack, axis=0)
+                    g2 = g2.copy()
+                    g2[valid] = np.clip(med + 0.5, 0, 255).astype(np.uint8)
 
         # 质量门限：洞内均值严重偏离环带，或方差爆炸 → 回退上一帧稳定结果
+        bg_stable = bg_diff < a.reuse_bg
         if not a.no_temporal and cache is not None and cache.get('gen') is not None:
             ring = ctx['ring']
             hole = hh
@@ -485,7 +620,9 @@ def main():
                 ring_mean = ctx['big'][ring].astype(np.float32).mean(0)
                 hole_mean = g2[hole].astype(np.float32).mean(0)
                 diff = float(np.abs(hole_mean - ring_mean).max())
-                if diff > a.quality and common.sum() > 80:
+                q_diff = diff
+                if diff > a.quality and common.sum() > 80 and bg_stable:
+                    q_blend = 1
                     prev = cache['gen'].astype(np.float32)
                     cur = g2.astype(np.float32)
                     w = max(0.0, min(0.95, a.temporal))
@@ -495,13 +632,17 @@ def main():
 
             # 与上一稳定补丁再做一次温和 EMA（用户可用 --temporal 调）
             common2 = hh & cache['hole'] if cache.get('hole') is not None and cache['hole'].shape == hh.shape else None
-            if common2 is not None and common2.sum() > 80 and bg_diff < max(a.reuse_bg * 3.0, 24.0):
+            if common2 is not None and common2.sum() > 80 and bg_stable:
+                ema_on = 1
                 w = max(0.0, min(0.95, a.temporal))
                 prev = cache['gen'].astype(np.float32)
                 cur = g2.astype(np.float32)
                 g2 = g2.copy()
                 g2[common2] = np.clip((prev * w + cur * (1.0 - w))[common2] + 0.5, 0, 255).astype(np.uint8)
 
+        if os.environ.get('DESUB_DEBUG'):
+            sys.stderr.write('FIN f=%d hole=%d common=%d valid=%d bg=%.2f q=%.1f qb=%d med=%d ema=%d hist=%d\n' % (
+                fi, int(hh.sum()), int(common.sum()), valid_sum, bg_diff, q_diff, q_blend, med_on, ema_on, len(history)))
         paste(ctx, g2, hh)
         cache = {'hole': hh, 'gen': g2, 'big': ctx['big']}
 
@@ -540,35 +681,36 @@ def main():
         # 局部对比度检测字幕笔划（绝对亮度阈值会把亮场景元素也选中）
         # 在半分辨率上检测：box_blur 的开销是 O(N)，256² 比 512² 快 4 倍，
         # 掩码本身还要靠膨胀扩边，半分辨率完全够用。
-        g = gray_of(frame)
         hsz = SZ // 2
-        gs = resize(g[..., None], hsz, hsz)[..., 0]
-        hole_h = text_mask_lc(gs, a.band, a.white, max(4, a.lc_radius // 2))
-        hole_h = refine_rows(hole_h)
+        rgb_h = resize_nn(frame, hsz, hsz)
+        # 插件传入的 --band 往往只到最下面一行字幕的起始位置；向上多找 12%，
+        # 再封顶 0.68，保证多行字幕最上面一行不被 band 截掉（检测区域太小）。
+        band_detect = max(0.0, min(a.band - 0.12, 0.68))
+        hole_h = text_mask_lc(rgb_h, band_detect, a.white, max(4, a.lc_radius // 2))
+        hole_h = refine_rows(hole_h, rgb=rgb_h)
         hole = np.repeat(np.repeat(hole_h, 2, axis=0), 2, axis=1)[:SZ, :SZ]
 
-        # 时序稳定：① 迟滞（进入 80px / 保持 25px，避免有字无字反复跳）
-        #           ② 与前一阵掩码取并集（区域不逐帧伸缩）——两者合起来消除"边框抖动"
+        # 时序稳定：① 迟滞（避免有字无字反复跳）
+        #           ② 字幕段内保持并集掩码（区域不逐帧伸缩，边缘不抖）
+        #           ③ 文本面积突变（换句/单字）时重置并集
         npx = int(hole.sum())
-        if npx >= 80:
+        prev_hole = tstate.get('hole')
+        if npx >= 10:
             tstate['hold'] = 3
+            if prev_hole is not None:
+                pa = int(prev_hole.sum())
+                if npx * 2 >= pa and npx <= pa * 2:
+                    hole = hole | prev_hole
+            tstate['hole'] = hole.copy()
         else:
-            tstate['hold'] = max(0, tstate.get('hold', 0) - 1)
-
-        if npx < 60 and tstate.get('hold', 0) <= 0:
+            # 字幕消失立即停止修补；保留尾帧会在字幕结束处出现"补丁突然弹回原图"
             tstate['hole'] = None
+            hole = np.zeros_like(hole)
+
+        if hole.sum() < 30:            # 掩码为空（迟滞刚触发），原样输出
             push({'kind': 'none', 'ctx': {'frame': frame}})
         else:
             big = resize(frame, SZ, SZ)
-
-            prev_hole = tstate.get('hole')
-            tstate['hole'] = hole.copy()
-            if prev_hole is not None:
-                hole = hole | prev_hole
-            if hole.sum() < 30:            # 掩码为空（迟滞刚触发），原样输出
-                push({'kind': 'none', 'ctx': {'frame': frame}})
-                n += 1
-                continue
             hole = dilate(hole, a.dilate)
             # 白字周围有编码器的 mosquito noise（振铃），把字填掉之后那圈噪声
             # 会单独暴露成"边框外一圈颗粒"。再向外扩 margin 像素，把它一起吞掉，
@@ -589,30 +731,34 @@ def main():
 
             ctx = {'frame': frame, 'big': big, 'hole': hole, 'ring': ring}
 
-            # 纯色/渐变底：最终用的是"局部背景估计"，模型输出会被整体丢弃，
-            # 没必要白跑一次 1.15s 的 NPU 推理。
-            # 加 3 个色阶的迟滞：ring_std 在阈值附近抖动时不要反复换填充方式，
-            # 否则两条路径的色差会在成片里表现为"突然亮一下"（实测 9 个色阶）。
-            rs = ring_std(big, ring)
-            mode = tstate.get('mode', 'flat' if rs < a.flat_thr else 'npu')
-            if mode == 'flat' and rs > a.flat_thr + 3.0:
+            # 纯色/渐变底：仅当显式开启 --flat-thr > 0 时才走局部背景铺平；
+            # 默认 0 始终走 NPU 推理，避免 CPU 单线程铺色看起来像模糊。
+            if a.flat_thr <= 0:
                 mode = 'npu'
-            elif mode == 'npu' and rs < a.flat_thr - 3.0:
-                mode = 'flat'
-            tstate['mode'] = mode
+                tstate['mode'] = mode
+            else:
+                rs = ring_std(big, ring)
+                mode = tstate.get('mode', 'flat' if rs < a.flat_thr else 'npu')
+                if mode == 'flat' and rs > a.flat_thr + 3.0:
+                    mode = 'npu'
+                elif mode == 'npu' and rs < a.flat_thr - 3.0:
+                    mode = 'flat'
+                tstate['mode'] = mode
 
             if mode == 'flat':
                 tstate['skip'] = tstate.get('skip', 0) + 1
                 push({'kind': 'flat', 'ctx': ctx})
             elif (cache is not None and not a.no_reuse
-                  and (hole != cache['hole']).mean() < a.reuse_mask
-                  and float(np.abs(big[int(SZ * a.band):] -
-                                   cache['big'][int(SZ * a.band):]).mean()) < a.reuse_bg):
-                # 逐句复用：文字遮罩没变、背景带几乎没变 → 直接贴上一帧修好的补丁。
+                  and float((hole ^ cache['hole']).sum()) /
+                      max(1.0, float((hole | cache['hole']).sum())) < a.reuse_mask
+                  and float(np.abs(big[int(SZ * a.band):].astype(np.int16) -
+                                   cache['big'][int(SZ * a.band):].astype(np.int16)).mean()) < a.reuse_bg):
+                # 逐句复用：遮罩几乎重合（按并集面积算差异，避免多一行字幕占整帧比例小被漏判）、
+                # 背景带几乎没变 → 直接贴上一帧修好的补丁。
                 # 台词通常停 1~3 秒，这几帧不必重算，省推理又天然不抖。
                 tstate['reuse'] = tstate.get('reuse', 0) + 1
                 push({'kind': 'reuse', 'ctx': ctx, 'gen': cache['gen'],
-                      'hole': cache['hole']})
+                      'hole': ctx['hole']})
             else:
                 tstate['npu'] = tstate.get('npu', 0) + 1
                 keep = np.where(hole, 0, 255).astype(np.uint8)

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-rkllm
-PKG_VERSION:=3.1.104
+PKG_VERSION:=3.1.106
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=RK3576 project

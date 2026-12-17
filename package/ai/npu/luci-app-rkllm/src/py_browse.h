@@ -37,7 +37,12 @@
     "\n" \
     "# 脚本版本：每个结果里都带出去（\"ver\" 字段）。装没装上新版一眼就能看出来，\n" \
     "# 不用再猜\"到底跑的是哪份脚本\"。\n" \
-    "SCRIPT_VER = \"2026-12-03.i sel-diag\"\n" \
+    "SCRIPT_VER = \"2026-12-17.b qr-bgimg-session\"\n" \
+    "\n" \
+    "# 浏览器插件内嵌脚本的临时状态（二维码登录会话 / 登录态缓存）\n" \
+    "QR_DIR = \"/tmp/browse/qr\"\n" \
+    "QR_PNG_DIR = \"/tmp/rkllm_agent/shots\"\n" \
+    "SESSION_DIR = \"/tmp/rkllm_agent/browser_sessions\"\n" \
     "\n" \
     "# 反自动化检测：webdriver 标记、空 plugins、空 languages、chrome.runtime\n" \
     "STEALTH_JS = r\"\"\"\n" \
@@ -368,42 +373,91 @@
     "  /* ---- 二维码状态：扫码登录面板里的二维码到底出来没有 ----\n" \
     "     页面白屏 / CDN 被拦时，用户看到的是\"连二维码都没有\"，得能把这件事说清楚。 */\n" \
     "  let qr = {present: false, kind: '', loaded: null, src: ''};\n" \
+    "  try { window.__bz_qr = null; } catch (e) {}\n" \
     "  try {\n" \
-    "    let hitEl = null;\n" \
+    "    const qrCands = [];\n" \
+    "    const qrNameRe = /qr|qrcode|二维码|scan/;\n" \
+    "    const qrBoxRe = /(扫码|扫描|二维码)/;\n" \
+    "    function qrRectOk(el) {\n" \
+    "      try {\n" \
+    "        const r = el.getBoundingClientRect();\n" \
+    "        if (r.width < 60 || r.height < 60) return false;\n" \
+    "        if (r.width > 700 || r.height > 700) return false;\n" \
+    "        const ar = r.width / r.height;\n" \
+    "        if (ar < 0.72 || ar > 1.38) return false;\n" \
+    "        if (r.width * r.height > window.innerWidth * window.innerHeight * 0.5) return false;\n" \
+    "        return true;\n" \
+    "      } catch (e) { return false; }\n" \
+    "    }\n" \
+    "    function qrBoxNear(el) {\n" \
+    "      try {\n" \
+    "        let p = el.parentElement;\n" \
+    "        for (let k = 0; k < 4 && p; k++, p = p.parentElement) {\n" \
+    "          if (qrBoxRe.test(((p.innerText || '') + '').slice(0, 200))) return true;\n" \
+    "          const al = (p.getAttribute && p.getAttribute('aria-label')) || '';\n" \
+    "          if (qrNameRe.test(al)) return true;\n" \
+    "        }\n" \
+    "      } catch (e) {}\n" \
+    "      return false;\n" \
+    "    }\n" \
     "    roots.forEach(root => {\n" \
-    "      if (hitEl) return;\n" \
-    "      ['canvas', 'img', 'svg'].forEach(sel => {\n" \
-    "        if (hitEl) return;\n" \
-    "        let els = [];\n" \
-    "        try { els = root.querySelectorAll(sel); } catch (e) { return; }\n" \
-    "        els.forEach(el => {\n" \
-    "          if (hitEl || !vis(el)) return;\n" \
-    "          let blob = ((el.id || '') + ' ' + ((el.className && el.className.baseVal !== undefined)\n" \
-    "                       ? el.className.baseVal : el.className) + ' ' + (el.src || '')).toLowerCase();\n" \
-    "          try {\n" \
-    "            blob += ' ' + ((el.getAttribute('alt') || '') + ' ' +\n" \
-    "                           (el.getAttribute('data-src') || '') + ' ' +\n" \
-    "                           (el.getAttribute('title') || '')).toLowerCase();\n" \
-    "          } catch (e) {}\n" \
-    "          if (!/qr|qrcode|二维码|scan/.test(blob)) {\n" \
-    "            if (sel !== 'canvas') return;\n" \
-    "            /* 没名字的 canvas：看它是不是在\"扫码/二维码\"字样的容器里 */\n" \
-    "            let p = el.parentElement, ok = false;\n" \
-    "            for (let k = 0; k < 3 && p; k++, p = p.parentElement) {\n" \
-    "              if (/(扫码|扫描|二维码)/.test(((p.innerText || '') + '').slice(0, 60))) { ok = true; break; }\n" \
-    "            }\n" \
-    "            if (!ok) return;\n" \
-    "          }\n" \
-    "          hitEl = el;\n" \
-    "          qr.present = true;\n" \
-    "          qr.kind = sel;\n" \
-    "          if (sel === 'img') {\n" \
-    "            qr.src = (el.src || '').slice(0, 120);\n" \
-    "            qr.loaded = !!(el.complete && el.naturalWidth > 0);\n" \
-    "          } else { qr.loaded = true; }\n" \
+    "      let els = [];\n" \
+    "      try { els = root.querySelectorAll('canvas, img, svg, div, span, i, figure, section'); } catch (e) { return; }\n" \
+    "      els.forEach(el => {\n" \
+    "        if (!vis(el) || !qrRectOk(el)) return;\n" \
+    "        const tag = (el.tagName || '').toLowerCase();\n" \
+    "        let bg = '';\n" \
+    "        try { bg = (window.getComputedStyle(el).backgroundImage || ''); } catch (e) {}\n" \
+    "        const hasBg = /^url\\(/i.test(bg);\n" \
+    "        let blob = '';\n" \
+    "        try {\n" \
+    "          blob = ((el.id || '') + ' ' + ((el.className && el.className.baseVal !== undefined)\n" \
+    "                       ? el.className.baseVal : el.className) + ' ' + (el.src || '') + ' ' +\n" \
+    "                  (el.getAttribute('alt') || '') + ' ' + (el.getAttribute('data-src') || '') + ' ' +\n" \
+    "                  (el.getAttribute('title') || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' +\n" \
+    "                  (el.getAttribute('role') || '')).toLowerCase();\n" \
+    "        } catch (e) {}\n" \
+    "        const named = qrNameRe.test(blob);\n" \
+    "        let ok = false;\n" \
+    "        if (tag === 'canvas' || tag === 'svg' || tag === 'img') {\n" \
+    "          /* 有名字的二维码优先；没名字的看是不是在“扫码/二维码”容器里 */\n" \
+    "          ok = named || qrBoxNear(el);\n" \
+    "        } else if (hasBg) {\n" \
+    "          /* 二维码用 CSS background-image 画在 div 上（QQ 邮箱 graph.qq.com 登录框就是） */\n" \
+    "          ok = (named && /data:image|\\.png|\\.jpe?g|\\.webp|qr|code/i.test(bg.slice(0, 2000))) ||\n" \
+    "               (qrBoxNear(el) && /data:image/i.test(bg.slice(0, 2000)));\n" \
+    "        }\n" \
+    "        if (!ok) return;\n" \
+    "        const r = el.getBoundingClientRect();\n" \
+    "        let score = named ? 100 : 0;\n" \
+    "        if (tag === 'img') score += 25;\n" \
+    "        else if (tag === 'canvas') score += 15;\n" \
+    "        else if (tag === 'svg') score += 10;\n" \
+    "        else if (hasBg) score += 20;\n" \
+    "        if (r.width >= 100 && r.width <= 400) score += 10;\n" \
+    "        if (Math.abs(r.width - r.height) <= 2) score += 5;\n" \
+    "        qrCands.push({\n" \
+    "          el: el,\n" \
+    "          kind: (tag !== 'img' && tag !== 'canvas' && tag !== 'svg' && hasBg) ? 'bgimg' : tag,\n" \
+    "          score: score,\n" \
+    "          src: (el.src || '').slice(0, 120)\n" \
     "        });\n" \
     "      });\n" \
     "    });\n" \
+    "    qrCands.sort((a, b) => b.score - a.score);\n" \
+    "    if (qrCands.length) {\n" \
+    "      const c = qrCands[0], el = c.el;\n" \
+    "      try { window.__bz_qr = el; } catch (e) {}\n" \
+    "      qr.present = true;\n" \
+    "      qr.kind = c.kind;\n" \
+    "      qr.src = c.src;\n" \
+    "      if (c.kind === 'img') qr.loaded = !!(el.complete && el.naturalWidth > 0);\n" \
+    "      else qr.loaded = true;\n" \
+    "      try {\n" \
+    "        const r = el.getBoundingClientRect();\n" \
+    "        qr.rect = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];\n" \
+    "      } catch (e) {}\n" \
+    "    }\n" \
     "  } catch (e) {}\n" \
     "\n" \
     "  /* 二维码画在 iframe 里（内网门户常见：<iframe src=\"http://x/scanLogin?...\">）。\n" \
@@ -723,7 +777,7 @@
     "        time.sleep(0.3)\n" \
     "\n" \
     "\n" \
-    "def _frame_sigs(drv, depth=4):\n" \
+    "def _frame_sigs(drv, depth=2):\n" \
     "    \"\"\"记下每个 frame 的文档指纹：{(0,1): \"url|文本长度|元素数\"}。\n" \
     "\n" \
     "    门户首页基本都是 frameset：点菜单只是把 main frame 换掉，顶层 URL 一点不动。\n" \
@@ -768,7 +822,7 @@
     "    return sigs\n" \
     "\n" \
     "\n" \
-    "def _frame_has_text(drv, want, depth=4):\n" \
+    "def _frame_has_text(drv, want, depth=2):\n" \
     "    \"\"\"在所有 frame 里找这段文字，找到就**切进那个 frame**并返回路径。\"\"\"\n" \
     "    if not want:\n" \
     "        return None\n" \
@@ -949,7 +1003,7 @@
     "        time.sleep(0.3)\n" \
     "\n" \
     "\n" \
-    "def _click_text_anywhere(drv, text, depth=4):\n" \
+    "def _click_text_anywhere(drv, text, depth=2):\n" \
     "    \"\"\"按文字点元素：先在当前文档点，找不到就钻进 frame/iframe 里点。\n" \
     "\n" \
     "    老门户首页常是 `<frameset>`：菜单在 top frame、内容在 main frame。\n" \
@@ -958,10 +1012,6 @@
     "\n" \
     "    返回：\"\" = 当前/主文档点到了；tuple = 点中的 frame 路径；None = 没找到。\n" \
     "    \"\"\"\n" \
-    "    try:\n" \
-    "        _settle_page(drv, 2.0)\n" \
-    "    except Exception:\n" \
-    "        pass\n" \
     "    try:\n" \
     "        if _click_text_real(drv, text):\n" \
     "            return \"\"\n" \
@@ -1138,64 +1188,12 @@
     "        pass\n" \
     "\n" \
     "\n" \
-    "def _hosts_lookup(host):\n" \
-    "    \"\"\"优先读 /etc/hosts：内网域名/手工映射不走 DNS。\"\"\"\n" \
-    "    try:\n" \
-    "        with open(\"/etc/hosts\") as f:\n" \
-    "            for line in f:\n" \
-    "                line = line.split(\"#\", 1)[0].strip()\n" \
-    "                if not line:\n" \
-    "                    continue\n" \
-    "                parts = line.split()\n" \
-    "                if len(parts) >= 2 and host in parts[1:]:\n" \
-    "                    return parts[0]\n" \
-    "    except Exception:\n" \
-    "        pass\n" \
-    "    return \"\"\n" \
-    "def _host_rule(url):\n" \
-    "    \"\"\"先查 /etc/hosts，再解析域名；命中就映射到固定 IP。\n" \
-    "    chroot 里的 Chrome 只认 /etc/resolv.conf，经常拿不到主系统的 hosts；\n" \
-    "    dnsmasq/hosts 条目；Python 在宿主 musl 侧解析是正常的。先解析一次，\n" \
-    "    私网地址就写 --host-resolver-rules，绕开 chroot DNS。\"\"\"\n" \
-    "    try:\n" \
-    "        from urllib.parse import urlparse\n" \
-    "        import ipaddress, socket\n" \
-    "        h = urlparse(url).hostname or \"\"\n" \
-    "        if not h:\n" \
-    "            return \"\"\n" \
-    "        try:\n" \
-    "            ipaddress.ip_address(h)\n" \
-    "            return \"\"\n" \
-    "        except Exception:\n" \
-    "            pass\n" \
-    "        hip = _hosts_lookup(h)\n" \
-    "        if hip:\n" \
-    "            return \"--host-resolver-rules=MAP %s %s\" % (h, hip)\n" \
-    "        ips = []\n" \
-    "        for ai in socket.getaddrinfo(h, 443, socket.AF_INET):\n" \
-    "            ip = ai[4][0]\n" \
-    "            if ip not in ips:\n" \
-    "                ips.append(ip)\n" \
-    "        if not ips:\n" \
-    "            return \"\"\n" \
-    "        for ip in ips:\n" \
-    "            try:\n" \
-    "                if ipaddress.ip_address(ip).is_private:\n" \
-    "                    return \"--host-resolver-rules=MAP %s %s\" % (h, \",\".join(ips))\n" \
-    "            except Exception:\n" \
-    "                pass\n" \
-    "        return \"\"\n" \
-    "    except Exception:\n" \
-    "        return \"\"\n" \
-    "def new_driver(width=1366, height=900, url=\"\"):\n" \
+    "def new_driver(width=1366, height=900):\n" \
     "    from selenium import webdriver\n" \
     "    from selenium.webdriver.chrome.options import Options\n" \
     "    from selenium.webdriver.chrome.service import Service\n" \
     "\n" \
     "    o = Options()\n" \
-    "    _hr = _host_rule(url)\n" \
-    "    if _hr:\n" \
-    "        o.add_argument(_hr)\n" \
     "    # 板上走 glibc chroot 里的 chrome：binary_location 要写 chroot 内的路径\n" \
     "    # （宿主上 /opt/chrome/chrome-headless-shell 不存在，不能拿 exists 判断）\n" \
     "    # 判断依据是 cdrv.sh 在不在。本机开发时用它启动系统 chrome。\n" \
@@ -1345,7 +1343,7 @@
     "    url = req.get(\"url\") or \"\"\n" \
     "    if not url:\n" \
     "        fail(\"缺少 url\")\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    drv = new_driver()\n" \
     "    try:\n" \
     "        try:\n" \
     "            drv.get(url)\n" \
@@ -1503,12 +1501,19 @@
     "def do_login(req):\n" \
     "    url = req.get(\"url\") or \"\"\n" \
     "    steps = req.get(\"steps\") or []\n" \
+    "    if req.get(\"qr_sid\"):\n" \
+    "        _qr_poll(req, req.get(\"qr_sid\"))\n" \
+    "    if req.get(\"qr\") or req.get(\"qrcode\"):\n" \
+    "        if not url:\n" \
+    "            fail(\"缺少 url\")\n" \
+    "        _qr_start(req, \"login\")\n" \
     "    if not url:\n" \
     "        fail(\"缺少 url\")\n" \
     "    if not steps:\n" \
-    "        fail(\"缺少 steps（先用 probe 探测，再把填表/点击动作排进来）\")\n" \
+    "        fail(\"缺少 steps（先用 probe 探测，再把填表/点击动作排进来）；\"\n" \
+    "             \"扫码登录请加 qr:true（可不给 steps）\")\n" \
     "\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    drv = new_driver()\n" \
     "    try:\n" \
     "        try:\n" \
     "            drv.get(url)\n" \
@@ -1523,6 +1528,9 @@
     "        pre_info = drv.execute_script(JS_PROBE) or {}\n" \
     "\n" \
     "        done = []\n" \
+    "        cap_text = \"\"\n" \
+    "        cap_png = \"\"\n" \
+    "        cap_ok = None\n" \
     "        # 上一次点击前的窗口句柄：站点\"过 1~2 秒才 window.open\"时，靠它在\n" \
     "        # 下一步开始前（或收尾时）把新窗口收掉，而不是每次点击都白等 4 秒\n" \
     "        pending = None\n" \
@@ -1550,6 +1558,21 @@
     "                time.sleep(float(st.get(\"sec\", 1.5)))\n" \
     "                drv.execute_script(JS_PROBE)\n" \
     "                done.append({\"act\": \"goto\", \"url\": st.get(\"url\", \"\")})\n" \
+    "                continue\n" \
+    "            if act == \"captcha\":\n" \
+    "                _cr = _auto_captcha_login(drv, req, \"step%d_\" % len(done))\n" \
+    "                if _cr:\n" \
+    "                    if _cr.get(\"text\"):\n" \
+    "                        cap_text = _cr.get(\"text\") or cap_text\n" \
+    "                        cap_png = _cr.get(\"png\") or cap_png\n" \
+    "                        cap_ok = bool(_cr.get(\"ok\"))\n" \
+    "                    done.append({\"act\": \"captcha\", \"ok\": bool(_cr.get(\"ok\")),\n" \
+    "                                 \"text\": _cr.get(\"text\", \"\"), \"png\": _cr.get(\"png\", \"\"),\n" \
+    "                                 \"field_i\": _cr.get(\"field_i\"),\n" \
+    "                                 \"error\": _cr.get(\"error\")})\n" \
+    "                else:\n" \
+    "                    done.append({\"act\": \"captcha\", \"ok\": False,\n" \
+    "                                 \"error\": \"页面上没有图片验证码\"})\n" \
     "                continue\n" \
     "            if act == \"fill\":\n" \
     "                # i 是 probe 给的下标；也可以给 field（按 placeholder/name/id 片段找），\n" \
@@ -1585,6 +1608,26 @@
     "                    done.append({\"act\": \"fill\", \"i\": fi, \"ok\": bool(ok),\n" \
     "                                 \"got\": (got or \"\")[:20]})\n" \
     "            elif act == \"click\":\n" \
+    "                # login 也支持自动过图片验证码：顶层传 captcha:true（或 ocr:true），\n" \
+    "                # 在每次点击前如果当前页面有图片验证码，就先 rkocr/ppocr 识别并填好；\n" \
+    "                # 单个 click 步也可传 captcha:false 跳过。\n" \
+    "                if st.get(\"captcha\") is not False and (req.get(\"captcha\") or req.get(\"ocr\") or req.get(\"rkocr\")):\n" \
+    "                    try:\n" \
+    "                        _ci = drv.execute_script(JS_PROBE) or {}\n" \
+    "                    except Exception:\n" \
+    "                        _ci = {}\n" \
+    "                    if _ci.get(\"captcha\") and (_ci.get(\"captcha_kind\") or \"image\").lower() == \"image\":\n" \
+    "                        _cr = _auto_captcha_login(drv, req, \"auto%d_\" % len(done))\n" \
+    "                        if _cr:\n" \
+    "                            if _cr.get(\"text\"):\n" \
+    "                                cap_text = _cr.get(\"text\") or cap_text\n" \
+    "                                cap_png = _cr.get(\"png\") or cap_png\n" \
+    "                                cap_ok = bool(_cr.get(\"ok\"))\n" \
+    "                            done.append({\"act\": \"captcha\", \"auto\": True,\n" \
+    "                                         \"ok\": bool(_cr.get(\"ok\")),\n" \
+    "                                         \"text\": _cr.get(\"text\", \"\"),\n" \
+    "                                         \"png\": _cr.get(\"png\", \"\"),\n" \
+    "                                         \"error\": _cr.get(\"error\")})\n" \
     "                try:\n" \
     "                    _wh0 = list(drv.window_handles)\n" \
     "                except Exception:\n" \
@@ -1686,32 +1729,6 @@
     "                    pass\n" \
     "            pending = None\n" \
     "\n" \
-    "        # 收尾时如果最后一步打开了新窗口/标签页，确保截图和 final_url 都在\n" \
-    "        # 最新的那个页面上；否则会停留在登录页，看起来像没跳转。\n" \
-    "        try:\n" \
-    "            _hs = list(drv.window_handles)\n" \
-    "            _chosen = None\n" \
-    "            # 从最新窗口往前找：必须是 about:blank 之外的、有正文的页面。\n" \
-    "            # 不能只看 IGNORE_WINDOWS：目标页如果先空白几秒再渲染，会被旧逻辑\n" \
-    "            # 永久跳过，最后截图又回到登录页。\n" \
-    "            for _h in reversed(_hs):\n" \
-    "                try:\n" \
-    "                    drv.switch_to.window(_h)\n" \
-    "                    _settle_page(drv, 1.5)\n" \
-    "                    _u, _n = _doc_state(drv)\n" \
-    "                    if _u and not _u.startswith(\"about:\") and _n > 0:\n" \
-    "                        _chosen = _h\n" \
-    "                        break\n" \
-    "                except Exception:\n" \
-    "                    continue\n" \
-    "            if _chosen is None and _hs:\n" \
-    "                try:\n" \
-    "                    drv.switch_to.window(_hs[-1])\n" \
-    "                except Exception:\n" \
-    "                    pass\n" \
-    "            drv.switch_to.default_content()\n" \
-    "        except Exception:\n" \
-    "            pass\n" \
     "        # 等页面稳定（跳转后 cookie 才写进去）\n" \
     "        time.sleep(float(req.get(\"settle\", 2.5)))\n" \
     "        _drain_alerts(drv)\n" \
@@ -1738,6 +1755,10 @@
     "                \"return (window.top === window) ? '' : location.href;\") or \"\"\n" \
     "        except Exception:\n" \
     "            _frame_url = \"\"\n" \
+    "        try:\n" \
+    "            storage = drv.execute_script(JS_STORAGE) or {}\n" \
+    "        except Exception:\n" \
+    "            storage = {}\n" \
     "\n" \
     "        res = {\n" \
     "            \"ok\": True,\n" \
@@ -1752,11 +1773,17 @@
     "            \"cookies\": cookies,\n" \
     "            \"cookie_count\": len(cookies),\n" \
     "            \"cookie_header\": cookies_to_header(cookies),\n" \
+    "            \"storage\": storage,\n" \
     "            \"captcha\": info.get(\"captcha\", False),\n" \
     "            \"steps_done\": done,\n" \
     "            \"alerts\": ALERTS[:6],\n" \
     "            \"mem_mb\": mem_avail_mb(),\n" \
     "        }\n" \
+    "        if cap_text:\n" \
+    "            res[\"captcha_text\"] = cap_text\n" \
+    "            res[\"captcha_png\"] = cap_png\n" \
+    "            res[\"filled\"] = {\"captcha_text\": cap_text, \"captcha_png\": cap_png,\n" \
+    "                             \"captcha_ok\": cap_ok}\n" \
     "        rq, rq_n = _collect_requests(drv)\n" \
     "        if rq:\n" \
     "            res[\"requests\"] = rq\n" \
@@ -1768,6 +1795,8 @@
     "            want = req[\"url_should_change\"]\n" \
     "            if want in res[\"url\"]:\n" \
     "                res[\"warning\"] = \"URL 仍包含 %s，可能没登录成功\" % want\n" \
+    "        if cookies or storage:\n" \
+    "            _save_session(drv, url, cookies, storage)\n" \
     "        res.update(_save_artifacts(\"login\", req, res,\n" \
     "                                   pre_info.get(\"inputs\"), pre_info.get(\"buttons\")))\n" \
     "        sys.stdout.write(json.dumps(res, ensure_ascii=False))\n" \
@@ -2896,10 +2925,6 @@
     "    比\"按文字找\"可靠；而门户的菜单又常常在 iframe（name=mainFrame）里，\n" \
     "    只查主文档必然找不到。返回 \"\" / frame 路径 / None。\n" \
     "    \"\"\"\n" \
-    "    try:\n" \
-    "        _settle_page(drv, 2.0)\n" \
-    "    except Exception:\n" \
-    "        pass\n" \
     "    if not sel and not xpath:\n" \
     "        return None\n" \
     "    el = _find_by_selector(drv, sel, xpath)\n" \
@@ -2939,7 +2964,7 @@
     "                    pass\n" \
     "        return None\n" \
     "\n" \
-    "    return walk((), 4)\n" \
+    "    return walk((), 2)\n" \
     "\n" \
     "\n" \
     "def _text_candidates(drv, text, depth=2, limit=10):\n" \
@@ -3053,7 +3078,8 @@
     "    cap_info = None\n" \
     "    cap_low = False\n" \
     "    cap_png = \"\"\n" \
-    "    if info.get(\"captcha\") and req.get(\"ocr\", True) and not req.get(\"force\"):\n" \
+    "    if (info.get(\"captcha\") and req.get(\"ocr\", True)\n" \
+    "            and req.get(\"captcha\") is not False and not req.get(\"force\")):\n" \
     "        cap_info = _solve_captcha(\n" \
     "            drv, SHOT_DIR, int(req.get(\"cap_retry\", 2)), \"t%d_\" % attempt)\n" \
     "        if cap_info and cap_info.get(\"text\"):\n" \
@@ -3376,10 +3402,24 @@
     "\n" \
     "def do_autologin(req):\n" \
     "    \"\"\"登录主流程：失败就让插件自己重新识别验证码再来一次。\n" \
-    "    每轮都重新加载页面（验证码会跟着刷新），最多 tries 轮。\"\"\"\n" \
+    "    每轮都重新加载页面（验证码会跟着刷新），最多 tries 轮。\n" \
+    "\n" \
+    "    新增参数：\n" \
+    "      qr:true / qrcode:true  扫码登录：后台保活浏览器，先返回二维码图（rkllm 显示），\n" \
+    "                             用户扫完后用 qr_sid 再查一次取回 cookie\n" \
+    "      qr_sid:\"...\"           取回之前 qr 会话的结果\n" \
+    "      qr_timeout:180         二维码有效期（秒）\n" \
+    "      captcha:true/false     是否用本机 rkocr/ppocr 自动识别图片验证码（同 ocr）\n" \
+    "    \"\"\"\n" \
     "    url = req.get(\"url\") or \"\"\n" \
     "    user = req.get(\"user\") or req.get(\"username\") or \"\"\n" \
     "    pwd = req.get(\"pass\") or req.get(\"password\") or \"\"\n" \
+    "    if req.get(\"qr_sid\"):\n" \
+    "        _qr_poll(req, req.get(\"qr_sid\"))\n" \
+    "    if req.get(\"qr\") or req.get(\"qrcode\"):\n" \
+    "        if not url:\n" \
+    "            fail(\"缺少 url\")\n" \
+    "        _qr_start(req, \"autologin\")\n" \
     "    if not url:\n" \
     "        fail(\"缺少 url\")\n" \
     "    if not user or not pwd:\n" \
@@ -3388,7 +3428,7 @@
     "\n" \
     "    history = []\n" \
     "    last = None\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    drv = new_driver()\n" \
     "    try:\n" \
     "        for attempt in range(tries):\n" \
     "            r = _login_once(drv, url, user, pwd, req, attempt)\n" \
@@ -3411,6 +3451,8 @@
     "                r[\"tries_used\"] = attempt + 1\n" \
     "                r[\"history\"] = history\n" \
     "                r.pop(\"page_text\", None)      # 内部判据用的，别带进输出\n" \
+    "                if r.get(\"cookies\") or r.get(\"storage\"):\n" \
+    "                    _save_session(drv, url, r.get(\"cookies\"), r.get(\"storage\"))\n" \
     "                r.update(_save_artifacts(\"autologin\", req, r, r.get(\"inputs\"), r.get(\"buttons\")))\n" \
     "                sys.stdout.write(json.dumps(r, ensure_ascii=False))\n" \
     "                sys.stdout.flush()\n" \
@@ -3500,39 +3542,122 @@
     "# 允许用 BZ_NPU_NEED_KB 覆盖，方便在 CMA 充足的机器上演练\"内存不足\"的提示。\n" \
     "\n" \
     "\n" \
+    "def _ocr_bins():\n" \
+    "    return [p for p in (\"/usr/bin/rkocr\", \"/usr/bin/ppocr\") if os.path.exists(p)]\n" \
+    "\n" \
+    "\n" \
+    "def _rapidocr_available():\n" \
+    "    try:\n" \
+    "        import importlib.util\n" \
+    "        return importlib.util.find_spec(\"rapidocr_onnxruntime\") is not None\n" \
+    "    except Exception:\n" \
+    "        return False\n" \
+    "\n" \
+    "\n" \
+    "def _ocr_bin():\n" \
+    "    bs = _ocr_bins()\n" \
+    "    return bs[0] if bs else \"\"\n" \
+    "\n" \
+    "\n" \
     "def _ppocr_usable():\n" \
     "    \"\"\"返回 (能不能用, 说明)。不能用的话说明是给人看的，会一路传到页面上。\n" \
-    "    这块板子的 CMA 是启动参数 cma=256M 分的，开机后基本被 GPU/RGA 吃掉，\n" \
-    "    跑几次 chrome 就彻底不够了 —— 只有重启能回收。\"\"\"\n" \
-    "    if not os.path.exists(\"/usr/bin/ppocr\"):\n" \
-    "        return False, \"板上没装 ppocr（rk35xx-npu-ocr 包），验证码识别不可用\"\n" \
-    "    free = _cma_free_kb()\n" \
-    "    if free >= 0 and free < NPU_NEED_KB:\n" \
-    "        return False, (\"NPU 内存不足：CMA 连续内存只剩 %d KB，ppocr 至少要 %d KB。\"\n" \
-    "                       \"这是设备内存被占满了（浏览器任务最容易吃光），\"\n" \
-    "                       \"跑 /root/freemm.sh 重启设备就能回收\" % (free, NPU_NEED_KB))\n" \
+    "    OCR 后端优先级：rkocr → ppocr（NPU/glibc）→ rapidocr-onnxruntime（CPU 兜底）。\n" \
+    "    NPU 后端需要 CMA，CPU 后端不需要；chrome 自己也要内存，所以总体仍受主进程检查。\"\"\"\n" \
+    "    bs = _ocr_bins()\n" \
+    "    rapid = _rapidocr_available()\n" \
+    "    if not bs and not rapid:\n" \
+    "        return False, \"板上没装 rkocr/ppocr 或 rapidocr-onnxruntime，验证码识别不可用\"\n" \
+    "    if bs:\n" \
+    "        free = _cma_free_kb()\n" \
+    "        if free >= 0 and free < NPU_NEED_KB and not rapid:\n" \
+    "            return False, (\"NPU 内存不足：CMA 连续内存只剩 %d KB，OCR 至少要 %d KB。\"\n" \
+    "                           \"这是设备内存被占满了（浏览器任务最容易吃光），\"\n" \
+    "                           \"跑 /root/freemm.sh 重启设备就能回收\" % (free, NPU_NEED_KB))\n" \
     "    return True, \"\"\n" \
     "\n" \
     "\n" \
-    "def _ocr_ppocr(path):\n" \
-    "    \"\"\"板上 rk35xx-npu-ocr 的 PP-OCRv4（走 NPU，0.7 秒一张）。\n" \
-    "    返回 (识别文本, 错误说明)。\"\"\"\n" \
+    "def _ocr_exec(cmd, path):\n" \
+    "    \"\"\"跑一个 OCR 可执行文件（rkocr / ppocr 都是 <cmd> <image> 输出文本）。\"\"\"\n" \
     "    try:\n" \
-    "        r = subprocess.run([\"ppocr\", path], capture_output=True, text=True, timeout=25)\n" \
+    "        r = subprocess.run([cmd, path], capture_output=True, text=True, timeout=25)\n" \
     "    except FileNotFoundError:\n" \
-    "        return \"\", \"板上没装 ppocr（rk35xx-npu-ocr），验证码识别不可用\"\n" \
+    "        return \"\", \"没找到 %s\" % cmd\n" \
     "    except Exception as e:\n" \
-    "        return \"\", \"ppocr 执行失败：%s\" % str(e).splitlines()[0][:120]\n" \
+    "        return \"\", \"%s 执行失败：%s\" % (os.path.basename(cmd), str(e).splitlines()[0][:120])\n" \
     "\n" \
     "    blob = (r.stderr or \"\") + (r.stdout or \"\")\n" \
     "    if (\"rknn_init fail\" in blob or \"DMA Heap\" in blob\n" \
-    "            or \"malloc npu memory\" in blob or \"init det model fail\" in blob):\n" \
+    "            or \"malloc npu memory\" in blob or \"init det model fail\" in blob\n" \
+    "            or \"rknn_init, load model failed\" in blob):\n" \
     "        free = _cma_free_kb()\n" \
-    "        return \"\", (\"NPU 初始化失败：DMA 内存分配不到（CMA 只剩 %s KB）。\"\n" \
-    "                    \"跑 /root/freemm.sh 重启设备可回收\"\n" \
-    "                    % (free if free >= 0 else \"?\"))\n" \
-    "\n" \
+    "        return \"\", (\"%s NPU 初始化失败（模型不匹配或 CMA 只剩 %s KB）：%s\"\n" \
+    "                    % (os.path.basename(cmd), free if free >= 0 else \"?\",\n" \
+    "                       (r.stderr or r.stdout or \"\").strip().splitlines()[-1][:140]\n" \
+    "                       if (r.stderr or r.stdout or \"\").strip() else \"未知\"))\n" \
     "    return re.sub(r\"[^0-9A-Za-z]\", \"\", r.stdout or \"\"), \"\"\n" \
+    "\n" \
+    "\n" \
+    "def _ocr_rapidocr(path):\n" \
+    "    \"\"\"CPU 兜底：板上装了 python3-rapidocr-onnxruntime 时用它（不依赖 NPU 模型）。\"\"\"\n" \
+    "    code = (\n" \
+    "        \"import sys\\n\"\n" \
+    "        \"try:\\n\"\n" \
+    "        \"    from PIL import Image\\n\"\n" \
+    "        \"    im = Image.open(sys.argv[1]).convert('RGB')\\n\"\n" \
+    "        \"    w, h = im.size\\n\"\n" \
+    "        \"    if w < 1 or h < 1:\\n\"\n" \
+    "        \"        raise ValueError('empty image')\\n\"\n" \
+    "        \"    sc = min(256.0 / w, 64.0 / h)\\n\"\n" \
+    "        \"    nw = max(1, int(round(w * sc)))\\n\"\n" \
+    "        \"    nh = max(1, int(round(h * sc)))\\n\"\n" \
+    "        \"    if (nw, nh) != (w, h):\\n\"\n" \
+    "        \"        im = im.resize((nw, nh))\\n\"\n" \
+    "        \"    canvas = Image.new('RGB', (256, 64), 'white')\\n\"\n" \
+    "        \"    canvas.paste(im, ((256 - nw) // 2, (64 - nh) // 2))\\n\"\n" \
+    "        \"    norm = sys.argv[1] + '.norm.png'\\n\"\n" \
+    "        \"    canvas.save(norm)\\n\"\n" \
+    "        \"    from rapidocr_onnxruntime import RapidOCR\\n\"\n" \
+    "        \"    res, _ = RapidOCR()(norm)\\n\"\n" \
+    "        \"    out = []\\n\"\n" \
+    "        \"    for it in (res or []):\\n\"\n" \
+    "        \"        try: out.append(str(it[1]))\\n\"\n" \
+    "        \"        except Exception: pass\\n\"\n" \
+    "        \"    print(''.join(out))\\n\"\n" \
+    "        \"except Exception as e:\\n\"\n" \
+    "        \"    print('ERR ' + str(e), file=sys.stderr)\\n\"\n" \
+    "        \"    sys.exit(1)\\n\"\n" \
+    "    )\n" \
+    "    try:\n" \
+    "        r = subprocess.run([sys.executable, \"-c\", code, path],\n" \
+    "                           capture_output=True, text=True, timeout=35)\n" \
+    "    except Exception as e:\n" \
+    "        return \"\", \"rapidocr 执行失败：%s\" % str(e).splitlines()[0][:120]\n" \
+    "    if r.returncode != 0:\n" \
+    "        msg = ((r.stderr or r.stdout or \"\").strip() or \"rc=%s\" % r.returncode)[:140]\n" \
+    "        return \"\", \"rapidocr 执行失败：%s\" % msg\n" \
+    "    return re.sub(r\"[^0-9A-Za-z]\", \"\", r.stdout or \"\"), \"\"\n" \
+    "\n" \
+    "\n" \
+    "def _ocr_ppocr(path):\n" \
+    "    \"\"\"本机 OCR：rkocr → ppocr → rapidocr，依次尝试，返回 (识别文本, 错误说明)。\"\"\"\n" \
+    "    errs = []\n" \
+    "    for cmd in _ocr_bins():\n" \
+    "        text, err = _ocr_exec(cmd, path)\n" \
+    "        if text:\n" \
+    "            return text, \"\"\n" \
+    "        if not err:\n" \
+    "            err = \"%s 返回空（模型不匹配或图片太糊）\" % os.path.basename(cmd)\n" \
+    "        errs.append(err)\n" \
+    "    if _rapidocr_available():\n" \
+    "        text, err = _ocr_rapidocr(path)\n" \
+    "        if text:\n" \
+    "            return text, \"\"\n" \
+    "        if not err:\n" \
+    "            err = \"rapidocr 没认出文字\"\n" \
+    "        errs.append(err)\n" \
+    "    if not errs:\n" \
+    "        errs.append(\"板上没装 rkocr/ppocr 或 rapidocr-onnxruntime，验证码识别不可用\")\n" \
+    "    return \"\", \"；\".join(errs)[:300]\n" \
     "\n" \
     "\n" \
     "CAP_SEL = (\"img[src*=captcha], img[src*=verify], img[src*=code], \"\n" \
@@ -3544,14 +3669,34 @@
     "OCR_WL = \"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\"\n" \
     "\n" \
     "\n" \
-    "def _ocr_png(data):\n" \
-    "    \"\"\"验证码识别：只用板上的 ppocr（PP-OCRv4，RKNN 走 NPU，0.7 秒一张）。\n" \
+    "def _clean_png(data):\n" \
+    "    \"\"\"去掉 PNG 里的 tEXt/iTXt/pHYs 等辅助块，只保留 IHDR/PLTE/tRNS/IDAT/IEND。\n" \
+    "    有些站点（BotDetect 等）的验证码 PNG 带不合规的 tEXt 块，文件本身能显示，\n" \
+    "    但 PIL 会报 UnidentifiedImageError，导致 CPU 兜底 OCR 直接失败。\"\"\"\n" \
+    "    if not isinstance(data, (bytes, bytearray)) or not data.startswith(b\"\\x89PNG\\r\\n\\x1a\\n\"):\n" \
+    "        return data\n" \
+    "    try:\n" \
+    "        out = bytearray(data[:8])\n" \
+    "        i = 8\n" \
+    "        n = len(data)\n" \
+    "        while i + 8 <= n:\n" \
+    "            ln = int.from_bytes(data[i:i + 4], \"big\")\n" \
+    "            typ = data[i + 4:i + 8]\n" \
+    "            end = i + 12 + ln\n" \
+    "            if end > n:\n" \
+    "                break\n" \
+    "            if typ in (b\"IHDR\", b\"PLTE\", b\"tRNS\", b\"IDAT\", b\"IEND\"):\n" \
+    "                out += data[i:end]\n" \
+    "            i = end\n" \
+    "        return bytes(out) if len(out) > 8 else data\n" \
+    "    except Exception:\n" \
+    "        return data\n" \
     "\n" \
-    "    ppocr 不在、或者 NPU 分不到内存，就返回明确的错误说明（由上层传到页面上），\n" \
-    "    不做静默降级 —— 否则页面上只会看到\"验证码识别不出来\"，跟真的认错混在一起。\n" \
-    "    \"\"\"\n" \
+    "\n" \
+    "def _ocr_png(data):\n" \
     "    path = os.path.join(WORKDIR, \"_cap.png\")\n" \
     "    ensure_dir(path)\n" \
+    "    data = _clean_png(data)\n" \
     "    with open(path, \"wb\") as f:\n" \
     "        f.write(data)\n" \
     "    return _ocr_ppocr(path)\n" \
@@ -4056,6 +4201,17 @@
     "                     \"page\": \"登录页\", \"note\": \"输账号密码\"}] + flow\n" \
     "    if not flow:\n" \
     "        fail(\"缺少 flow（流程步骤）或 path（要点的菜单文字）\")\n" \
+    "    # 显式给了 user/pass 但 flow 里忘了写 act=login：自动补一步，\n" \
+    "    # 否则 hunt 在新浏览器里未登录，第一步菜单就失败（“hunt 无效”最常见原因）。\n" \
+    "    if (user and pwd and not any(isinstance(s, dict) and\n" \
+    "                                 (s.get(\"act\") or \"\").lower() == \"login\" for s in flow)):\n" \
+    "        _lstep = {\"act\": \"login\", \"user\": user, \"pass\": pwd,\n" \
+    "                  \"page\": \"登录页\", \"note\": \"输账号密码\"}\n" \
+    "        if (flow and isinstance(flow[0], dict)\n" \
+    "                and (flow[0].get(\"act\") or \"\").lower() == \"goto\"):\n" \
+    "            flow.insert(1, _lstep)\n" \
+    "        else:\n" \
+    "            flow.insert(0, _lstep)\n" \
     "    if not url:\n" \
     "        # 允许 flow 第一步就是 goto 带 url\n" \
     "        first = flow[0] if isinstance(flow[0], dict) else {}\n" \
@@ -4063,8 +4219,20 @@
     "    if not url:\n" \
     "        fail(\"缺少 url（起始页地址）\")\n" \
     "\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    has_login_step = any(isinstance(s, dict) and\n" \
+    "                         (s.get(\"act\") or \"\").lower() == \"login\" for s in flow)\n" \
+    "    drv = new_driver()\n" \
     "    try:\n" \
+    "        # ---- 恢复上次登录态（login/autologin 成功后保存的 cookie+storage）----\n" \
+    "        # 以前 login 完再 hunt 会失败：chromedriver 不能跨进程复用，hunt 是\n" \
+    "        # 新浏览器的默认未登录状态。现在自动复用同域名缓存；显式传 cookies /\n" \
+    "        # cookie_header / storage 也行；传 no_session:true 可强制不用缓存。\n" \
+    "        sess_used = None\n" \
+    "        if not has_login_step and not (user and pwd):\n" \
+    "            try:\n" \
+    "                sess_used = _restore_session(drv, url, req)\n" \
+    "            except Exception:\n" \
+    "                sess_used = None\n" \
     "        # ---- 打开起始页 ----\n" \
     "        try:\n" \
     "            drv.get(url)\n" \
@@ -4182,6 +4350,7 @@
     "            \"requests\": reqs[:12],\n" \
     "            \"best\": best,\n" \
     "            \"curl\": _curl_from_req(best, page_url) if best else \"\",\n" \
+    "            \"session_used\": sess_used,\n" \
     "        }\n" \
     "        if fell_back:\n" \
     "            obj[\"warning\"] = (\"按时间切分没切出请求（拦截器时间戳可能没生效），\"\n" \
@@ -4209,6 +4378,11 @@
     "            else:\n" \
     "                obj[\"error\"] = (\"流程走完了但没捕获到请求：页面可能还在加载，\"\n" \
     "                                \"加大 wait；或者用 match 过滤关键字\")\n" \
+    "        if not obj.get(\"ok\") and not sess_used and not has_login_step and not (user and pwd):\n" \
+    "            obj[\"hint\"] = (\"hunt 每次都会新开浏览器，登录态不会天然延续；\"\n" \
+    "                           \"在当前流程里加一个 act=login 步骤（或同时传 user/pass），\"\n" \
+    "                           \"或者先执行 login/autologin（成功后会保存会话），再执行 hunt 会自动复用；\"\n" \
+    "                           \"也可以直接传 cookies/cookie_header/storage。\")\n" \
     "        obj.update(_save_artifacts(\"hunt\", req, obj, obj.get(\"inputs\"), obj.get(\"buttons\")))\n" \
     "        sys.stdout.write(json.dumps(obj, ensure_ascii=False))\n" \
     "    finally:\n" \
@@ -4489,7 +4663,7 @@
     "    n_steps = int(req.get(\"steps\", 26))\n" \
     "    tries = max(1, int(req.get(\"tries\", 3)))\n" \
     "\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    drv = new_driver()\n" \
     "    history = []\n" \
     "    try:\n" \
     "        drv.get(url)\n" \
@@ -4724,7 +4898,7 @@
     "\n" \
     "SCRIPT_HEAD = '''#!/usr/bin/env python3\n" \
     "# -*- coding: utf-8 -*-\n" \
-    "\"\"\"llama agent · browser 插件自动生成的复现脚本\n" \
+    "\"\"\"rkllm agent · browser 插件自动生成的复现脚本\n" \
     "\n" \
     "生成时间 : {ts}\n" \
     "操作     : {op}\n" \
@@ -5165,7 +5339,7 @@
     "            sh = os.path.join(d, base + \"_curl.sh\")\n" \
     "            page = res.get(\"final_url\") or req.get(\"url\") or \"\"\n" \
     "            lines = [\"#!/bin/sh\",\n" \
-    "                     \"# 由 llama agent 生成：把抓到的请求还原成 curl\",\n" \
+    "                     \"# 由 rkllm agent 生成：把抓到的请求还原成 curl\",\n" \
     "                     \"# 生成时间 %s\" % stamp, \"\"]\n" \
     "            for r in reqs:\n" \
     "                lines.append(\"# %s %s\" % (r.get(\"method\") or \"GET\",\n" \
@@ -5196,7 +5370,7 @@
     "    ok_npu, why_npu = _ppocr_usable()\n" \
     "    if not ok_npu:\n" \
     "        fail(why_npu, npu_unavailable=True, cma_free_kb=_cma_free_kb())\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    drv = new_driver()\n" \
     "    try:\n" \
     "        try:\n" \
     "            drv.get(url)\n" \
@@ -5222,7 +5396,7 @@
     "\n" \
     "def do_cookie(req):\n" \
     "    url = req.get(\"url\") or \"\"\n" \
-    "    drv = new_driver(url=url)\n" \
+    "    drv = new_driver()\n" \
     "    try:\n" \
     "        if url:\n" \
     "            try:\n" \
@@ -5255,7 +5429,7 @@
     "    url = req.get(\"url\") or \"\"\n" \
     "    path = req.get(\"path\") or (WORKDIR + \"/shot.png\")\n" \
     "    ensure_dir(path)\n" \
-    "    drv = new_driver(int(req.get(\"width\", 1366)), int(req.get(\"height\", 900)), url=url)\n" \
+    "    drv = new_driver(int(req.get(\"width\", 1366)), int(req.get(\"height\", 900)))\n" \
     "    try:\n" \
     "        if url:\n" \
     "            try:\n" \
@@ -5273,7 +5447,875 @@
     "            pass\n" \
     "\n" \
     "\n" \
+    "# ============================================================\n" \
+    "# 登录态缓存（login/autologin 成功后保存，hunt 自动复用）\n" \
+    "# 板上 chromedriver 不能用 --user-data-dir，浏览器会话不能跨进程存活；\n" \
+    "# 所以把 cookie + localStorage/sessionStorage 落一份到临时目录，每次新浏览器\n" \
+    "# 开局前恢复。这样先 login 再 hunt（或先扫码登录再 hunt）就仍然在登录态。\n" \
+    "# ============================================================\n" \
+    "def _host_of(url):\n" \
+    "    try:\n" \
+    "        from urllib.parse import urlparse\n" \
+    "        u = urlparse(url or \"\")\n" \
+    "        return (u.hostname or \"\").lower()\n" \
+    "    except Exception:\n" \
+    "        return \"\"\n" \
+    "\n" \
+    "\n" \
+    "def _safe_name(s):\n" \
+    "    return re.sub(r\"[^A-Za-z0-9_.-]\", \"_\", s or \"\")[:80]\n" \
+    "\n" \
+    "\n" \
+    "def _session_file(url):\n" \
+    "    h = _host_of(url)\n" \
+    "    if not h:\n" \
+    "        return \"\"\n" \
+    "    return os.path.join(SESSION_DIR, _safe_name(h) + \".json\")\n" \
+    "\n" \
+    "\n" \
+    "def _save_session(drv, url, cookies=None, storage=None):\n" \
+    "    path = _session_file(url)\n" \
+    "    if not path:\n" \
+    "        return \"\"\n" \
+    "    try:\n" \
+    "        os.makedirs(SESSION_DIR, mode=0o700, exist_ok=True)\n" \
+    "        try:\n" \
+    "            os.chmod(SESSION_DIR, 0o700)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        if cookies is None:\n" \
+    "            try:\n" \
+    "                cookies = drv.get_cookies()\n" \
+    "            except Exception:\n" \
+    "                cookies = []\n" \
+    "        if storage is None:\n" \
+    "            try:\n" \
+    "                storage = drv.execute_script(JS_STORAGE) or {}\n" \
+    "            except Exception:\n" \
+    "                storage = {}\n" \
+    "        data = {\n" \
+    "            \"url\": url,\n" \
+    "            \"host\": _host_of(url),\n" \
+    "            \"cookies\": cookies or [],\n" \
+    "            \"storage\": storage or {},\n" \
+    "            \"saved_at\": time.time(),\n" \
+    "        }\n" \
+    "        tmp = path + \".tmp\"\n" \
+    "        with open(tmp, \"w\", encoding=\"utf-8\") as f:\n" \
+    "            json.dump(data, f, ensure_ascii=False)\n" \
+    "        try:\n" \
+    "            os.chmod(tmp, 0o600)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        os.replace(tmp, path)\n" \
+    "        return path\n" \
+    "    except Exception:\n" \
+    "        return \"\"\n" \
+    "\n" \
+    "\n" \
+    "def _load_session(url):\n" \
+    "    path = _session_file(url)\n" \
+    "    if not path or not os.path.exists(path):\n" \
+    "        return None\n" \
+    "    try:\n" \
+    "        with open(path, \"r\", encoding=\"utf-8\") as f:\n" \
+    "            d = json.load(f)\n" \
+    "        if not isinstance(d, dict):\n" \
+    "            return None\n" \
+    "        return d\n" \
+    "    except Exception:\n" \
+    "        return None\n" \
+    "\n" \
+    "\n" \
+    "def _cookies_from_req(req, url):\n" \
+    "    cs = req.get(\"cookies\")\n" \
+    "    if isinstance(cs, list):\n" \
+    "        return [c for c in cs if isinstance(c, dict) and c.get(\"name\") is not None]\n" \
+    "    hdr = req.get(\"cookie_header\") or (cs if isinstance(cs, str) else \"\")\n" \
+    "    if not hdr:\n" \
+    "        return []\n" \
+    "    host = _host_of(url)\n" \
+    "    out = []\n" \
+    "    for part in str(hdr).split(\";\"):\n" \
+    "        part = part.strip()\n" \
+    "        if \"=\" not in part:\n" \
+    "            continue\n" \
+    "        k, v = part.split(\"=\", 1)\n" \
+    "        k = k.strip()\n" \
+    "        if not k:\n" \
+    "            continue\n" \
+    "        out.append({\"name\": k, \"value\": v.strip(), \"domain\": host, \"path\": \"/\"})\n" \
+    "    return out\n" \
+    "\n" \
+    "\n" \
+    "def _apply_cookies(drv, cookies, url):\n" \
+    "    host = _host_of(url)\n" \
+    "    n = 0\n" \
+    "    for c in cookies or []:\n" \
+    "        if not isinstance(c, dict):\n" \
+    "            continue\n" \
+    "        cc = {}\n" \
+    "        for k in (\"name\", \"value\", \"path\", \"domain\", \"secure\", \"httpOnly\",\n" \
+    "                  \"expiry\", \"sameSite\"):\n" \
+    "            if k in c and c[k] is not None:\n" \
+    "                cc[k] = c[k]\n" \
+    "        if not cc.get(\"name\"):\n" \
+    "            continue\n" \
+    "        if not cc.get(\"domain\") and host:\n" \
+    "            cc[\"domain\"] = host\n" \
+    "        cc.setdefault(\"path\", \"/\")\n" \
+    "        if not cc.get(\"domain\"):\n" \
+    "            # 没有域名信息（有些登录结果只给 set-cookie 头）用 host\n" \
+    "            cc[\"domain\"] = host\n" \
+    "        try:\n" \
+    "            drv.add_cookie(cc)\n" \
+    "            n += 1\n" \
+    "        except Exception:\n" \
+    "            try:\n" \
+    "                drv.add_cookie({\"name\": cc[\"name\"], \"value\": cc.get(\"value\", \"\"),\n" \
+    "                                \"path\": cc.get(\"path\", \"/\"),\n" \
+    "                                \"domain\": cc.get(\"domain\", host)})\n" \
+    "                n += 1\n" \
+    "            except Exception:\n" \
+    "                pass\n" \
+    "    return n\n" \
+    "\n" \
+    "\n" \
+    "def _apply_storage(drv, storage):\n" \
+    "    if not isinstance(storage, dict):\n" \
+    "        return\n" \
+    "    for scope in (\"local\", \"session\"):\n" \
+    "        obj = storage.get(scope) or {}\n" \
+    "        if not isinstance(obj, dict) or not obj:\n" \
+    "            continue\n" \
+    "        try:\n" \
+    "            drv.execute_script(\n" \
+    "                \"var s=arguments[0], o=arguments[1];\"\n" \
+    "                \"var st=(s==='local')?localStorage:sessionStorage;\"\n" \
+    "                \"for(var k in o){ try{ st.setItem(k, o[k]); }catch(e){} }\",\n" \
+    "                scope, {str(k): str(v) for k, v in obj.items()})\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "\n" \
+    "\n" \
+    "def _restore_session(drv, url, req):\n" \
+    "    \"\"\"把 cookies + storage 注入当前浏览器。优先显式参数，其次上次登录缓存。\n" \
+    "    返回 None 表示没有可恢复的登录态；否则返回恢复信息。\"\"\"\n" \
+    "    cookies = _cookies_from_req(req, url)\n" \
+    "    storage = req.get(\"storage\") if isinstance(req.get(\"storage\"), dict) else None\n" \
+    "    source = \"request\" if (cookies or storage) else \"\"\n" \
+    "    if not cookies and not storage and not req.get(\"no_session\"):\n" \
+    "        st = _load_session(url)\n" \
+    "        if st:\n" \
+    "            cookies = st.get(\"cookies\") or []\n" \
+    "            storage = st.get(\"storage\") or {}\n" \
+    "            source = \"saved\"\n" \
+    "    if not cookies and not storage:\n" \
+    "        return None\n" \
+    "    try:\n" \
+    "        from urllib.parse import urlparse\n" \
+    "        u = urlparse(url)\n" \
+    "        base = \"%s://%s/\" % (u.scheme or \"https\", u.netloc)\n" \
+    "    except Exception:\n" \
+    "        base = url\n" \
+    "    try:\n" \
+    "        drv.get(base)\n" \
+    "        time.sleep(0.4)\n" \
+    "    except Exception:\n" \
+    "        pass\n" \
+    "    nc = _apply_cookies(drv, cookies, url)\n" \
+    "    _apply_storage(drv, storage)\n" \
+    "    return {\"source\": source, \"cookie_count\": nc,\n" \
+    "            \"saved_session\": source == \"saved\"}\n" \
+    "\n" \
+    "\n" \
+    "# ============================================================\n" \
+    "# 二维码登录：捕获二维码图片 + 后台会话（跨调用保活浏览器）\n" \
+    "# ============================================================\n" \
+    "def _switch_to_qr(drv, info, frame_i=None, max_try=4):\n" \
+    "    \"\"\"页面默认停在账号密码时切到扫码登录 tab。返回 (info, frame_i, hits)。\"\"\"\n" \
+    "    if (info.get(\"qr\") or {}).get(\"present\"):\n" \
+    "        return info, frame_i, []\n" \
+    "\n" \
+    "    def score(c):\n" \
+    "        t = _nt(c.get(\"text\") or \"\")\n" \
+    "        if not t:\n" \
+    "            return -1\n" \
+    "        if any(k in t for k in MODE_QR):\n" \
+    "            return 100 - len(t)\n" \
+    "        if any(k in t for k in MODE_PW + MODE_OTHER):\n" \
+    "            return -1\n" \
+    "        return -1\n" \
+    "\n" \
+    "    cands = []\n" \
+    "    need_framed = bool(info.get(\"frames_with_tabs\"))\n" \
+    "    for t in info.get(\"tabs\") or []:\n" \
+    "        if t.get(\"frame\") is not None:\n" \
+    "            need_framed = True\n" \
+    "            continue\n" \
+    "        cands.append(dict(t))\n" \
+    "    for b in info.get(\"buttons\") or []:\n" \
+    "        if b.get(\"frame\") is not None:\n" \
+    "            need_framed = True\n" \
+    "            continue\n" \
+    "        if (b.get(\"tab\") or _is_mode_tab(b.get(\"text\"))) and \\\n" \
+    "                not any(x.get(\"text\") == b.get(\"text\") for x in cands):\n" \
+    "            cands.append(dict(b))\n" \
+    "    if need_framed:\n" \
+    "        framed = _mode_tabs(drv)\n" \
+    "        if framed:\n" \
+    "            cands = framed + cands\n" \
+    "    if not cands:\n" \
+    "        cands = _mode_tabs(drv)\n" \
+    "    _seen = set()\n" \
+    "    uniq = []\n" \
+    "    for c in cands:\n" \
+    "        t = _nt(c.get(\"text\"))\n" \
+    "        if t in _seen:\n" \
+    "            continue\n" \
+    "        _seen.add(t)\n" \
+    "        uniq.append(c)\n" \
+    "    cands = [c for c in uniq if score(c) > 0]\n" \
+    "    cands.sort(key=score, reverse=True)\n" \
+    "    if not cands:\n" \
+    "        return info, frame_i, []\n" \
+    "\n" \
+    "    hits = []\n" \
+    "    for c in cands[:max_try]:\n" \
+    "        path = c.get(\"path\")\n" \
+    "        try:\n" \
+    "            if path:\n" \
+    "                ok = _enter_frame(drv, path)\n" \
+    "            else:\n" \
+    "                drv.switch_to.default_content()\n" \
+    "                ok = True\n" \
+    "        except Exception:\n" \
+    "            ok = False\n" \
+    "        if not ok:\n" \
+    "            continue\n" \
+    "        txt = c.get(\"text\") or \"\"\n" \
+    "        clicked = False\n" \
+    "        if not path and c.get(\"i\") is not None:\n" \
+    "            clicked = _click_real(drv, int(c[\"i\"]))\n" \
+    "        if not clicked:\n" \
+    "            clicked = _click_text_real(drv, txt)\n" \
+    "        if not clicked:\n" \
+    "            try:\n" \
+    "                drv.switch_to.default_content()\n" \
+    "            except Exception:\n" \
+    "                pass\n" \
+    "            continue\n" \
+    "        hits.append(txt)\n" \
+    "        n_info, n_path = info, frame_i\n" \
+    "        for _ in range(10):\n" \
+    "            time.sleep(0.4)\n" \
+    "            _drain_alerts(drv)\n" \
+    "            try:\n" \
+    "                n_info, n_path = _probe_anywhere(drv)\n" \
+    "            except Exception:\n" \
+    "                break\n" \
+    "            if (n_info.get(\"qr\") or {}).get(\"present\"):\n" \
+    "                try:\n" \
+    "                    drv.switch_to.default_content()\n" \
+    "                except Exception:\n" \
+    "                    pass\n" \
+    "                return n_info, (n_path if n_path is not None else path), hits\n" \
+    "        info, frame_i = n_info, (n_path if n_path is not None else path)\n" \
+    "    return info, frame_i, hits\n" \
+    "\n" \
+    "\n" \
+    "def _grab_qr_png(drv, tag=\"login\"):\n" \
+    "    \"\"\"把页面上可见的二维码保存成 PNG（返回给 rkllm 气泡显示）。\n" \
+    "    先找主文档/iframe 里的 img/canvas/svg 元素本身截图（清晰、可直接扫），\n" \
+    "    找不到就整页截图兜底。\"\"\"\n" \
+    "    os.makedirs(QR_PNG_DIR, exist_ok=True)\n" \
+    "    p = os.path.join(QR_PNG_DIR, \"qr_%s_%s.png\" % (tag, time.strftime(\"%H%M%S\")))\n" \
+    "\n" \
+    "    def try_ctx(path):\n" \
+    "        try:\n" \
+    "            if path:\n" \
+    "                if not _enter_frame(drv, path):\n" \
+    "                    return None\n" \
+    "            else:\n" \
+    "                drv.switch_to.default_content()\n" \
+    "        except Exception:\n" \
+    "            return None\n" \
+    "        try:\n" \
+    "            info = drv.execute_script(JS_PROBE) or {}\n" \
+    "        except Exception:\n" \
+    "            return None\n" \
+    "        qr = info.get(\"qr\") or {}\n" \
+    "        if not qr.get(\"present\") or qr.get(\"kind\") == \"iframe\":\n" \
+    "            return None\n" \
+    "        el = None\n" \
+    "        try:\n" \
+    "            el = drv.execute_script(\"return window.__bz_qr || null\")\n" \
+    "        except Exception:\n" \
+    "            el = None\n" \
+    "        kind = qr.get(\"kind\") or \"\"\n" \
+    "        data = None\n" \
+    "        if el is not None and kind == \"bgimg\":\n" \
+    "            try:\n" \
+    "                bg = drv.execute_script(\n" \
+    "                    \"var e=arguments[0]; return e ? (window.getComputedStyle(e).backgroundImage || '') : '';\",\n" \
+    "                    el) or \"\"\n" \
+    "                m = re.search(r'url\\([\"\\']?(data:image/[^;,\"\\']+;base64,([^\"\\')]+))', bg)\n" \
+    "                if m:\n" \
+    "                    import base64\n" \
+    "                    data = base64.b64decode(m.group(2))\n" \
+    "            except Exception:\n" \
+    "                data = None\n" \
+    "        if data is None and el is not None:\n" \
+    "            try:\n" \
+    "                data = _grab_captcha_bytes(drv, el)\n" \
+    "            except Exception:\n" \
+    "                data = None\n" \
+    "        if data:\n" \
+    "            with open(p, \"wb\") as f:\n" \
+    "                f.write(data)\n" \
+    "            if os.path.exists(p) and os.path.getsize(p) > 100:\n" \
+    "                return {\"png\": p, \"kind\": qr.get(\"kind\") or \"\",\n" \
+    "                        \"src\": qr.get(\"src\") or \"\",\n" \
+    "                        \"frame\": list(path) if path else []}\n" \
+    "        return None\n" \
+    "\n" \
+    "    try:\n" \
+    "        g = try_ctx(())\n" \
+    "        if g:\n" \
+    "            return g\n" \
+    "        try:\n" \
+    "            nf = len(_frames(drv))\n" \
+    "        except Exception:\n" \
+    "            nf = 0\n" \
+    "        for idx in range(min(nf, 4)):\n" \
+    "            g = try_ctx((idx,))\n" \
+    "            if g:\n" \
+    "                try:\n" \
+    "                    drv.switch_to.default_content()\n" \
+    "                except Exception:\n" \
+    "                    pass\n" \
+    "                return g\n" \
+    "    except Exception:\n" \
+    "        pass\n" \
+    "    try:\n" \
+    "        drv.switch_to.default_content()\n" \
+    "    except Exception:\n" \
+    "        pass\n" \
+    "    shot = _shot(drv, \"qr_page\")\n" \
+    "    if shot:\n" \
+    "        return {\"png\": shot, \"kind\": \"page\", \"full_page\": True}\n" \
+    "    return None\n" \
+    "\n" \
+    "\n" \
+    "def _qr_state_path(sid):\n" \
+    "    return os.path.join(QR_DIR, _safe_name(sid) + \".json\")\n" \
+    "\n" \
+    "\n" \
+    "def _qr_write_status(sid, st):\n" \
+    "    try:\n" \
+    "        os.makedirs(QR_DIR, mode=0o700, exist_ok=True)\n" \
+    "        try:\n" \
+    "            os.chmod(QR_DIR, 0o700)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        d = dict(st)\n" \
+    "        d[\"sid\"] = sid\n" \
+    "        d[\"updated_at\"] = time.time()\n" \
+    "        path = _qr_state_path(sid)\n" \
+    "        tmp = path + \".tmp\"\n" \
+    "        with open(tmp, \"w\", encoding=\"utf-8\") as f:\n" \
+    "            json.dump(d, f, ensure_ascii=False)\n" \
+    "        try:\n" \
+    "            os.chmod(tmp, 0o600)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        os.replace(tmp, path)\n" \
+    "    except Exception:\n" \
+    "        pass\n" \
+    "\n" \
+    "\n" \
+    "def _qr_read_status(sid):\n" \
+    "    try:\n" \
+    "        with open(_qr_state_path(sid), \"r\", encoding=\"utf-8\") as f:\n" \
+    "            d = json.load(f)\n" \
+    "        return d if isinstance(d, dict) else None\n" \
+    "    except Exception:\n" \
+    "        return None\n" \
+    "\n" \
+    "\n" \
+    "def _qr_poll(req, sid):\n" \
+    "    st = _qr_read_status(sid)\n" \
+    "    if not st:\n" \
+    "        fail(\"找不到二维码会话 %s（可能已过期或设备重启过）\" % sid, sid=sid)\n" \
+    "    status = st.get(\"status\") or \"\"\n" \
+    "    if status in (\"starting\", \"waiting_qr\"):\n" \
+    "        o = {\n" \
+    "            \"ok\": True, \"pending\": True, \"qr_pending\": True,\n" \
+    "            \"ver\": SCRIPT_VER, \"sid\": sid, \"status\": status,\n" \
+    "            \"qr_png\": st.get(\"qr_png\") or \"\",\n" \
+    "            \"qr_kind\": st.get(\"qr_kind\") or \"\",\n" \
+    "            \"url\": st.get(\"url\") or \"\",\n" \
+    "            \"title\": st.get(\"title\") or \"\",\n" \
+    "            \"message\": st.get(\"message\") or \"还在等待手机扫码确认，请稍后再试一次\",\n" \
+    "        }\n" \
+    "        if st.get(\"next_call\"):\n" \
+    "            o[\"next_call\"] = st.get(\"next_call\")\n" \
+    "        out(**o)\n" \
+    "    if status == \"done\":\n" \
+    "        res = st.get(\"result\") or {}\n" \
+    "        res.setdefault(\"sid\", sid)\n" \
+    "        res.setdefault(\"ver\", SCRIPT_VER)\n" \
+    "        out(**res)\n" \
+    "    fail(st.get(\"error\") or \"二维码登录失败\",\n" \
+    "         sid=sid, qr_png=st.get(\"qr_png\") or \"\",\n" \
+    "         qr_failed=True,\n" \
+    "         hint=st.get(\"hint\") or \"二维码过期就重新执行一次（不要带 qr_sid）\")\n" \
+    "\n" \
+    "\n" \
+    "def _qr_start(req, op):\n" \
+    "    \"\"\"启动后台二维码登录会话。父进程等二维码图片出来就立刻返回 pending，\n" \
+    "    chrome 由 detached daemon 继续保活等手机扫码。\"\"\"\n" \
+    "    sid = \"%d_%s\" % (int(time.time()), os.getpid())\n" \
+    "    os.makedirs(QR_DIR, mode=0o700, exist_ok=True)\n" \
+    "    try:\n" \
+    "        os.chmod(QR_DIR, 0o700)\n" \
+    "    except Exception:\n" \
+    "        pass\n" \
+    "    req2 = dict(req)\n" \
+    "    req2[\"__sid\"] = sid\n" \
+    "    req2[\"__op\"] = op\n" \
+    "    reqfile = os.path.join(QR_DIR, sid + \".req.json\")\n" \
+    "    logfile = os.path.join(QR_DIR, sid + \".log\")\n" \
+    "    try:\n" \
+    "        with open(reqfile, \"w\", encoding=\"utf-8\") as f:\n" \
+    "            json.dump(req2, f, ensure_ascii=False)\n" \
+    "        os.chmod(reqfile, 0o600)\n" \
+    "        lf = open(logfile, \"wb\")\n" \
+    "        subprocess.Popen(\n" \
+    "            [sys.executable, os.path.abspath(__file__), \"__qr_daemon\", reqfile],\n" \
+    "            stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,\n" \
+    "            close_fds=True, start_new_session=True)\n" \
+    "        lf.close()\n" \
+    "    except Exception as e:\n" \
+    "        fail(\"启动二维码会话失败：%s\" % str(e)[:160])\n" \
+    "\n" \
+    "    wait_s = float(req.get(\"qr_start_timeout\", 30.0))\n" \
+    "    end = time.time() + max(5.0, wait_s)\n" \
+    "    st = None\n" \
+    "    while time.time() < end:\n" \
+    "        st = _qr_read_status(sid)\n" \
+    "        if st and st.get(\"status\") in (\"waiting_qr\", \"done\", \"error\"):\n" \
+    "            break\n" \
+    "        time.sleep(0.35)\n" \
+    "    if not st:\n" \
+    "        fail(\"二维码生成超时（%s 秒）\" % int(wait_s), sid=sid,\n" \
+    "             log=logfile,\n" \
+    "             hint=\"看 %s 里的错误；设备内存不足先跑 /root/freemm.sh\" % logfile)\n" \
+    "    if st.get(\"status\") == \"error\":\n" \
+    "        fail(st.get(\"error\") or \"生成二维码失败\", sid=sid, log=logfile,\n" \
+    "             qr_png=st.get(\"qr_png\") or \"\")\n" \
+    "    if st.get(\"status\") == \"done\":\n" \
+    "        res = st.get(\"result\") or {\"ok\": True, \"sid\": sid}\n" \
+    "        res.setdefault(\"ver\", SCRIPT_VER)\n" \
+    "        out(**res)\n" \
+    "    o = {\n" \
+    "        \"ok\": True, \"pending\": True, \"qr_pending\": True,\n" \
+    "        \"ver\": SCRIPT_VER, \"sid\": sid, \"status\": \"waiting_qr\",\n" \
+    "        \"qr_png\": st.get(\"qr_png\") or \"\",\n" \
+    "        \"qr_kind\": st.get(\"qr_kind\") or \"\",\n" \
+    "        \"url\": st.get(\"url\") or \"\",\n" \
+    "        \"title\": st.get(\"title\") or \"\",\n" \
+    "        \"message\": st.get(\"message\") or \"请用手机扫码登录\",\n" \
+    "        \"next_call\": {\"op\": op, \"qr_sid\": sid},\n" \
+    "        \"hint\": (\"二维码已显示在上方。用手机扫码并在手机上确认，\"\n" \
+    "                 \"然后对我说『已扫码』或让我再查一次登录状态；\"\n" \
+    "                 \"qr_timeout 默认 180 秒，过期重新发起即可。\"),\n" \
+    "        \"qr_timeout\": st.get(\"qr_timeout\"),\n" \
+    "    }\n" \
+    "    out(**o)\n" \
+    "\n" \
+    "\n" \
+    "def _qr_login_verdict(drv, before_url, cur, cookies, info, storage, init_cookies=None):\n" \
+    "    v = judge_login(before_url, cur, cookies, info, storage)\n" \
+    "    if v.get(\"likely_ok\"):\n" \
+    "        return True, v, \"judge_login\"\n" \
+    "    try:\n" \
+    "        txt = _page_text(drv, 1500)\n" \
+    "    except Exception:\n" \
+    "        txt = \"\"\n" \
+    "    if any(k in txt for k in (\"扫码成功\", \"登录成功\", \"已登录\", \"欢迎回来\", \"正在进入\")):\n" \
+    "        v[\"likely_ok\"] = True\n" \
+    "        v[\"reasons\"] = list(v.get(\"reasons\") or []) + [\"页面提示登录成功\"]\n" \
+    "        return True, v, \"page_text\"\n" \
+    "    if cur and before_url and cur != before_url:\n" \
+    "        low = cur.lower()\n" \
+    "        LOGIN = (\"login\", \"signin\", \"sign-in\", \"passport\", \"sso\", \"sign_in\", \"auth/\")\n" \
+    "        still_pwd = any((i.get(\"type\") or \"\").lower() == \"password\"\n" \
+    "                        for i in (info.get(\"inputs\") or []))\n" \
+    "        if not any(k in low for k in LOGIN) and not still_pwd:\n" \
+    "            v[\"likely_ok\"] = True\n" \
+    "            v[\"reasons\"] = list(v.get(\"reasons\") or []) + [\"已离开登录页\"]\n" \
+    "            return True, v, \"url_changed\"\n" \
+    "    # 有些 SPA 扫码成功后 URL 不变、也没写“登录成功”：二维码面板消失、\n" \
+    "    # 登录输入框消失且浏览器里确有多出来的 cookie，就认为已经确认登录。\n" \
+    "    if init_cookies is not None:\n" \
+    "        qr = info.get(\"qr\") or {}\n" \
+    "        title = (info.get(\"title\") or \"\").lower()\n" \
+    "        if (not qr.get(\"present\") and not (info.get(\"inputs\") or [])\n" \
+    "                and \"登录\" not in title and \"登陆\" not in title):\n" \
+    "            now = {str(c.get(\"name\")): str(c.get(\"value\")) for c in cookies\n" \
+    "                   if c.get(\"name\")}\n" \
+    "            if any(k not in init_cookies or init_cookies.get(k) != val\n" \
+    "                   for k, val in now.items()):\n" \
+    "                v[\"likely_ok\"] = True\n" \
+    "                v[\"reasons\"] = list(v.get(\"reasons\") or []) + [\"二维码消失且 cookie 已更新\"]\n" \
+    "                return True, v, \"qr_gone_cookie\"\n" \
+    "    return False, v, \"\"\n" \
+    "\n" \
+    "\n" \
+    "def _exec_qr_steps(drv, req, steps):\n" \
+    "    \"\"\"二维码登录成功后的可选 steps（登录命令的其余动作在这个浏览器里继续跑）。\"\"\"\n" \
+    "    done = []\n" \
+    "    for idx, st in enumerate(steps, 1):\n" \
+    "        if not isinstance(st, dict):\n" \
+    "            continue\n" \
+    "        act = (st.get(\"act\") or \"click\").lower()\n" \
+    "        ent = {\"step\": idx, \"act\": act, \"ok\": False}\n" \
+    "        try:\n" \
+    "            if act == \"wait\":\n" \
+    "                time.sleep(float(st.get(\"sec\", 2)))\n" \
+    "                ent[\"ok\"] = True\n" \
+    "            elif act == \"goto\":\n" \
+    "                drv.get(st.get(\"url\") or req.get(\"url\") or \"\")\n" \
+    "                time.sleep(float(st.get(\"sec\", 1.5)))\n" \
+    "                ent[\"ok\"] = True\n" \
+    "                try:\n" \
+    "                    drv.execute_script(JS_PROBE)\n" \
+    "                except Exception:\n" \
+    "                    pass\n" \
+    "            elif act == \"fill\":\n" \
+    "                sel = st.get(\"sel\") or st.get(\"css\") or \"\"\n" \
+    "                if sel or st.get(\"xpath\"):\n" \
+    "                    el = _find_by_selector(drv, sel, st.get(\"xpath\") or \"\")\n" \
+    "                    if el is None:\n" \
+    "                        ent[\"error\"] = \"找不到元素\"\n" \
+    "                    else:\n" \
+    "                        el.clear()\n" \
+    "                        el.send_keys(str(st.get(\"value\", \"\")))\n" \
+    "                        got = el.get_attribute(\"value\") or \"\"\n" \
+    "                        ent[\"ok\"] = True\n" \
+    "                        ent[\"got\"] = got[:30]\n" \
+    "                else:\n" \
+    "                    hint = st.get(\"field\") or st.get(\"hint\") or \"\"\n" \
+    "                    i = _find_input_by_hint(drv, hint)\n" \
+    "                    if i < 0:\n" \
+    "                        ent[\"error\"] = \"找不到输入框「%s」\" % hint\n" \
+    "                    else:\n" \
+    "                        ok, got = fill_verified(drv, i, st.get(\"value\", \"\"))\n" \
+    "                        ent[\"ok\"] = bool(ok)\n" \
+    "                        ent[\"got\"] = (got or \"\")[:30]\n" \
+    "            elif act == \"click\":\n" \
+    "                sel = st.get(\"sel\") or st.get(\"css\") or \"\"\n" \
+    "                xp = st.get(\"xpath\") or \"\"\n" \
+    "                if sel or xp:\n" \
+    "                    hop = _click_selector_anywhere(drv, sel, xp)\n" \
+    "                    ent[\"ok\"] = hop is not None\n" \
+    "                else:\n" \
+    "                    hop = _click_text_anywhere(drv, st.get(\"text\") or \"\")\n" \
+    "                    ent[\"ok\"] = hop is not None\n" \
+    "                if not ent[\"ok\"]:\n" \
+    "                    ent[\"error\"] = \"找不到可点击的元素\"\n" \
+    "                time.sleep(float(st.get(\"sec\", 1.2)))\n" \
+    "                try:\n" \
+    "                    _settle_page(drv, float(req.get(\"wait_ready\", 8.0)))\n" \
+    "                except Exception:\n" \
+    "                    pass\n" \
+    "            elif act == \"captcha\":\n" \
+    "                r = _auto_captcha_login(drv, req, \"qrstep%d_\" % idx)\n" \
+    "                ent.update(r or {\"ok\": False, \"error\": \"页面上没有图片验证码\"})\n" \
+    "                ent[\"act\"] = \"captcha\"\n" \
+    "            else:\n" \
+    "                ent[\"error\"] = \"不支持的 act：%s\" % act\n" \
+    "        except Exception as e:\n" \
+    "            ent[\"error\"] = str(e).splitlines()[0][:160]\n" \
+    "        done.append(ent)\n" \
+    "        if not ent.get(\"ok\"):\n" \
+    "            break\n" \
+    "    return done\n" \
+    "\n" \
+    "\n" \
+    "def _qr_daemon_main(reqfile):\n" \
+    "    \"\"\"后台进程：生成二维码 → 等手机扫码 → 导出登录态写 status 文件。\"\"\"\n" \
+    "    sid = \"\"\n" \
+    "    drv = None\n" \
+    "    try:\n" \
+    "        with open(reqfile, \"r\", encoding=\"utf-8\") as f:\n" \
+    "            req = json.load(f)\n" \
+    "        try:\n" \
+    "            os.unlink(reqfile)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        sid = req.get(\"__sid\") or (\"%d_daemon\" % int(time.time()))\n" \
+    "        op = req.get(\"__op\") or \"autologin\"\n" \
+    "        url = req.get(\"url\") or \"\"\n" \
+    "        _qr_write_status(sid, {\"status\": \"starting\", \"ok\": True})\n" \
+    "        if not url:\n" \
+    "            raise RuntimeError(\"缺少 url\")\n" \
+    "        avail = mem_avail_mb()\n" \
+    "        if avail < 350:\n" \
+    "            raise RuntimeError(\"可用内存只有 %d MB，Chrome 起不来。先跑 /root/freemm.sh 重启释放内存\" % avail)\n" \
+    "        drv = new_driver()\n" \
+    "        try:\n" \
+    "            drv.get(url)\n" \
+    "        except Exception as e:\n" \
+    "            raise RuntimeError(\"打开页面失败：%s\" % str(e).splitlines()[0][:200])\n" \
+    "        time.sleep(float(req.get(\"wait\", 1.5)))\n" \
+    "        _settle_page(drv, float(req.get(\"wait_ready\", 10.0)))\n" \
+    "        before_url = drv.current_url\n" \
+    "        try:\n" \
+    "            info, frame_i = _probe_anywhere(drv, wait=float(req.get(\"form_wait\", 2.0)))\n" \
+    "        except Exception:\n" \
+    "            info, frame_i = {}, None\n" \
+    "        if req.get(\"qr_tab\"):\n" \
+    "            try:\n" \
+    "                _click_text_anywhere(drv, req.get(\"qr_tab\"))\n" \
+    "                time.sleep(1.0)\n" \
+    "                info, frame_i = _probe_anywhere(drv)\n" \
+    "            except Exception:\n" \
+    "                pass\n" \
+    "        if not (info.get(\"qr\") or {}).get(\"present\"):\n" \
+    "            try:\n" \
+    "                info, frame_i, hits = _switch_to_qr(drv, info, frame_i)\n" \
+    "            except Exception:\n" \
+    "                pass\n" \
+    "        end = time.time() + float(req.get(\"qr_wait\", 15.0))\n" \
+    "        while True:\n" \
+    "            try:\n" \
+    "                info, frame_i = _probe_anywhere(drv)\n" \
+    "            except Exception:\n" \
+    "                info = {}\n" \
+    "            qr = info.get(\"qr\") or {}\n" \
+    "            if qr.get(\"present\") and qr.get(\"loaded\") is not False:\n" \
+    "                break\n" \
+    "            if time.time() >= end:\n" \
+    "                break\n" \
+    "            time.sleep(0.5)\n" \
+    "        qr = info.get(\"qr\") or {}\n" \
+    "        cap = _grab_qr_png(drv, \"login\")\n" \
+    "        qr_png = (cap or {}).get(\"png\") or \"\"\n" \
+    "        if not qr_png and not qr.get(\"present\"):\n" \
+    "            _qr_write_status(sid, {\n" \
+    "                \"status\": \"error\", \"ok\": False,\n" \
+    "                \"error\": \"页面上没找到二维码（默认可能是密码/短信登录，且没找到扫码切换入口）\",\n" \
+    "                \"url\": drv.current_url,\n" \
+    "                \"tabs\": [t.get(\"text\") for t in (info.get(\"tabs\") or [])][:8],\n" \
+    "                \"hint\": \"用 op=probe 看页面结构，或用 qr_tab 指定扫码登录按钮文字\",\n" \
+    "            })\n" \
+    "            return\n" \
+    "        qr_timeout = float(req.get(\"qr_timeout\", 180.0))\n" \
+    "        _qr_write_status(sid, {\n" \
+    "            \"status\": \"waiting_qr\", \"ok\": True, \"pending\": True, \"qr_pending\": True,\n" \
+    "            \"qr_png\": qr_png, \"qr_kind\": (cap or {}).get(\"kind\") or qr.get(\"kind\") or \"\",\n" \
+    "            \"url\": drv.current_url, \"title\": info.get(\"title\", \"\"),\n" \
+    "            \"qr_timeout\": qr_timeout,\n" \
+    "            \"message\": (\"二维码已发到 rkllm。请用手机扫码并在手机上确认；\"\n" \
+    "                        \"扫完后对我说『已扫码』，我会用 qr_sid 取回登录态。\"),\n" \
+    "            \"next_call\": {\"op\": op, \"qr_sid\": sid},\n" \
+    "        })\n" \
+    "        deadline = time.time() + max(10.0, qr_timeout)\n" \
+    "        ok = False\n" \
+    "        verdict = {}\n" \
+    "        how = \"\"\n" \
+    "        try:\n" \
+    "            init_cookies = {str(c.get(\"name\")): str(c.get(\"value\"))\n" \
+    "                            for c in drv.get_cookies() if c.get(\"name\")}\n" \
+    "        except Exception:\n" \
+    "            init_cookies = {}\n" \
+    "        while time.time() < deadline:\n" \
+    "            time.sleep(1.0)\n" \
+    "            try:\n" \
+    "                _drain_alerts(drv)\n" \
+    "            except Exception:\n" \
+    "                pass\n" \
+    "            try:\n" \
+    "                cur = drv.current_url\n" \
+    "            except Exception:\n" \
+    "                cur = \"\"\n" \
+    "            try:\n" \
+    "                cookies = drv.get_cookies()\n" \
+    "            except Exception:\n" \
+    "                cookies = []\n" \
+    "            try:\n" \
+    "                storage = drv.execute_script(JS_STORAGE) or {}\n" \
+    "            except Exception:\n" \
+    "                storage = {}\n" \
+    "            try:\n" \
+    "                info = drv.execute_script(JS_PROBE) or {}\n" \
+    "            except Exception:\n" \
+    "                info = {}\n" \
+    "            try:\n" \
+    "                ok, verdict, how = _qr_login_verdict(\n" \
+    "                    drv, before_url, cur, cookies, info, storage, init_cookies)\n" \
+    "            except Exception:\n" \
+    "                ok = False\n" \
+    "            if ok:\n" \
+    "                break\n" \
+    "        if not ok:\n" \
+    "            _qr_write_status(sid, {\n" \
+    "                \"status\": \"error\", \"ok\": False, \"qr_failed\": True,\n" \
+    "                \"error\": \"二维码登录超时（%d 秒内没有检测到手机确认登录）\" % int(qr_timeout),\n" \
+    "                \"qr_png\": qr_png, \"url\": drv.current_url,\n" \
+    "                \"hint\": \"二维码可能过期了，重新执行一次登录命令（不要带 qr_sid）\",\n" \
+    "            })\n" \
+    "            return\n" \
+    "        time.sleep(float(req.get(\"settle\", 1.2)))\n" \
+    "        try:\n" \
+    "            _settle_page(drv, 4.0)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        cur = drv.current_url\n" \
+    "        cookies = drv.get_cookies() or []\n" \
+    "        try:\n" \
+    "            storage = drv.execute_script(JS_STORAGE) or {}\n" \
+    "        except Exception:\n" \
+    "            storage = {}\n" \
+    "        try:\n" \
+    "            info = drv.execute_script(JS_PROBE) or {}\n" \
+    "        except Exception:\n" \
+    "            info = {}\n" \
+    "        # login 命令允许在扫码登录后继续执行 steps\n" \
+    "        step_res = []\n" \
+    "        if op == \"login\":\n" \
+    "            rawsteps = req.get(\"steps\") or []\n" \
+    "            steps = [s for s in rawsteps if isinstance(s, dict)\n" \
+    "                     and (s.get(\"act\") or \"\").lower() not in (\"qr\", \"login\")]\n" \
+    "            if steps:\n" \
+    "                step_res = _exec_qr_steps(drv, req, steps)\n" \
+    "                try:\n" \
+    "                    time.sleep(float(req.get(\"settle\", 1.5)))\n" \
+    "                except Exception:\n" \
+    "                    pass\n" \
+    "                cur = drv.current_url\n" \
+    "                cookies = drv.get_cookies() or []\n" \
+    "                try:\n" \
+    "                    storage = drv.execute_script(JS_STORAGE) or {}\n" \
+    "                except Exception:\n" \
+    "                    storage = {}\n" \
+    "                try:\n" \
+    "                    info = drv.execute_script(JS_PROBE) or {}\n" \
+    "                except Exception:\n" \
+    "                    info = {}\n" \
+    "        try:\n" \
+    "            shot = _shot(drv, \"after_qr\")\n" \
+    "        except Exception:\n" \
+    "            shot = \"\"\n" \
+    "        rq, rq_n = [], 0\n" \
+    "        try:\n" \
+    "            rq, rq_n = _collect_requests(drv)\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        if op == \"login\":\n" \
+    "            res = {\n" \
+    "                \"ok\": True, \"ver\": SCRIPT_VER, \"qr_used\": True, \"sid\": sid,\n" \
+    "                \"qr_png\": qr_png, \"url\": cur, \"final_url\": cur,\n" \
+    "                \"title\": info.get(\"title\", \"\"),\n" \
+    "                \"page_text\": _page_text(drv, 1500),\n" \
+    "                \"html_head\": (info.get(\"html_head\") or \"\")[:300],\n" \
+    "                \"shot\": shot, \"cookies\": cookies, \"cookie_count\": len(cookies),\n" \
+    "                \"cookie_header\": cookies_to_header(cookies), \"storage\": storage,\n" \
+    "                \"steps_done\": step_res, \"verdict\": verdict,\n" \
+    "                \"alerts\": ALERTS[:6], \"mem_mb\": mem_avail_mb(),\n" \
+    "            }\n" \
+    "        else:\n" \
+    "            res = {\n" \
+    "                \"ok\": True, \"ver\": SCRIPT_VER, \"qr_used\": True, \"sid\": sid,\n" \
+    "                \"qr_png\": qr_png, \"url\": cur, \"title\": info.get(\"title\", \"\"),\n" \
+    "                \"page_text\": _page_text(drv, 3000),\n" \
+    "                \"cookies\": cookies, \"cookie_count\": len(cookies),\n" \
+    "                \"cookie_header\": cookies_to_header(cookies), \"storage\": storage,\n" \
+    "                \"verdict\": verdict, \"filled\": {}, \"alerts\": ALERTS[:6],\n" \
+    "                \"shot\": shot, \"shot_after\": shot, \"mem_mb\": mem_avail_mb(),\n" \
+    "            }\n" \
+    "        if verdict and not verdict.get(\"likely_ok\"):\n" \
+    "            res[\"warning\"] = \"页面提示已登录但判据分不高\"\n" \
+    "        if rq:\n" \
+    "            res[\"requests\"] = rq\n" \
+    "            res[\"request_count\"] = rq_n\n" \
+    "            res[\"best\"] = rq[0]\n" \
+    "            res[\"curl\"] = _curl_from_req(rq[0], cur)\n" \
+    "        _save_session(drv, url, cookies, storage)\n" \
+    "        try:\n" \
+    "            res.update(_save_artifacts(op if op in (\"login\", \"autologin\") else \"autologin\",\n" \
+    "                                       req, res, info.get(\"inputs\"), info.get(\"buttons\")))\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "        _qr_write_status(sid, {\"status\": \"done\", \"ok\": True, \"result\": res})\n" \
+    "    except Exception as e:\n" \
+    "        try:\n" \
+    "            _qr_write_status(sid, {\n" \
+    "                \"status\": \"error\", \"ok\": False,\n" \
+    "                \"error\": str(e).splitlines()[0][:240] if str(e) else \"二维码登录异常\",\n" \
+    "            })\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "    finally:\n" \
+    "        try:\n" \
+    "            if drv is not None:\n" \
+    "                drv.quit()\n" \
+    "        except Exception:\n" \
+    "            pass\n" \
+    "\n" \
+    "\n" \
+    "def _auto_captcha_login(drv, req, tag=\"login_\"):\n" \
+    "    \"\"\"login 步骤用：识别当前页面的图片验证码并填进验证码输入框。\"\"\"\n" \
+    "    try:\n" \
+    "        info = drv.execute_script(JS_PROBE) or {}\n" \
+    "    except Exception:\n" \
+    "        info = {}\n" \
+    "    if not info.get(\"captcha\"):\n" \
+    "        return None\n" \
+    "    kind = (info.get(\"captcha_kind\") or \"\").lower()\n" \
+    "    if kind and kind != \"image\":\n" \
+    "        return {\"ok\": False, \"error\": \"页面要求 %s 人机验证，无法自动识别\" %\n" \
+    "                {\"recaptcha\": \"reCAPTCHA\", \"hcaptcha\": \"hCaptcha\",\n" \
+    "                 \"slider\": \"滑块\"}.get(kind, kind)}\n" \
+    "    okn, why = _ppocr_usable()\n" \
+    "    if not okn:\n" \
+    "        return {\"ok\": False, \"error\": why, \"npu_unavailable\": True}\n" \
+    "    cap = _solve_captcha(drv, SHOT_DIR, int(req.get(\"cap_retry\", 2)), tag)\n" \
+    "    if not cap:\n" \
+    "        return {\"ok\": False, \"error\": \"页面上没找到验证码图片\"}\n" \
+    "    if cap.get(\"npu_unavailable\") or cap.get(\"error\"):\n" \
+    "        return {\"ok\": False, \"error\": cap.get(\"error\") or \"OCR 不可用\",\n" \
+    "                \"npu_unavailable\": bool(cap.get(\"npu_unavailable\")),\n" \
+    "                \"pngs\": cap.get(\"pngs\", [])}\n" \
+    "    text = cap.get(\"text\") or \"\"\n" \
+    "    png = (cap.get(\"pngs\") or [\"\"])[-1]\n" \
+    "    if not text:\n" \
+    "        return {\"ok\": False, \"error\": \"验证码识别不出来\",\n" \
+    "                \"png\": png, \"pngs\": cap.get(\"pngs\", []),\n" \
+    "                \"attempts\": cap.get(\"attempts\", [])}\n" \
+    "    try:\n" \
+    "        info = drv.execute_script(JS_PROBE) or {}\n" \
+    "    except Exception:\n" \
+    "        info = {}\n" \
+    "    ci = _guess_captcha_field(info, set())\n" \
+    "    if ci is None:\n" \
+    "        return {\"ok\": False, \"text\": text, \"png\": png,\n" \
+    "                \"error\": \"识别出验证码「%s」但找不到输入框\" % text,\n" \
+    "                \"pngs\": cap.get(\"pngs\", [])}\n" \
+    "    okf, got = fill_verified(drv, ci, text)\n" \
+    "    time.sleep(0.15)\n" \
+    "    return {\"ok\": bool(okf), \"text\": text, \"png\": png, \"field_i\": ci,\n" \
+    "            \"got\": got, \"pngs\": cap.get(\"pngs\", []),\n" \
+    "            \"attempts\": cap.get(\"attempts\", []),\n" \
+    "            \"low_confidence\": cap.get(\"low_confidence\", False)}\n" \
+    "\n" \
+    "\n" \
     "def main():\n" \
+    "    if len(sys.argv) >= 3 and sys.argv[1] == \"__qr_daemon\":\n" \
+    "        _qr_daemon_main(sys.argv[2])\n" \
+    "        return\n" \
     "    if len(sys.argv) < 2:\n" \
     "        fail(\"缺少 op（probe / login / cookie / shot）\")\n" \
     "    op = sys.argv[1]\n" \
