@@ -1,0 +1,31 @@
+From: Heiko Stuebner <heiko@sntech.de>
+Subject: mfd: rk808: set rk817 interrupt polarity to low
+
+Backport of upstream commit dbd16ef53487084816a20f662423ab543a75fc83.
+
+The rk817/rk809 pre-init table programs GPIO_INT_CFG bit 1 to 1, which
+makes the PMIC INT pin active-high.  All boards using these chips in this
+tree describe the signal as active-low (RK_PA3 / IRQ_TYPE_LEVEL_LOW with
+a pull-up), so when the pin is idle the GPIO controller sees a level-low
+interrupt that is continuously asserted.  regmap_irq_thread finds no
+pending status bit and returns IRQ_NONE; after 100000 spurious IRQs the
+kernel reports:
+
+  irq 51: nobody cared (try booting with the "irqpoll" option)
+  handlers:
+  irq_default_primary_handler threaded regmap_irq_thread
+  Disabling IRQ #51
+
+and disables the PMIC interrupt.  Program the PMIC for active-low, in
+line with the device trees and the other rk8xx variants.
+
+--- a/drivers/mfd/rk808.c
++++ b/drivers/mfd/rk808.c
+@@ -215,7 +215,7 @@ static const struct rk808_reg_data rk8
+ static const struct rk808_reg_data rk817_pre_init_reg[] = {
+ 	{RK817_RTC_CTRL_REG, RTC_STOP, RTC_STOP},
+-	{RK817_GPIO_INT_CFG, RK817_INT_POL_MSK, RK817_INT_POL_H},
++	{RK817_GPIO_INT_CFG, RK817_INT_POL_MSK, RK817_INT_POL_L},
+ 	{RK817_SYS_CFG(1), RK817_HOTDIE_TEMP_MSK | RK817_TSD_TEMP_MSK,
+ 					   RK817_HOTDIE_105 | RK817_TSD_140},
+ };

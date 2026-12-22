@@ -89,7 +89,7 @@ define Device/jp_tv
     kmod-brcmfmac brcmfmac-nvram-jp-tv \
     wpad-basic-openssl iw kmod-bluetooth \
     kmod-rk-vcodec kmod-rk-spdif kmod-rk-simple-card kmod-rk-i2s \
-    kmod-rk-ahci kmod-openvfd openvfd -urngd \
+    kmod-ata-ahci-dwc kmod-openvfd openvfd -urngd \
     luci-app-vputrans rk35xx-npu-ocr luci-app-rk35xx-ocr rk35xx-npu-runtime luci-app-rk35xx-yolov5n
 endef
 TARGET_DEVICES += jp_tv

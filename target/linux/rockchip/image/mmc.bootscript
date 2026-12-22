@@ -88,23 +88,33 @@ if test $soc = 'rk3566'; then
 	# 视频编解码走 IOMMU（rkvdec/rkvenc/vdpu 都开了 MMU）+ libmpp 优先用
 	# video-scattered 堆，帧缓冲走散页，不再需要专用 CMA 池。
 	setenv video_cma '';
+	# JP TV Box 3566 的 SATA SSD 只在这台板子上出问题（Panther X2 没有
+	# SATA）。RK3576 的 eMMC 启动脚本本来就用 libata.force=1.5G 压住链路
+	# 速度；rk3566 之前没加，1TB SSD 跑 6Gbps 时容易在读写/链路训练上把
+	# AHCI 控制器拖死。先限制在 1.5Gbps 并关掉 NCQ，稳定性优先；
+	# 确认稳定后再逐步去掉 noncq、试 3G。
+	setenv ata_force 'libata.force=1.5G,noncq';
 elif test $soc = 'rk3568'; then
 	setenv cma_size '512M';
 	setenv video_cma 'rk_video_cma=512M';
+	setenv ata_force '';
 elif test $soc = 'rk3576'; then
 	setenv cma_size '512M';
 	# 视频编解码已走 IOMMU（vdec/venc 各自 MMU），不再需要专用 CMA 池：
 	# libmpp 找不到 /dev/dma_heap/cma* 时会退回 system 堆，散页由 IOMMU 映射。
 	setenv video_cma '';
+	setenv ata_force '';
 
 elif test $soc = 'rk3588'; then
 	setenv cma_size '256M';
 	setenv video_cma 'rk_video_cma=512M';
+	setenv ata_force '';
 else
 	setenv cma_size '128M';
 	setenv video_cma 'rk_video_cma=256M';
+	setenv ata_force '';
 fi
-setenv bootargs "console=${serial_port},1500000 earlycon=uart8250,mmio32${serial_addr} root=PARTUUID=${uuid} rw rootwait panic=5 iomem=relaxed cma=${cma_size} ${video_cma} r8168.aspm=0 r8168.dynamic_aspm=0 r8168.eee_enable=0 pcie_aspm=off"
+setenv bootargs "console=${serial_port},1500000 earlycon=uart8250,mmio32${serial_addr} root=PARTUUID=${uuid} rw rootwait panic=5 iomem=relaxed cma=${cma_size} ${video_cma} ${ata_force} r8168.aspm=0 r8168.dynamic_aspm=0 r8168.eee_enable=0 pcie_aspm=off"
 
 if test $soc = 'rk3528'; then
 	# Boot-stage breadcrumbs for a board with no exposed UART.
