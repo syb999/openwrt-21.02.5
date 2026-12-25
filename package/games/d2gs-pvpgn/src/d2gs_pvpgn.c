@@ -204,6 +204,7 @@ static struct {
     const char *realm;
     uint16_t listen_port;
     uint32_t max_games;
+    int pandemonium_event;
     int log_level;
     const char *conf_out;
 } cfg = {
@@ -215,6 +216,7 @@ static struct {
     .realm = "D2CS",
     .listen_port = 4000,
     .max_games = 16,
+    .pandemonium_event = 1,
     .log_level = 2,
     .conf_out = NULL,
 };
@@ -1306,6 +1308,7 @@ static void usage(void) {
             "  --realm NAME         realm name for d2dbs (default D2CS)\n"
             "  --listen-port PORT   game server listen port (default 4000)\n"
             "  --max-games N        concurrent games (1..32, default 16)\n"
+            "  --pandemonium-event N  1: enable Pandemonium Event / Uber Tristram (default 1), 0: off\n"
             "  --log-level N        0 error .. 3 debug (default 2)\n");
 }
 
@@ -1328,6 +1331,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--realm") && i + 1 < argc) cfg.realm = argv[++i];
         else if (!strcmp(argv[i], "--listen-port") && i + 1 < argc) cfg.listen_port = (uint16_t)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--max-games") && i + 1 < argc) cfg.max_games = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--pandemonium-event") && i + 1 < argc) cfg.pandemonium_event = atoi(argv[++i]) ? 1 : 0;
         else if (!strcmp(argv[i], "--log-level") && i + 1 < argc) cfg.log_level = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--conf-out") && i + 1 < argc) cfg.conf_out = argv[++i];
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(); return 0; }
@@ -1345,6 +1349,7 @@ int main(int argc, char **argv) {
     sc.raw_stream = 0; /* stock client connects directly to us */
     sc.save_interval_frames = 8192;
     sc.empty_game_idle_ms = 30000;
+    sc.pandemonium_event = cfg.pandemonium_event ? 1 : 0;
     sc.log = cb_on_log;
     sc.on_halt = cb_on_halt;
 
@@ -1389,9 +1394,9 @@ int main(int argc, char **argv) {
     pthread_create(&dbs_th, &thattr, (void *(*)(void *))d2dbs_thread, NULL);
     pthread_attr_destroy(&thattr);
 
-    blog("starting Redivivus server: mpq=%s port=%u max_games=%u d2cs=%s:%u d2dbs=%s:%u realm=%s",
-         cfg.mpq_dir, cfg.listen_port, cfg.max_games, cfg.d2cs_host, cfg.d2cs_port,
-         cfg.d2dbs_host, cfg.d2dbs_port, cfg.realm);
+    blog("starting Redivivus server: mpq=%s port=%u max_games=%u pandemonium=%d d2cs=%s:%u d2dbs=%s:%u realm=%s",
+         cfg.mpq_dir, cfg.listen_port, cfg.max_games, cfg.pandemonium_event,
+         cfg.d2cs_host, cfg.d2cs_port, cfg.d2dbs_host, cfg.d2dbs_port, cfg.realm);
     rc = rd_server_run(g_server);
     blog("rd_server_run returned: %s", rd_result_string(rc));
     g_stop = 1;

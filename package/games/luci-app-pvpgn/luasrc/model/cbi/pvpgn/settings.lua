@@ -194,6 +194,11 @@ o.default = "16"
 o.rmempty = false
 o.description = translate("Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). 16 is a safe default on RK3566; raise to 32 only if RAM/CPU allow.")
 
+o = s:option(Flag, "d2gs_native_pandemonium", translate("Enable Pandemonium Event (Uber Tristram)"))
+o.default = "1"
+o.rmempty = false
+o.description = translate("Enables the Redivivus Pandemonium Event: in Hell difficulty, combine Terror/Hate/Destruction keys in the Horadric Cube to open the three Uber levels and then Uber Tristram (Uber Mephisto, Diablo, Baal) for Torch/Standard rewards.")
+
 o = s:option(ListValue, "d2gs_native_log_level", translate("Native D2GS log level"))
 o:value("0", translate("Error"))
 o:value("1", translate("Warning"))

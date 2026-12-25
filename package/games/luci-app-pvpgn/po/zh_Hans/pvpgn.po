@@ -1942,3 +1942,9 @@ msgstr "自动将简体转为繁体中文（适用于 zhTW 客户端字体，避
 msgid "Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). 16 is a safe default on RK3566; raise to 32 only if RAM/CPU allow."
 msgstr "并发房间数（1-32）。已修改的 Redivivus 引擎有 33 个 Fog 内存池系统（1 个全局 + 32 个游戏）。RK3566 上建议默认 16，只有内存和 CPU 充足时才调到 32。"
 
+msgid "Enable Pandemonium Event (Uber Tristram)"
+msgstr "启用魔殿事件（Uber Tristram）"
+
+msgid "Enables the Redivivus Pandemonium Event: in Hell difficulty, combine Terror/Hate/Destruction keys in the Horadric Cube to open the three Uber levels and then Uber Tristram (Uber Mephisto, Diablo, Baal) for Torch/Standard rewards."
+msgstr "启用 Redivivus 魔殿事件：在地狱难度中，用恐怖/憎恨/毁灭三把钥匙在赫拉迪克方块中合成，开启三个 Uber 关卡，最后进入 Uber Tristram 挑战强化的墨菲斯托、暗黑、巴尔，获得火炬/标准奖励。"
+
