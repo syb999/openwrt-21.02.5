@@ -63,7 +63,7 @@
 #define D2GS_DATA_CHARSAVE 0x01
 #define D2GS_DATA_PORTRAIT 0x02
 
-#define MAX_GAMES 8
+#define MAX_GAMES RD_ENGINE_MAX_GAMES
 #define MAX_JOGS 128
 #define MAX_JOBS 128
 
@@ -214,7 +214,7 @@ static struct {
     .d2dbs_port = 6114,
     .realm = "D2CS",
     .listen_port = 4000,
-    .max_games = 7,
+    .max_games = 16,
     .log_level = 2,
     .conf_out = NULL,
 };
@@ -1305,7 +1305,7 @@ static void usage(void) {
             "  --d2dbs HOST:PORT    PvPGN d2dbs address (default 10.80.1.125:6114)\n"
             "  --realm NAME         realm name for d2dbs (default D2CS)\n"
             "  --listen-port PORT   game server listen port (default 4000)\n"
-            "  --max-games N        concurrent games (1..7, default 7)\n"
+            "  --max-games N        concurrent games (1..32, default 16)\n"
             "  --log-level N        0 error .. 3 debug (default 2)\n");
 }
 
@@ -1334,7 +1334,7 @@ int main(int argc, char **argv) {
         else { usage(); return 2; }
     }
     if (cfg.max_games < 1) cfg.max_games = 1;
-    if (cfg.max_games > 7) cfg.max_games = 7;
+    if (cfg.max_games > RD_ENGINE_MAX_GAMES) cfg.max_games = RD_ENGINE_MAX_GAMES;
 
     rd_server_config sc;
     rd_server_config_init(&sc);

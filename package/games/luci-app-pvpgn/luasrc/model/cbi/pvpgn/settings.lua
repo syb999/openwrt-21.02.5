@@ -189,10 +189,10 @@ o.rmempty = false
 o.description = translate("Game clients connect to this port; keep it open in the firewall. Do not share it with WOLv1 when both are enabled.")
 
 o = s:option(Value, "d2gs_native_max_games", translate("Native D2GS maximum games"))
-o.datatype = "range(1,7)"
-o.default = "7"
+o.datatype = "range(1,32)"
+o.default = "16"
 o.rmempty = false
-o.description = translate("Concurrent game rooms (1-7). 7 is the Redivivus engine maximum (Fog has 8 memory pools: 1 global + 7 games).")
+o.description = translate("Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). 16 is a safe default on RK3566; raise to 32 only if RAM/CPU allow.")
 
 o = s:option(ListValue, "d2gs_native_log_level", translate("Native D2GS log level"))
 o:value("0", translate("Error"))

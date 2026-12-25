@@ -2253,6 +2253,7 @@ def cmd_render(_args):
         _conf_set(d2cs, "lod_realm", lod)
         _conf_set(d2cs, "hide_pass_games", "false")
         _conf_set(d2cs, "gamelist_showall", "1")
+        _conf_set(d2cs, "maxgamelist", "50")
         _conf_set(d2cs, "motd", q(_d2cs_motd_clean(uci("d2cs_motd", D2CS_MOTD_DEFAULT))))
         _conf_set(d2cs, "logfile", q(DATA_DIR + "/d2cs.log"))
         _conf_set(d2cs, "shutdown_delay", "0")
@@ -2301,7 +2302,7 @@ def cmd_render(_args):
                 "d2_chat_encoding": d2_chat_encoding,
                 "d2gs_native_enabled": uci_bool("d2gs_native_enabled", True),
                 "d2gs_native_port": int(uci("d2gs_native_port", "4000") or 4000),
-                "d2gs_native_max_games": int(uci("d2gs_native_max_games", "7") or 7),
+                "d2gs_native_max_games": int(uci("d2gs_native_max_games", "16") or 16),
                 "d2gs_native_log_level": int(uci("d2gs_native_log_level", "2") or 2),
                 "d2gs_mpq_dir": uci("d2gs_mpq_dir", os.path.join(DATA_DIR, "d2data")) or os.path.join(DATA_DIR, "d2data")})
 
@@ -2329,7 +2330,7 @@ def d2gs_native_info():
             return default
 
     port = _int("d2gs_native_port", 4000)
-    max_games = max(1, min(7, _int("d2gs_native_max_games", 7)))
+    max_games = max(1, min(32, _int("d2gs_native_max_games", 16)))
     mpq_dir = uci("d2gs_mpq_dir", os.path.join(DATA_DIR, "d2data")) or os.path.join(DATA_DIR, "d2data")
     log = uci("d2gs_native_log", os.path.join(DATA_DIR, "d2gs.log")) or os.path.join(DATA_DIR, "d2gs.log")
     pids = _pidof("d2gs-pvpgn")

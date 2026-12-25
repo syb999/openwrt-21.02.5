@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=d2gs-pvpgn
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -34,6 +34,7 @@ define Build/Prepare
 	tar -xJf $(CURDIR)/src/redivivus-src.tar.xz --strip-components=1 -C $(PKG_BUILD_DIR)
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/001-cmake-3.21-compat.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/002-musl-execinfo.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/003-max-pool-systems.patch
 endef
 
 define Build/Configure

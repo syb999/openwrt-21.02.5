@@ -1,0 +1,80 @@
+diff --git a/Redivivus/Server/include/redivivus/server.h b/Redivivus/Server/include/redivivus/server.h
+index 84609cb..eaa241f 100644
+--- a/Redivivus/Server/include/redivivus/server.h
++++ b/Redivivus/Server/include/redivivus/server.h
+@@ -118,10 +118,10 @@ typedef uint64_t rd_request_id;
+ #define RD_AREA_NAME_MAX      128 /* bytes of rd_player_info.area_name, including the NUL */
+ #define RD_CHARACTER_SAVE_MAX 8192 /* bytes of .d2s the engine accepts for one character */
+ 
+-/* Games one process can run at once. Fog keeps eight memory-pool managers, one of them the
+- * global one, and every game takes one; an eighth game would halt the process, so the
+- * library refuses it instead. */
+-#define RD_ENGINE_MAX_GAMES   7
++/* Games one process can run at once. Fog keeps D2POOL_MAX_SYSTEMS memory-pool managers,
++ * one of them the global one, and every game takes one. Raised from the original 8
++ * (7 games) to 33 systems (32 games). */
++#define RD_ENGINE_MAX_GAMES   32
+ 
+ /* Log levels, most severe first. */
+ #define RD_LOG_ERROR 0
+diff --git a/Source/D2Headers/D2OriginalLimits.h b/Source/D2Headers/D2OriginalLimits.h
+index 7b7f219..f300a78 100644
+--- a/Source/D2Headers/D2OriginalLimits.h
++++ b/Source/D2Headers/D2OriginalLimits.h
+@@ -45,7 +45,7 @@ enum : int {
+     CS_RECV_ACTDATA = 2,
+     D2NET_MAX_MESSAGE_SIZE = 0x200,
+     D2POOL_MAX_POOLS = 40,
+-    D2POOL_MAX_SYSTEMS = 8,
++    D2POOL_MAX_SYSTEMS = 33,
+     DEBUG_MAGIC_TAG = 0x1020304,
+     DECOMPRESSION_BUFFER_SIZE = 0x10000,
+     DIALOG_HIGHLIGHT_COLOR = 1,
+diff --git a/Source/Fog/D2MemoryManagerStrc.h b/Source/Fog/D2MemoryManagerStrc.h
+index 255c4bf..67e2abc 100644
+--- a/Source/Fog/D2MemoryManagerStrc.h
++++ b/Source/Fog/D2MemoryManagerStrc.h
+@@ -13,6 +13,7 @@
+ #include <cstdio>
+ #include <cstdarg>
+ #include "Source/D2Headers/d2_platform.h"
++#include "Source/D2Headers/D2OriginalLimits.h"
+ #include "Source/Fog/D2PoolManagerStrc.h"
+ 
+ // Data types
+@@ -21,9 +22,9 @@
+ D2_PACKED_BEGIN struct __attribute__((packed)) D2MemoryManagerStrc {
+     /* 0x0000 */ BOOL bInit;
+     /* 0x0004 */ CRITICAL_SECTION pSync;
+-    /* 0x001C */ D2PoolManagerStrc pManagers[8];
++    /* 0x001C */ D2PoolManagerStrc pManagers[D2POOL_MAX_SYSTEMS];
+     /* 0xBE7C */ int nPoolSystems;
+-    /* 0xBE80 */ size_t nManagerIndex[8];
++    /* 0xBE80 */ size_t nManagerIndex[D2POOL_MAX_SYSTEMS];
+     /* 0xBEA0 */ size_t nFreeManagerIndex;
+ }; D2_PACKED_END
+ 
+diff --git a/Source/Fog/Fog.h b/Source/Fog/Fog.h
+index ebd3dde..3261fa5 100644
+--- a/Source/Fog/Fog.h
++++ b/Source/Fog/Fog.h
+@@ -12,6 +12,7 @@
+ #include <cstdint>
+ #include <cstddef>
+ #include "Source/D2Headers/d2_platform.h"
++#include "Source/D2Headers/D2OriginalLimits.h"
+ #include "Source/Storm/Storm.h"
+ 
+ // Forward declarations
+@@ -266,9 +267,9 @@ D2_PACKED_BEGIN struct __attribute__((packed)) D2PoolManagerStrc {
+ D2_PACKED_BEGIN struct __attribute__((packed)) D2MemoryManagerStrc {
+     /* 0x0000 */ BOOL bInit;
+     /* 0x0004 */ CRITICAL_SECTION pSync;
+-    /* 0x001C */ D2PoolManagerStrc pManagers[8];
++    /* 0x001C */ D2PoolManagerStrc pManagers[D2POOL_MAX_SYSTEMS];
+     /* 0xBE7C */ int nPoolSystems;
+-    /* 0xBE80 */ size_t nManagerIndex[8];
++    /* 0xBE80 */ size_t nManagerIndex[D2POOL_MAX_SYSTEMS];
+     /* 0xBEA0 */ size_t nFreeManagerIndex;
+ }; D2_PACKED_END
+ #endif // D2_DEFINED_D2MemoryManagerStrc

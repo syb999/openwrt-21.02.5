@@ -1939,3 +1939,6 @@ msgstr "此文本是 PvPGN 登录/服务器欢迎说明（bnmotd.txt）；暗黑
 msgid "Convert Simplified to Traditional Chinese (zhTW client font, avoids ?)"
 msgstr "自动将简体转为繁体中文（适用于 zhTW 客户端字体，避免显示 ?）"
 
+msgid "Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). 16 is a safe default on RK3566; raise to 32 only if RAM/CPU allow."
+msgstr "并发房间数（1-32）。已修改的 Redivivus 引擎有 33 个 Fog 内存池系统（1 个全局 + 32 个游戏）。RK3566 上建议默认 16，只有内存和 CPU 充足时才调到 32。"
+
