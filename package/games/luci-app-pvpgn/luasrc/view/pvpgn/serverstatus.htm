@@ -1,0 +1,225 @@
+<%+header%>
+
+<style>
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 12px; }
+.pvgn-note { opacity:.75; font-size:12px; margin:6px 0; line-height:1.55; }
+.pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; }
+.pvgn-pill.ok { color:#2e8b57; }
+.pvgn-pill.bad { color:#c0392b; }
+.pvgn-kv { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px 14px; margin:6px 0 4px; }
+.pvgn-kv .k { opacity:.7; font-size:12px; }
+.pvgn-kv .v { font-size:15px; font-weight:600; word-break:break-all; }
+.pvgn-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:12px; }
+.pvgn-panel { border:1px solid rgba(128,128,128,.35); border-radius:4px; padding:8px 10px; background:rgba(128,128,128,.06); }
+.pvgn-panel h4 { margin:0 0 6px; font-size:13px; }
+.pvgn-list { margin:0; padding-left:18px; font-size:12px; line-height:1.6; max-height:220px; overflow:auto; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[PvPGN server status]])%></h2>
+<div class="pvgn-toolbar">
+  <span id="st-summary"><%=translate([[Loading...]])%></span>
+  <label class="pvgn-check" style="display:inline-flex;gap:4px;align-items:center;font-size:13px;">
+    <input type="checkbox" id="st-auto" checked onchange="toggleAuto()"> <%=translate([[Auto-refresh every 3s]])%>
+  </label>
+  <button type="button" class="cbi-button cbi-button-reload" onclick="loadStatus()"><%=translate([[Refresh now]])%></button>
+</div>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Overview]])%></legend>
+  <div class="pvgn-kv" id="st-kv"><div><%=translate([[Loading...]])%></div></div>
+  <div id="st-meta" class="pvgn-note"></div>
+</fieldset>
+
+<div class="pvgn-cols">
+  <fieldset class="cbi-section">
+    <legend><%=translate([[Ports & Connections]])%></legend>
+    <table class="table cbi-section-table">
+      <thead><tr class="tr"><th class="th"><%=translate([[port]])%></th><th class="th"><%=translate([[Purpose]])%></th><th class="th"><%=translate([[Listen]])%></th><th class="th"><%=translate([[Established]])%></th><th class="th"><%=translate([[Other]])%></th></tr></thead>
+      <tbody id="st-ports"><tr class="tr"><td class="td" colspan="5"><%=translate([[Loading...]])%></td></tr></tbody>
+    </table>
+    <div id="st-d2gs" class="pvgn-note"></div>
+  </fieldset>
+
+  <fieldset class="cbi-section">
+    <legend><%=translate([[Service Processes]])%></legend>
+    <table class="table cbi-section-table">
+      <thead><tr class="tr"><th class="th"><%=translate([[Process]])%></th><th class="th">PID</th><th class="th"><%=translate([[Memory (RSS)]])%></th><th class="th"><%=translate([[Threads]])%></th></tr></thead>
+      <tbody id="st-procs"><tr class="tr"><td class="td" colspan="4"><%=translate([[Loading...]])%></td></tr></tbody>
+    </table>
+  </fieldset>
+</div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Online Players]])%> <span id="st-users-count">0</span></legend>
+  <table class="table cbi-section-table">
+    <thead><tr class="tr"><th class="th"><%=translate([[Client]])%></th><th class="th"><%=translate([[Account]])%></th><th class="th"><%=translate([[Version]])%></th><th class="th"><%=translate([[Country/Region]])%></th><th class="th"><%=translate([[Game ID]])%></th></tr></thead>
+    <tbody id="st-users"><tr class="tr"><td class="td" colspan="5"><%=translate([[Loading...]])%></td></tr></tbody>
+  </table>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Game Rooms]])%> <span id="st-games-count">0</span></legend>
+  <table class="table cbi-section-table">
+    <thead><tr class="tr"><th class="th"><%=translate([[Client]])%></th><th class="th"><%=translate([[Room ID]])%></th><th class="th"><%=translate([[Room name]])%></th></tr></thead>
+    <tbody id="st-games"><tr class="tr"><td class="td" colspan="3"><%=translate([[Loading...]])%></td></tr></tbody>
+  </table>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Channel]])%> <span id="st-channels-count">0</span></legend>
+  <div id="st-channels" class="pvgn-note"><%=translate([[Loading...]])%></div>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+var ST_TIMER = null;
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnApi(action) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+function fmtBytesKB(kb) {
+  kb = Number(kb) || 0;
+  if (kb >= 1024 * 1024) return (kb / 1024 / 1024).toFixed(2) + ' GB';
+  if (kb >= 1024) return (kb / 1024).toFixed(1) + ' MB';
+  return kb + ' KB';
+}
+function fmtUptime(sec) {
+  sec = Math.floor(Number(sec) || 0);
+  var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600),
+      m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (d > 0) return d + <%=luci.jsonc.stringify(translate([[ days ]]))%> + h + <%=luci.jsonc.stringify(translate([[ hr ]]))%> + m + <%=luci.jsonc.stringify(translate([[ min]]))%>;
+  if (h > 0) return h + <%=luci.jsonc.stringify(translate([[ hr ]]))%> + m + <%=luci.jsonc.stringify(translate([[ min ]]))%> + s + <%=luci.jsonc.stringify(translate([[ sec]]))%>;
+  if (m > 0) return m + <%=luci.jsonc.stringify(translate([[ min ]]))%> + s + <%=luci.jsonc.stringify(translate([[ sec]]))%>;
+  return s + <%=luci.jsonc.stringify(translate([[ sec]]))%>;
+}
+function kv(label, val, cls) {
+  return '<div><div class="k">' + label + '</div><div class="v">' + val + '</div></div>';
+}
+function loadStatus() {
+  pvgnApi('serverstatus').then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Failed to read status]]))%>, true); return; }
+    var st = j.status || {};
+    var mem = j.mem || {};
+    var load = j.load || {};
+    var usedMem = (Number(mem.total_kb) || 0) - (Number(mem.available_kb) || 0);
+    var uptimeTxt = fmtUptime(j.system_uptime);
+    var running = (j.procs || []).length > 0;
+    document.getElementById('st-summary').innerHTML =
+      (running ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok">PvPGN is running</span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad">PvPGN is not running</span>]]))%>) +
+      ' ' + pvgnEsc(j.servername || '') + <%=luci.jsonc.stringify(translate([[　System running ]]))%> + uptimeTxt;
+    document.getElementById('st-kv').innerHTML =
+      kv(<%=luci.jsonc.stringify(translate([[Online Players]]))%>, pvgnEsc(st.users_count || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[Game Rooms]]))%>, pvgnEsc(st.games_count || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[Channels]]))%>, pvgnEsc(st.channels_count || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[Active Connections]]))%>, pvgnEsc(j.connections_total || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[Accounts]]))%>, pvgnEsc(st.user_accounts || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[System Load (1/5/15 min)]]))%>, Number(load.load1 || 0).toFixed(2) + ' / ' + Number(load.load5 || 0).toFixed(2) + ' / ' + Number(load.load15 || 0).toFixed(2)) +
+      kv(<%=luci.jsonc.stringify(translate([[CPU Cores]]))%>, pvgnEsc(load.cpu_count || 1)) +
+      kv(<%=luci.jsonc.stringify(translate([[Memory Used / Available / Total]]))%>, fmtBytesKB(usedMem) + ' / ' + fmtBytesKB(mem.available_kb) + ' / ' + fmtBytesKB(mem.total_kb)) +
+      kv(<%=luci.jsonc.stringify(translate([[PvPGN Process Memory]]))%>, fmtBytesKB(j.pvpgn_rss_kb || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[Swap used / total amount]]))%>, fmtBytesKB((mem.swap_total_kb || 0) - (mem.swap_free_kb || 0)) + ' / ' + fmtBytesKB(mem.swap_total_kb || 0)) +
+      kv(<%=luci.jsonc.stringify(translate([[bnetd version/running time]]))%>, pvgnEsc(st.version || '-') + ' / ' + pvgnEsc(st.uptime || '-'));
+    var meta = <%=luci.jsonc.stringify(translate([[Host ]]))%> + pvgnEsc(j.hostname || '-') + <%=luci.jsonc.stringify(translate([[　monitor ]]))%> + pvgnEsc(j.bind || '-') +
+      <%=luci.jsonc.stringify(translate([[　server.dat update time:]]))%> + (st.exists ? (Number(st.age) + <%=luci.jsonc.stringify(translate([[ seconds ago]]))%>) : <%=luci.jsonc.stringify(translate([[Not generated]]))%>) +
+      <%=luci.jsonc.stringify(translate([[　refreshed on ]]))%> + new Date().toLocaleTimeString();
+    document.getElementById('st-meta').innerHTML = meta;
+    if (st.age !== null && st.age !== undefined && Number(st.age) > 20) {
+      pvgnMsg(<%=luci.jsonc.stringify(translate([[server.dat has ]]))%> + Math.floor(st.age) + <%=luci.jsonc.stringify(translate([[ seconds old; online player/room numbers may lag.]]))%>, true);
+    } else {
+      pvgnMsg('');
+    }
+    var ph = '';
+    (j.ports || []).forEach(function(p) {
+      ph += '<tr class="tr">' +
+        '<td class="td">' + pvgnEsc(p.port) + '</td>' +
+        '<td class="td">' + pvgnEsc(p.role) + '</td>' +
+        '<td class="td">' + (p.listening ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> is monitoring </span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad"> is not listening </span>]]))%>) + '</td>' +
+        '<td class="td">' + pvgnEsc(p.established) + '</td>' +
+        '<td class="td">' + pvgnEsc(p.other) + '</td></tr>';
+    });
+    document.getElementById('st-ports').innerHTML = ph || <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="5">No port data</td></tr>]]))%>;
+    var nd = j.d2gs_native || {};
+    var d2gs = '';
+    if (nd.enabled) {
+      d2gs += (nd.running ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok">Native D2GS is running</span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad">Native D2GS is not running</span>]]))%>);
+      d2gs += <%=luci.jsonc.stringify(translate([[　port ]]))%> + pvgnEsc(nd.port) + <%=luci.jsonc.stringify(translate([[　max games ]]))%> + pvgnEsc(nd.max_games);
+      if (nd.pids && nd.pids.length) d2gs += <%=luci.jsonc.stringify(translate([[　PID ]]))%> + pvgnEsc(nd.pids.join(', '));
+      if (nd.running) d2gs += <%=luci.jsonc.stringify(translate([[　memory ]]))%> + fmtBytesKB(j.d2gs_native_rss_kb || 0);
+      d2gs += <%=luci.jsonc.stringify(translate([[　MPQ: ]]))%> + pvgnEsc(nd.mpq_dir) + (nd.mpq_ok ? <%=luci.jsonc.stringify(translate([[ (ready)]]))%> : <%=luci.jsonc.stringify(translate([[ (missing files)]]))%>);
+    } else {
+      d2gs += <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill off">Native D2GS disabled</span>]]))%>;
+    }
+    d2gs += '<br>' + <%=luci.jsonc.stringify(translate([[gameservlist: ]]))%> + pvgnEsc(j.d2gs_list || '-');
+    if (j.d2gs_games_current !== null && j.d2gs_games_current !== undefined) {
+      d2gs += <%=luci.jsonc.stringify(translate([[　D2GS current room:]]))%> + pvgnEsc(j.d2gs_games_current) + <%=luci.jsonc.stringify(translate([[ / upper limit ]]))%> + pvgnEsc(j.d2gs_games_max);
+    }
+    d2gs += (j.d2gs_active ? <%=luci.jsonc.stringify(translate([[<br> recently activated:]]))%> + pvgnEsc(j.d2gs_active) : <%=luci.jsonc.stringify(translate([[<br> Recently activated: No record found in d2cs.log]]))%>);
+    document.getElementById('st-d2gs').innerHTML = d2gs;
+    var prh = '';
+    (j.procs || []).forEach(function(p) {
+      prh += '<tr class="tr">' +
+        '<td class="td">' + pvgnEsc(p.name) + '</td>' +
+        '<td class="td">' + pvgnEsc(p.pid) + '</td>' +
+        '<td class="td">' + fmtBytesKB(p.rss_kb) + ' (' + pvgnEsc(p.rss_mb) + ' MB)</td>' +
+        '<td class="td">' + pvgnEsc(p.threads) + '</td></tr>';
+    });
+    document.getElementById('st-procs').innerHTML = prh || <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="4">There is no running PvPGN process</td></tr>]]))%>;
+    var users = st.users || [];
+    document.getElementById('st-users-count').textContent = users.length;
+    var uh = '';
+    users.forEach(function(u) {
+      uh += '<tr class="tr"><td class="td">' + pvgnEsc(u.clienttag) + '</td><td class="td">' + pvgnEsc(u.username) +
+        '</td><td class="td">' + pvgnEsc(u.version) + '</td><td class="td">' + pvgnEsc(u.country) +
+        '</td><td class="td">' + pvgnEsc(u.gameid || '-') + '</td></tr>';
+    });
+    document.getElementById('st-users').innerHTML = uh || <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="5">There are currently no online players</td></tr>]]))%>;
+    var games = st.games || [];
+    document.getElementById('st-games-count').textContent = games.length;
+    var gh = '';
+    games.forEach(function(g) {
+      gh += '<tr class="tr"><td class="td">' + pvgnEsc(g.clienttag) + '</td><td class="td">' + pvgnEsc(g.id) +
+        '</td><td class="td">' + pvgnEsc(g.name) + '</td></tr>';
+    });
+    document.getElementById('st-games').innerHTML = gh || <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="3">There are currently no game rooms</td></tr>]]))%>;
+    var chs = st.channels || [];
+    document.getElementById('st-channels-count').textContent = chs.length;
+    document.getElementById('st-channels').innerHTML = chs.length
+      ? chs.map(function(c) { return '<span class="pvgn-pill">' + pvgnEsc(c) + '</span>'; }).join(' ')
+      : <%=luci.jsonc.stringify(translate([[No channels]]))%>;
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+function toggleAuto() {
+  if (document.getElementById('st-auto').checked) {
+    if (!ST_TIMER) ST_TIMER = setInterval(loadStatus, 3000);
+  } else if (ST_TIMER) {
+    clearInterval(ST_TIMER); ST_TIMER = null;
+  }
+}
+document.addEventListener('DOMContentLoaded', function() {
+  loadStatus();
+  if (document.getElementById('st-auto').checked) ST_TIMER = setInterval(loadStatus, 3000);
+});
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

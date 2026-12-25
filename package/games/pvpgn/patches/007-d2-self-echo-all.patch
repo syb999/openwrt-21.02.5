@@ -1,0 +1,20 @@
+--- a/src/bnetd/handle_bnet.cpp	2026-12-24 22:13:56.833564297 +0800
++++ b/src/bnetd/handle_bnet.cpp	2026-12-24 22:14:05.281559379 +0800
+@@ -3770,12 +3770,11 @@
+ 					channel_message_send(channel, message_type_talk, c, msgtext);
+ 					/* D2 draws its own local echo from the narrow input
+ 					 * buffer (GBK on Chinese locales), which shows as ???? .
+-					 * Send the normalized text back to the speaker as a
+-					 * server chat event so they see readable Chinese too. */
+-					bool nonascii = false;
+-					for (char const * p = msgtext; *p; ++p)
+-						if ((unsigned char)*p >= 0x80) { nonascii = true; break; }
+-					if (nonascii && d2_chat_is_client(c))
++					 * The client patch suppresses that local echo, so echo
++					 * every D2 channel line back as a server chat event
++					 * (delivered as info+prefix) to give exactly one
++					 * readable line for the speaker too. */
++					if (d2_chat_is_client(c))
+ 						message_send_text(c, message_type_talk, c, msgtext);
+ 				}
+ 				/* else discard */

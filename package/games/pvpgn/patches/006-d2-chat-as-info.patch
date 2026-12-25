@@ -1,0 +1,48 @@
+--- a/src/bnetd/message.cpp	2026-12-24 22:09:37.254223037 +0800
++++ b/src/bnetd/message.cpp	2026-12-24 22:09:37.298222826 +0800
+@@ -1266,20 +1266,38 @@
+ 				text = temp.c_str();
+ 			}
+ 
+-			/* Diablo II 1.14d's chat events (talk/whisper/emote/broadcast)
+-			 * are decoded by the client as the Windows ANSI code page,
+-			 * unlike server info lines which are UTF-8.  Convert only
+-			 * chat event text to the configured destination code page. */
++			/* Diablo II 1.14d renders chat-event text (talk/whisper/emote)
++			 * with a hard-coded cp1252 widening, so no server-side byte
++			 * encoding can make Chinese show there.  Server info events
++			 * (0x12) are rendered as UTF-8, which is what system MOTD lines
++			 * already use successfully.  For D2 destinations, turn chat
++			 * events into an info event with an explicit "<name> " prefix
++			 * so Chinese arrives through the UTF-8 path. */
+ 			std::string d2converted;
+ 			bool d2_chat_event =
+ 				(type == message_type_talk || type == message_type_whisper ||
+ 				 type == message_type_emote || type == message_type_broadcast ||
+ 				 type == message_type_gameopt_talk || type == message_type_gameopt_whisper);
+ 			if (text && dst && d2_chat_is_client(dst) && d2_chat_event) {
+-				d2converted = d2_chat_to_client(text, dst);
+-				if (d2converted.empty())
+-					d2converted = " ";
++				std::string composed;
++				if (me) {
++					char const * tname = conn_get_chatcharname(me, dst);
++					if (type == message_type_emote)
++						composed = std::string("* ") + (tname ? tname : "") + " " + text;
++					else if (type == message_type_whisper || type == message_type_gameopt_whisper)
++						composed = std::string(tname ? tname : "") + " whispers: " + text;
++					else if (type == message_type_broadcast)
++						composed = std::string("[") + (tname ? tname : "") + "] " + text;
++					else
++						composed = std::string("<") + (tname ? tname : "") + "> " + text;
++					if (tname)
++						conn_unget_chatcharname(me, tname);
++				} else {
++					composed = text;
++				}
++				d2converted = composed;
+ 				text = d2converted.c_str();
++				type = message_type_info;
+ 			}
+ 
+ 			packet_set_size(packet, sizeof(t_server_message));

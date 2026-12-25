@@ -1,0 +1,192 @@
+<%+header%>
+
+<style>
+.pvgn-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 12px; }
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:6px 0 4px; }
+.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:150px; }
+.pvgn-field input, .pvgn-field select { width:100%; box-sizing:border-box; }
+.pvgn-field input[type=checkbox] { width:auto; }
+.pvgn-check { display:inline-flex; align-items:center; gap:4px; margin-right:12px; font-size:13px; }
+.pvgn-note { opacity:.75; font-size:12px; margin:6px 0; line-height:1.55; }
+.pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; }
+.pvgn-pill.ok { color:#2e8b57; }
+.pvgn-pill.bad { color:#c0392b; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[PvPGN account management]])%></h2>
+<div class="pvgn-toolbar">
+  <span id="pv-status"><%=translate([[Reading status...]])%></span>
+  <button type="button" class="cbi-button cbi-button-apply" onclick="service('start')"><%=translate([[Start]])%></button>
+  <button type="button" class="cbi-button cbi-button-reset" onclick="service('stop')"><%=translate([[Stop]])%></button>
+  <button type="button" class="cbi-button cbi-button-action" onclick="service('restart')"><%=translate([[Restart]])%></button>
+</div>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Create account]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[Account name (2-15 chars)]])%>
+      <input type="text" class="cbi-input-text" id="new-user" maxlength="15" placeholder="player01">
+    </label>
+    <label class="pvgn-field"><%=translate([[Password (max 12 chars for client)]])%>
+      <input type="password" class="cbi-input-password" id="new-pass" maxlength="12" placeholder="<%=translate([[Up to 12 chars]])%>">
+    </label>
+    <label class="pvgn-field"><%=translate([[Email (optional)]])%>
+      <input type="text" class="cbi-input-text" id="new-email" placeholder="">
+    </label>
+    <label class="pvgn-check"><input type="checkbox" id="new-admin"> <%=translate([[Admin]])%></label>
+    <button type="button" class="cbi-button cbi-button-add" onclick="createAccount()"><%=translate([[Create account]])%></button>
+  </div>
+  <div class="pvgn-note"><%=translate([[The account file is saved in /opt/pvpgn/users. After modifying the account, bnetd will automatically restart to make it effective.]])%></div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Account list]])%></legend>
+  <table class="table cbi-section-table" id="pv-accounts">
+    <thead><tr class="tr"><th class="th"><%=translate([[Account]])%></th><th class="th">UID</th><th class="th"><%=translate([[Role]])%></th><th class="th"><%=translate([[Status]])%></th><th class="th"><%=translate([[Character]])%></th><th class="th"><%=translate([[Created]])%></th><th class="th"><%=translate([[Last login]])%></th><th class="th"><%=translate([[Actions]])%></th></tr></thead>
+    <tbody><tr class="tr"><td class="td" colspan="8"><%=translate([[Loading...]])%></td></tr></tbody>
+  </table>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnApi(action, params) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  if (params) {
+    for (var k in params) {
+      if (params[k] !== undefined && params[k] !== null) body.append(k, params[k]);
+    }
+  }
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+function pvgnFmtTime(t) {
+  t = parseInt(t || 0, 10);
+  if (!t) return '-';
+  var d = new Date(t * 1000);
+  function p(n) { return n < 10 ? '0' + n : '' + n; }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function loadStatus() {
+  pvgnApi('status').then(function(j) {
+    if (!j || !j.ok) return;
+    var run = (j.bnetd_pids || []).length > 0;
+    var d2 = (j.d2cs_pids || []).length > 0;
+    document.getElementById('pv-status').innerHTML =
+      (run ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok">bnetd is running </span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad">bnetd is not running </span>]]))%>) +
+      ' ' + (d2 ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok">d2cs/d2dbs is running</span>]]))%> : '') +
+      <%=luci.jsonc.stringify(translate([[ &nbsp; port ]]))%> + j.port + ' / w3 ' + j.w3route_port +
+      <%=luci.jsonc.stringify(translate([[ &nbsp; account ]]))%> + j.accounts + <%=luci.jsonc.stringify(translate([[, characters ]]))%> + j.characters +
+      ' &nbsp; Realm IP: ' + pvgnEsc(j.realm_ip);
+  });
+}
+function service(action) {
+  pvgnApi('service', { action: action }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Operation failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Service action done: ]]))%> + action);
+    setTimeout(function(){ loadStatus(); loadAccounts(); }, 1200);
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+function loadAccounts() {
+  var tb = document.querySelector('#pv-accounts tbody');
+  pvgnApi('accounts').then(function(j) {
+    if (!j || !j.ok) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="8"> read failed</td></tr>]]))%>; return; }
+    if (!j.accounts.length) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="8"> doesn’t have an account yet, please create one above. </td></tr>]]))%>; loadStatus(); return; }
+    var h = '';
+    j.accounts.forEach(function(a) {
+      h += '<tr class="tr">' +
+        '<td class="td"><b>' + pvgnEsc(a.username) + '</b></td>' +
+        '<td class="td">' + pvgnEsc(a.uid) + '</td>' +
+        '<td class="td">' + (a.admin ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill">Admin</span>]]))%> : <%=luci.jsonc.stringify(translate([[Normal]]))%>) + '</td>' +
+        '<td class="td">' + (a.locked ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad"> has locked </span>]]))%> : <%=luci.jsonc.stringify(translate([[Normal]]))%>) + '</td>' +
+        '<td class="td">' + pvgnEsc(a.characters) + '</td>' +
+        '<td class="td">' + pvgnFmtTime(a.ctime) + '</td>' +
+        '<td class="td">' + pvgnFmtTime(a.lastlogin) + '</td>' +
+        '<td class="td">' +
+          '<button class="cbi-button cbi-button-action" onclick="setPass(\'' + pvgnEsc(a.username) + <%=luci.jsonc.stringify(translate([[')">Change password</button> ]]))%> +
+          '<button class="cbi-button cbi-button-action" onclick="setAdmin(\'' + pvgnEsc(a.username) + '\',' + (a.admin ? '0' : '1') + ')">' + (a.admin ? <%=luci.jsonc.stringify(translate([[Revoke admin]]))%> : <%=luci.jsonc.stringify(translate([[Make admin]]))%>) + '</button> ' +
+          '<button class="cbi-button cbi-button-action" onclick="setLock(\'' + pvgnEsc(a.username) + '\',' + (a.locked ? '0' : '1') + ')">' + (a.locked ? <%=luci.jsonc.stringify(translate([[Unlock]]))%> : <%=luci.jsonc.stringify(translate([[Lock]]))%>) + '</button> ' +
+          '<button class="cbi-button cbi-button-remove" onclick="delAccount(\'' + pvgnEsc(a.username) + <%=luci.jsonc.stringify(translate([[')">Delete </button>]]))%> +
+        '</td></tr>';
+    });
+    tb.innerHTML = h;
+    loadStatus();
+  }).catch(function(e) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="8"> read failed: ]]))%> + pvgnEsc(e.message) + '</td></tr>'; });
+}
+function createAccount() {
+  var u = document.getElementById('new-user').value.trim();
+  var p = document.getElementById('new-pass').value;
+  var e = document.getElementById('new-email').value.trim();
+  var a = document.getElementById('new-admin').checked ? '1' : '0';
+  if (!u || !p) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please fill in your account name and password]]))%>, true); return; }
+  pvgnApi('account-create', { username: u, password: p, email: e, admin: a }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Create failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Account created ]]))%> + j.username + ' (UID ' + j.uid + ')');
+    document.getElementById('new-user').value = '';
+    document.getElementById('new-pass').value = '';
+    document.getElementById('new-email').value = '';
+    document.getElementById('new-admin').checked = false;
+    loadAccounts();
+  }).catch(function(err) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + err.message, true); });
+}
+function setPass(u) {
+  var p = prompt(<%=luci.jsonc.stringify(translate([[for account ]]))%> + u + <%=luci.jsonc.stringify(translate([[ Set new password:]]))%>);
+  if (p === null) return;
+  pvgnApi('account-setpass', { username: u, password: p }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Update failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Modified ]]))%> + u + <%=luci.jsonc.stringify(translate([[ password]]))%>);
+  });
+}
+function setAdmin(u, v) {
+  var on = String(v) === '1';
+  pvgnApi('account-setadmin', { username: u, admin: on ? '1' : '0' }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Update failed]]))%>, true); return; }
+    pvgnMsg(u + (on ? <%=luci.jsonc.stringify(translate([[ Already set as administrator]]))%> : <%=luci.jsonc.stringify(translate([[ Admin canceled]]))%>));
+    loadAccounts();
+  });
+}
+function setLock(u, v) {
+  var on = String(v) === '1';
+  var reason = '';
+  if (on) {
+    var r = prompt(<%=luci.jsonc.stringify(translate([[Lock reason:]]))%>, 'locked by admin');
+    if (r === null) return;
+    reason = (r || '').trim() || 'locked by admin';
+  }
+  pvgnApi('account-setlock', { username: u, lock: on ? '1' : '0', reason: reason }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Update failed]]))%>, true); return; }
+    pvgnMsg(u + (on ? <%=luci.jsonc.stringify(translate([[ locked]]))%> : <%=luci.jsonc.stringify(translate([[ Unlocked]]))%>));
+    loadAccounts();
+  });
+}
+function delAccount(u) {
+  if (!confirm(<%=luci.jsonc.stringify(translate([[Delete account ]]))%> + u + <%=luci.jsonc.stringify(translate([[ and its character saves? This cannot be undone.]]))%>)) return;
+  pvgnApi('account-delete', { username: u }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Delete failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Account deleted ]]))%> + u);
+    loadAccounts();
+  });
+}
+document.addEventListener('DOMContentLoaded', function() { loadStatus(); loadAccounts(); });
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

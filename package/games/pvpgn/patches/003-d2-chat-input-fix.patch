@@ -1,0 +1,119 @@
+--- a/src/bnetd/message.h	2026-12-24 21:44:47.999291292 +0800
++++ b/src/bnetd/message.h	2026-12-24 21:44:53.079371023 +0800
+@@ -142,6 +142,7 @@
+ 		/* the following are "shortcuts" to avoid calling message_create(), message_send(), message_destroy() */
+ 		extern int message_send_text(t_connection * dst, t_message_type type, t_connection * src, std::string text);
+ 		extern int message_send_text(t_connection * dst, t_message_type type, t_connection * src, char const * text);
++		extern std::string d2_chat_from_client(std::string const & input, t_connection const * src);
+ 		extern int message_send_formatted(t_connection * dst, char const * text);
+ 		extern int message_send_file(t_connection * dst, std::FILE * fd);
+ 		extern int messagebox_show(t_connection * dst, char const * text, char const * caption = "", int type = SERVER_MESSAGEBOX_OK);
+--- a/src/bnetd/message.cpp	2026-12-24 21:44:47.999291292 +0800
++++ b/src/bnetd/message.cpp	2026-12-24 21:44:53.079371023 +0800
+@@ -1175,6 +1175,77 @@
+ 			return out;
+ 		}
+ 
++		/* Diablo II 1.14d's chat input function reads the ANSI input buffer
++		 * as CP1252 and converts it to UTF-8 before sending.  On a Chinese
++		 * Windows/Wine locale the input buffer holds GBK bytes, so the wire
++		 * text is UTF-8 of CP1252-mapped bytes (GBK "ÄãºÃ" for "你好").
++		 * Reverse that wrapping for D2 clients so the real text reaches the
++		 * channel and other players see Chinese. */
++		std::string d2_chat_from_client(std::string const & input, t_connection const * src)
++		{
++			if (!src || !d2_chat_is_client(src) || input.empty())
++				return input;
++
++			static const struct { unsigned int cp; unsigned char b; } cp1252[] = {
++				{0x20AC,0x80},{0x201A,0x82},{0x0192,0x83},{0x201E,0x84},{0x2026,0x85},
++				{0x2020,0x86},{0x2021,0x87},{0x02C6,0x88},{0x2030,0x89},{0x0160,0x8A},
++				{0x2039,0x8B},{0x0152,0x8C},{0x017D,0x8E},{0x2018,0x91},{0x2019,0x92},
++				{0x201C,0x93},{0x201D,0x94},{0x2022,0x95},{0x2013,0x96},{0x2014,0x97},
++				{0x02DC,0x98},{0x2122,0x99},{0x0161,0x9A},{0x203A,0x9B},{0x0153,0x9C},
++				{0x017E,0x9E},{0x0178,0x9F}
++			};
++
++			std::string raw;
++			raw.reserve(input.size());
++			bool has_high = false;
++			std::size_t pos = 0;
++			while (pos < input.size()) {
++				unsigned int cp = 0;
++				if (!d2_utf8_next(input, pos, cp))
++					return input; /* not UTF-8: legacy ANSI client, pass through */
++				if (cp > 0xFF)
++					return input; /* already contains real multibyte UTF-8 */
++				unsigned char b = 0;
++				if (cp < 0x80) {
++					b = (unsigned char)cp;
++				} else if (cp >= 0xA0) {
++					b = (unsigned char)cp;
++				} else {
++					bool found = false;
++					for (std::size_t i = 0; i < sizeof(cp1252)/sizeof(cp1252[0]); ++i)
++						if (cp1252[i].cp == cp) { b = cp1252[i].b; found = true; break; }
++					if (!found)
++						return input;
++				}
++				if (b >= 0x80)
++					has_high = true;
++				raw.push_back((char)b);
++			}
++			if (!has_high)
++				return input;
++
++			iconv_t cd = iconv_open("UTF-8", "CP936");
++			if (cd == (iconv_t)-1)
++				return input;
++			std::string out;
++			out.reserve(raw.size() * 2);
++			char * inptr = &raw[0];
++			std::size_t inleft = raw.size();
++			while (inleft > 0) {
++				char outbuf[32];
++				char * outptr = outbuf;
++				std::size_t outleft = sizeof(outbuf);
++				std::size_t rc = iconv(cd, &inptr, &inleft, &outptr, &outleft);
++				out.append(outbuf, (std::size_t)(outptr - outbuf));
++				if (rc == (std::size_t)-1) {
++					iconv_close(cd);
++					return input; /* not valid GBK: leave untouched */
++				}
++			}
++			iconv_close(cd);
++			return out.empty() ? input : out;
++		}
++
+ 		static int message_bnet_format(t_packet * packet, t_message_type type, t_connection * me, t_connection * dst, char const * text, unsigned int dstflags)
+ 		{
+ 			if (!packet)
+--- a/src/bnetd/handle_bnet.cpp	2026-12-24 21:44:47.999291292 +0800
++++ b/src/bnetd/handle_bnet.cpp	2026-12-24 21:44:53.079371023 +0800
+@@ -3753,16 +3753,21 @@
+ 
+ 				conn_set_idletime(c);
+ 
++				/* Undo D2 1.14d's cp1252->UTF-8 wrapping on chat input
++				 * before commands/channel see it. */
++				std::string normtext = d2_chat_from_client(std::string(text), c);
++				char const * msgtext = normtext.c_str();
++
+ 				if ((channel = conn_get_channel(c)))
+-					channel_message_log(channel, c, 1, text);
++					channel_message_log(channel, c, 1, msgtext);
+ 				/* we don't log game commands currently */
+ 
+ 
+ 
+-				if (text[0] == '/')
+-					handle_command(c, text);
+-				else if (channel && !conn_quota_exceeded(c, text))
+-					channel_message_send(channel, message_type_talk, c, text);
++				if (msgtext[0] == '/')
++					handle_command(c, msgtext);
++				else if (channel && !conn_quota_exceeded(c, msgtext))
++					channel_message_send(channel, message_type_talk, c, msgtext);
+ 				/* else discard */
+ 			}
+ 

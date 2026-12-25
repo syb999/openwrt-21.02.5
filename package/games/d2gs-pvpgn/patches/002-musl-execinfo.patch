@@ -1,0 +1,32 @@
+--- a/Source/StormMac/Win32Posix/Shell.cpp
++++ b/Source/StormMac/Win32Posix/Shell.cpp
+@@ -10,7 +10,9 @@
+ #include <ctype.h>
+ #include <dlfcn.h>
+ #include <errno.h>
++#if defined(__GLIBC__) || defined(__APPLE__)
+ #include <execinfo.h>
++#endif
+ #include <signal.h>
+ #include <spawn.h>
+ #include <stdio.h>
+@@ -327,6 +329,7 @@
+ }
+ 
+ void POSIX_WriteBacktrace(POSIX_LINEPROC pfnLine, void* pContext, int nSkipFrames) {
++#if defined(__GLIBC__) || defined(__APPLE__)
+     void* aFrames[64];
+     int nFrames = backtrace(aFrames, (int)(sizeof(aFrames) / sizeof(aFrames[0])));
+     char** pszSymbols = backtrace_symbols(aFrames, nFrames);
+@@ -342,6 +345,11 @@
+         pfnLine(pContext, pszSymbols ? pszSymbols[i] : szFallback);
+     }
+     free(pszSymbols);
++#else
++    (void)pfnLine;
++    (void)pContext;
++    (void)nSkipFrames;
++#endif
+ }
+ 
+ // The halt report Fog's UnrecoverableInternalErrorHalt asks for before it hands over to

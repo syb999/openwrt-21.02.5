@@ -1,0 +1,23 @@
+--- a/src/bnetd/message.cpp	2026-12-24 22:01:11.623260734 +0800
++++ b/src/bnetd/message.cpp	2026-12-24 22:01:11.667261185 +0800
+@@ -1266,11 +1266,16 @@
+ 				text = temp.c_str();
+ 			}
+ 
+-			/* Diablo II 1.14d sends Battle.net chat as UTF-8, but its client
+-			 * interprets received chat bytes as the Windows ANSI code page.
+-			 * Convert to the code page configured for the destination client. */
++			/* Diablo II 1.14d's chat events (talk/whisper/emote/broadcast)
++			 * are decoded by the client as the Windows ANSI code page,
++			 * unlike server info lines which are UTF-8.  Convert only
++			 * chat event text to the configured destination code page. */
+ 			std::string d2converted;
+-			if (text && dst && d2_chat_is_client(dst)) {
++			bool d2_chat_event =
++				(type == message_type_talk || type == message_type_whisper ||
++				 type == message_type_emote || type == message_type_broadcast ||
++				 type == message_type_gameopt_talk || type == message_type_gameopt_whisper);
++			if (text && dst && d2_chat_is_client(dst) && d2_chat_event) {
+ 				d2converted = d2_chat_to_client(text, dst);
+ 				if (d2converted.empty())
+ 					d2converted = " ";

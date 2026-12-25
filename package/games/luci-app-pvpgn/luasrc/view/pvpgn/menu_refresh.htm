@@ -1,0 +1,28 @@
+<script type="text/javascript">
+(function() {
+  function pvgnCheckMenu() {
+    try {
+      var links = document.querySelectorAll('#tabmenu a, .nav a');
+      var hasLogs = false, hasScripts = false, hasStatus = false, hasContent = false, hasPatch = false;
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute('href') || '';
+        if (href.indexOf('/pvpgn/logs') >= 0) hasLogs = true;
+        if (href.indexOf('/pvpgn/scripts') >= 0) hasScripts = true;
+        if (href.indexOf('/pvpgn/serverstatus') >= 0) hasStatus = true;
+        if (href.indexOf('/pvpgn/content') >= 0) hasContent = true;
+        if (href.indexOf('/pvpgn/d2patch') >= 0) hasPatch = true;
+      }
+      if (!hasLogs || !hasScripts || !hasStatus || !hasContent || !hasPatch) {
+        if (!sessionStorage.getItem('pvgnMenuFixed')) {
+          sessionStorage.setItem('pvgnMenuFixed', '1');
+          sessionStorage.removeItem('luci-session-store');
+          location.reload();
+        }
+      } else {
+        sessionStorage.removeItem('pvgnMenuFixed');
+      }
+    } catch (e) {}
+  }
+  setTimeout(pvgnCheckMenu, 700);
+})();
+</script>

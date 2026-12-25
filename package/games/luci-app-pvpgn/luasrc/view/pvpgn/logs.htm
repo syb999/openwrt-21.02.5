@@ -1,0 +1,120 @@
+<%+header%>
+
+<style>
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:6px 0; }
+.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:160px; }
+.pvgn-field select { width:100%; box-sizing:border-box; }
+.pvgn-check { display:inline-flex; align-items:center; gap:4px; margin-right:8px; font-size:13px; }
+.pvgn-note { opacity:.75; font-size:12px; margin:6px 0; line-height:1.55; }
+.pvgn-log { margin-top:10px; padding:10px 12px; border-radius:4px; background:rgba(128,128,128,.10); color:inherit; border:1px solid rgba(128,128,128,.35); font-family:monospace; font-size:12px; line-height:1.45; white-space:pre-wrap; word-break:break-all; max-height:68vh; overflow:auto; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[PvPGN Log View]])%></h2>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Service log]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[log file]])%>
+      <select class="cbi-input-select" id="log-file" onchange="loadLog()">
+        <option value="all"><%=translate([[All logs]])%></option>
+        <option value="bnetd"><%=translate([[bnetd.log (main service)]])%></option>
+        <option value="d2cs"><%=translate([[d2cs.log (Diablo II role service)]])%></option>
+        <option value="d2dbs"><%=translate([[d2dbs.log (role database)]])%></option>
+        <option value="d2gs"><%=translate([[d2gs.log (native game server)]])%></option>
+      </select>
+    </label>
+    <label class="pvgn-field"><%=translate([[Display number of rows]])%>
+      <select class="cbi-input-select" id="log-lines" onchange="loadLog()">
+        <option value="100">100</option>
+        <option value="200" selected>200</option>
+        <option value="500">500</option>
+        <option value="1000">1000</option>
+      </select>
+    </label>
+    <label class="pvgn-check"><input type="checkbox" id="log-auto" onchange="toggleAuto()"> <%=translate([[Auto-refresh every 3s]])%></label>
+    <button type="button" class="cbi-button cbi-button-reload" onclick="loadLog()"><%=translate([[Refresh]])%></button>
+    <button type="button" class="cbi-button cbi-button-remove" onclick="clearLog()"><%=translate([[Clear log]])%></button>
+  </div>
+  <div id="log-meta" class="pvgn-note"><%=translate([[Loading...]])%></div>
+  <pre id="log-box" class="pvgn-log"><%=translate([[Loading...]])%></pre>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+var LOG_TIMER = null;
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnApi(action, params) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  if (params) for (var k in params) {
+    if (params[k] !== undefined && params[k] !== null) body.append(k, params[k]);
+  }
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+function loadLog(silent) {
+  var file = document.getElementById('log-file').value;
+  var lines = document.getElementById('log-lines').value;
+  var box = document.getElementById('log-box');
+  var meta = document.getElementById('log-meta');
+  if (!silent) { meta.textContent = <%=luci.jsonc.stringify(translate([[Loading...]]))%>; }
+  pvgnApi('logs', { file: file, lines: lines }).then(function(j) {
+    if (!j || !j.ok) {
+      if (!silent) { meta.textContent = <%=luci.jsonc.stringify(translate([[Read failed]]))%>; pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Log reading failed]]))%>, true); }
+      return;
+    }
+    if (!silent) pvgnMsg('');
+    box.textContent = j.text;
+    var parts = [];
+    var logs = j.logs || {};
+    Object.keys(logs).forEach(function(k) {
+      var m = logs[k];
+      parts.push(k + ': ' + (m.exists ? (m.size + <%=luci.jsonc.stringify(translate([[ byte]]))%>) : <%=luci.jsonc.stringify(translate([[Missing]]))%>));
+    });
+    var now = new Date();
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    meta.textContent = parts.join(' | ') + <%=luci.jsonc.stringify(translate([[　——Updated on ]]))%> +
+      p(now.getHours()) + ':' + p(now.getMinutes()) + ':' + p(now.getSeconds());
+  }).catch(function(e) {
+    if (!silent) { meta.textContent = <%=luci.jsonc.stringify(translate([[Read failed]]))%>; pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); }
+  });
+}
+function toggleAuto() {
+  if (document.getElementById('log-auto').checked) {
+    if (!LOG_TIMER) LOG_TIMER = setInterval(function() { loadLog(true); }, 3000);
+  } else if (LOG_TIMER) {
+    clearInterval(LOG_TIMER); LOG_TIMER = null;
+  }
+}
+function clearLog() {
+  var file = document.getElementById('log-file').value;
+  var label = document.getElementById('log-file').options[document.getElementById('log-file').selectedIndex].text;
+  if (!confirm(<%=luci.jsonc.stringify(translate([[Clear ]]))%> + label + ' ?')) return;
+  pvgnApi('logs-clear', { file: file }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Clear failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Cleared ]]))%> + label);
+    loadLog();
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+document.addEventListener('DOMContentLoaded', function() { loadLog(); });
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

@@ -1,0 +1,455 @@
+diff -ruN a/ b/
+--- a/CMakeLists.txt	2026-12-24 23:08:34.102003777 +0800
++++ b/CMakeLists.txt	2026-12-24 23:09:05.997785705 +0800
+@@ -1,7 +1,7 @@
+ cmake_minimum_required(VERSION 3.10)
+ project(avi2smk)
+ 
+-set(CMAKE_CXX_STANDARD 23)
++set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_STANDARD_REQUIRED True)
+ 
+ file(GLOB LIB_SOURCES lib/**/*.cpp)
+diff -ruN a/ b/
+--- a/lib/avi/decoder.cpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/avi/decoder.cpp	2026-12-24 23:09:26.685646640 +0800
+@@ -1,8 +1,7 @@
+ #include "decoder.hpp"
+ 
+-#include <bit>
+-#include <format>
+ #include <string_view>
++#include <array>
+ #include <stdexcept>
+ 
+ namespace avi {
+@@ -10,9 +9,6 @@
+     T read(std::istream &file) {
+         T value;
+         file.read(reinterpret_cast<char*>(&value), sizeof(T));
+-        if constexpr (std::endian::native != std::endian::little) {
+-            value = std::byteswap(value);
+-        }
+         return value;
+     }
+ 
+@@ -20,7 +16,7 @@
+         std::array<char, 4> buffer;
+         file.read(buffer.data(), buffer.size());
+         if (std::string_view(buffer.data(), buffer.size()) != signature) {
+-            throw std::runtime_error(std::format("Invalid signature: {} (expected {})", buffer, signature));
++            throw std::runtime_error(std::string("Invalid signature: ") + std::string(buffer.data(), 4) + " (expected " + signature + ")");
+         }
+     }
+ 
+@@ -35,7 +31,7 @@
+             } else if (std::string_view(buffer.data(), buffer.size()) == "vprp") {
+                 file.seekg(read<uint32_t>(file), std::ios::cur);
+             } else {
+-                throw std::runtime_error(std::format("Invalid signature: {} (expected LIST, vprp or JUNK)", buffer));
++                throw std::runtime_error(std::string("Invalid signature: ") + std::string(buffer.data(), 4) + " (expected LIST, vprp or JUNK)");
+             }
+         }
+     }
+@@ -63,18 +59,18 @@
+         _file.seekg(4, std::ios::cur);
+         check_signature(_file, "vids");
+         if (read<uint32_t>(_file) != 0) {
+-            throw std::runtime_error(std::format("Invalid vids type: {}", read<uint32_t>(_file)));
++            throw std::runtime_error(std::string("Invalid vids type: ") + std::to_string(read<uint32_t>(_file)));
+         }
+         _file.seekg(48, std::ios::cur);
+         check_signature(_file, "strf");
+         _file.seekg(18, std::ios::cur);
+         const auto bit_per_pixel = read<uint16_t>(_file);
+         if (bit_per_pixel != 24) {
+-            throw std::runtime_error(std::format("Invalid bit per pixel: {}", bit_per_pixel));
++            throw std::runtime_error(std::string("Invalid bit per pixel: ") + std::to_string(bit_per_pixel));
+         }
+         const auto compression_type = read<uint32_t>(_file);
+         if (compression_type != 0) {
+-            throw std::runtime_error(std::format("Invalid compression type: {}", compression_type)  );
++            throw std::runtime_error(std::string("Invalid compression type: ") + std::to_string(compression_type));
+         }
+         _file.seekg(20, std::ios::cur);
+         skip_junk(_file);
+@@ -86,7 +82,7 @@
+         check_signature(_file, "movi");
+ 
+         if (_width % 4 != 0) {
+-            throw std::runtime_error(std::format("Width {} is not divisible by 4", _width));
++            throw std::runtime_error(std::string("Width ") + std::to_string(_width) + " is not divisible by 4");
+         }
+ 
+         _frame.resize(_width * _height * 3);
+@@ -96,7 +92,7 @@
+         check_signature(_file, "00dc");
+         const auto frame_size = read<uint32_t>(_file);
+         if (frame_size != _frame.size()) {
+-            throw std::runtime_error(std::format("Invalid frame size: {} (expected {})", frame_size, _frame.size()));
++            throw std::runtime_error(std::string("Invalid frame size: ") + std::to_string(frame_size) + " (expected " + std::to_string(_frame.size()) + ")");
+         }
+         _file.read(reinterpret_cast<char*>(_frame.data()), _frame.size());
+         return _frame;
+diff -ruN a/ b/
+--- a/lib/avi/decoder.hpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/avi/decoder.hpp	2026-12-24 23:09:05.997785705 +0800
+@@ -3,7 +3,7 @@
+ #include <cstdint>
+ #include <cstddef>
+ #include <istream>
+-#include <span>
++#include "compat.hpp"
+ #include <vector>
+ 
+ namespace avi {
+diff -ruN a/ b/
+--- a/lib/avi/encoder.cpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/avi/encoder.cpp	2026-12-24 23:09:12.885739201 +0800
+@@ -1,12 +1,8 @@
+ #include "encoder.hpp"
+ 
+-#include <bit>
+ 
+ template<typename T>
+ void write(std::ostream &file, T value) {
+-    if constexpr (std::endian::native != std::endian::little) {
+-        value = std::byteswap(value);
+-    }
+     file.write(reinterpret_cast<const char*>(&value), sizeof(T));
+ }
+ 
+diff -ruN a/ b/
+--- a/lib/avi/encoder.hpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/avi/encoder.hpp	2026-12-24 23:09:05.997785705 +0800
+@@ -2,7 +2,7 @@
+ 
+ #include <cstdint>
+ #include <ostream>
+-#include <span>
++#include "compat.hpp"
+ #include <vector>
+ 
+ namespace avi {
+diff -ruN a/ b/
+--- a/lib/compat.hpp	1970-01-01 08:00:00.000000000 +0800
++++ b/lib/compat.hpp	2026-12-24 23:09:05.997785705 +0800
+@@ -0,0 +1,22 @@
++#pragma once
++#include <cstddef>
++#include <vector>
++#include <type_traits>
++namespace std {
++template<class T>
++class span {
++    T* p_;
++    size_t n_;
++public:
++    span() : p_(nullptr), n_(0) {}
++    span(T* p, size_t n) : p_(p), n_(n) {}
++    span(std::vector<T>& v) : p_(v.data()), n_(v.size()) {}
++    constexpr span(const span&) = default;
++    span& operator=(const span&) = default;
++    T* begin() const { return p_; }
++    T* end() const { return p_ + n_; }
++    T* data() const { return p_; }
++    size_t size() const { return n_; }
++    T& operator[](size_t i) const { return p_[i]; }
++};
++}
+diff -ruN a/ b/
+--- a/lib/smk/decoder.cpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/smk/decoder.cpp	2026-12-24 23:09:26.685646640 +0800
+@@ -1,9 +1,7 @@
+ #include "decoder.hpp"
+ 
+-#include <bit>
+ #include <cstring>
+ #include <algorithm>
+-#include <format>
+ #include <string_view>
+ #include <stdexcept>
+ 
+@@ -19,9 +17,6 @@
+     T read(std::istream &file) {
+         T value;
+         file.read(reinterpret_cast<char*>(&value), sizeof(T));
+-        if constexpr (std::endian::native != std::endian::little) {
+-            value = std::byteswap(value);
+-        }
+         return value;
+     }
+ 
+@@ -36,7 +31,7 @@
+         std::array<char, 4> signature;
+         file.read(signature.data(), signature.size());
+         if (std::string_view(signature.data(), signature.size()) != "SMK2") {
+-            throw std::runtime_error(std::format("Invalid SMK signature: {}", signature));
++            throw std::runtime_error(std::string("Invalid SMK signature: ") + std::string(signature.data(), signature.size()));
+         }
+ 
+         _width = read<uint32_t>(_file);
+@@ -53,7 +48,7 @@
+ 
+         auto flags = read<uint32_t>(_file);
+         if (flags != 0) {
+-            throw std::runtime_error(std::format("Unsupported flags: {}", flags));
++            throw std::runtime_error(std::string("Unsupported flags: ") + std::to_string(flags));
+         }
+ 
+         _file.seekg(28, std::ios::cur);
+@@ -86,10 +81,10 @@
+             throw std::runtime_error("Width and height must be divisible by 4");
+         }
+ 
+-        std::ranges::fill(_palette, palette::value_type{0x00, 0x00, 0x00});
++        std::fill(_palette.begin(), _palette.end(), palette::value_type{0x00, 0x00, 0x00});
+         _current_frame = 0;
+         _frame_data.resize(_width * _height * 3);
+-        std::ranges::fill(_frame_data, 0);
++        std::fill(_frame_data.begin(), _frame_data.end(), 0);
+     }
+ 
+     std::span<uint8_t> decoder::decode_frame() {
+@@ -110,10 +105,10 @@
+             57,	58,	59,	128, 256, 512, 1024, 2048
+         };
+ 
+-        std::ranges::fill(_mmap.cache, 0);
+-        std::ranges::fill(_mclr.cache, 0);
+-        std::ranges::fill(_full.cache, 0);
+-        std::ranges::fill(_type.cache, 0);
++        std::fill(_mmap.cache.begin(), _mmap.cache.end(), 0);
++        std::fill(_mclr.cache.begin(), _mclr.cache.end(), 0);
++        std::fill(_full.cache.begin(), _full.cache.end(), 0);
++        std::fill(_type.cache.begin(), _type.cache.end(), 0);
+ 
+         _init_bitstream();
+ 
+@@ -193,7 +188,7 @@
+                     }
+ 
+                     default:
+-                        throw std::runtime_error(std::format("Invalid block type: {}", type));
++                        throw std::runtime_error(std::string("Invalid block type: ") + std::to_string(static_cast<unsigned>(static_cast<uint8_t>(type))));
+                 }
+ 
+                 col += 4;
+@@ -350,7 +345,7 @@
+ 
+     void decoder::_read_palette() {
+         palette old_palette;
+-        std::ranges::copy(_palette, old_palette.begin());
++        std::copy(_palette.begin(), _palette.end(), old_palette.begin());
+ 
+         constexpr uint8_t palmap[64] = {
+             0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18, 0x1C,
+@@ -372,7 +367,7 @@
+             } else if (block & 0x40) {
+                 const uint8_t c = (block & 0x3F) + 1;
+                 const uint8_t s = _file.get();
+-                n = std::ranges::copy_n(old_palette.begin() + s, c, n).out;
++                n = std::copy_n(old_palette.begin() + s, c, n);
+             } else {
+                 const uint8_t r = palmap[block & 0x3F];
+                 const uint8_t g = palmap[_file.get() & 0x3F];
+diff -ruN a/ b/
+--- a/lib/smk/decoder.hpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/smk/decoder.hpp	2026-12-24 23:09:05.997785705 +0800
+@@ -2,7 +2,7 @@
+ 
+ #include <cstdint>
+ #include <istream>
+-#include <span>
++#include "compat.hpp"
+ #include <string>
+ #include <array>
+ #include <vector>
+diff -ruN a/ b/
+--- a/lib/smk/encoder.cpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/smk/encoder.cpp	2026-12-24 23:09:12.885739201 +0800
+@@ -3,16 +3,11 @@
+ #include <algorithm>
+ #include <stdexcept>
+ #include <limits>
+-#include <format>
+-#include <bit>
+ #include <sstream>
+ #include <cassert>
+ 
+ template<typename T>
+ void write_le(std::ostream &file, T value) {
+-    if constexpr (std::endian::native != std::endian::little) {
+-        value = std::byteswap(value);
+-    }
+     file.write(reinterpret_cast<const char*>(&value), sizeof(T));
+ }
+ 
+@@ -144,7 +139,7 @@
+                             }
+ 
+                             const auto color = std::array{ frame[p], frame[p + 1], frame[p + 2] };
+-                            if (colors.size() < 3 && !std::ranges::contains(colors, color)) {
++                            if (colors.size() < 3 && std::find(colors.begin(), colors.end(), color) == colors.end()) {
+                                 colors.emplace_back(color);
+                             }
+                         }
+@@ -223,7 +218,7 @@
+             flush();
+ 
+             assert(current_chain.size() == 0);
+-            assert(std::ranges::fold_left(rle_blocks, 0, [](size_t acc, const auto &c) { return acc + c.size(); }) == blocks.size());
++            { size_t _tot = 0; for (const auto &c : rle_blocks) _tot += c.size(); assert(_tot == blocks.size()); }
+ 
+             constexpr std::array<size_t, 64> sizetable = {
+                 1,	2,	3,	4,	5,	6,	7,	8,
+@@ -287,12 +282,12 @@
+                 }
+             }
+ 
+-            assert(std::ranges::fold_left(chains, 0, [sizetable](size_t acc, const auto &c) { return acc + sizetable[c.length]; }) == blocks.size());
+-            assert(std::ranges::fold_left(chains, 0, [sizetable](size_t acc, const auto &c) { return acc + (c.blocks.empty() ? sizetable[c.length] : c.blocks.size()); }) == blocks.size());
++            { size_t _tot = 0; for (const auto &c : chains) _tot += sizetable[c.length]; assert(_tot == blocks.size()); }
++            { size_t _tot = 0; for (const auto &c : chains) _tot += (c.blocks.empty() ? sizetable[c.length] : c.blocks.size()); assert(_tot == blocks.size()); }
+ 
+             frame_chains.emplace_back(std::move(chains));
+ 
+-            std::ranges::copy(frame, last_frame.begin());
++            std::copy(frame.begin(), frame.end(), last_frame.begin());
+         }
+ 
+         const auto write_chains = [&](const std::vector<chain> &chains, huffman_tree<uint16_t> &type, huffman_tree<uint16_t> &mmap, huffman_tree<uint16_t> &mclr, huffman_tree<uint16_t> &full) {
+@@ -321,7 +316,7 @@
+                     }
+                     break;
+                 default:
+-                    throw std::runtime_error(std::format("Unsupported chain type: {}", static_cast<uint8_t>(chain.type)));
++                    throw std::runtime_error(std::string("Unsupported chain type: ") + std::to_string(static_cast<unsigned>(static_cast<uint8_t>(chain.type))));
+             }
+         }
+         };
+diff -ruN a/ b/
+--- a/lib/smk/encoder.hpp	2026-12-24 23:08:34.102003777 +0800
++++ b/lib/smk/encoder.hpp	2026-12-24 23:09:40.401555430 +0800
+@@ -2,7 +2,7 @@
+ 
+ #include <cstdint>
+ #include <ostream>
+-#include <span>
++#include "compat.hpp"
+ #include <vector>
+ #include <map>
+ #include <utility>
+@@ -10,11 +10,11 @@
+ #include <cstddef>
+ #include <cassert>
+ #include <iterator>
+-#include <ranges>
+ #include <memory>
+ #include <optional>
+ #include <array>
+ #include <climits>
++#include <limits>
+ #include <functional>
+ 
+ namespace smk {
+@@ -101,7 +101,7 @@
+                 if constexpr (is_huff16) {
+                     size_t n = 0;
+                     for (uint16_t symbol = 1; symbol != 0 && n < _escape_values.size(); ++symbol) {
+-                        if (!_symbol_freq.contains(symbol)) {
++                        if (_symbol_freq.find(symbol) == _symbol_freq.end()) {
+                             _escape_values[n++] = symbol;
+                         }
+                     }
+@@ -113,9 +113,9 @@
+ 
+                 std::vector<std::unique_ptr<node>> queue;
+                 queue.reserve(_symbol_freq.size());
+-                std::ranges::transform(_symbol_freq, std::back_inserter(queue), [](const auto &pair) {
+-                    return std::make_unique<node>(node{ nullptr, nullptr, pair.first, pair.second });
+-                });
++                for (const auto &pair : _symbol_freq) {
++                    queue.emplace_back(std::make_unique<node>(node{ nullptr, nullptr, pair.first, pair.second }));
++                }
+ 
+                 if constexpr (is_huff16) {
+                     for (size_t n = 0; n < _escape_values.size(); ++n) {
+@@ -124,7 +124,7 @@
+                 }
+ 
+                 while (queue.size() > 1) {
+-                    std::ranges::sort(queue, [](const auto &a, const auto &b) {
++                    std::sort(queue.begin(), queue.end(), [](const auto &a, const auto &b) {
+                         return a->freq > b->freq;
+                     });
+ 
+@@ -135,10 +135,10 @@
+ 
+                     const auto freq = left->freq + right->freq;
+                     queue.emplace_back(std::make_unique<node>(node{
+-                        .zero = std::move(left),
+-                        .one = std::move(right),
+-                        .symbol = {},
+-                        .freq = freq,
++                        std::move(left),
++                        std::move(right),
++                        std::nullopt,
++                        freq,
+                     }));
+                 }
+ 
+diff -ruN a/ b/
+--- a/src/avi2smk.cpp	2026-12-24 23:08:34.102003777 +0800
++++ b/src/avi2smk.cpp	2026-12-24 23:09:05.997785705 +0800
+@@ -1,13 +1,12 @@
+ #include <fstream>
+ #include <iostream>
+-#include <format>
+ 
+ #include "avi/decoder.hpp"
+ #include "smk/encoder.hpp"
+ 
+ int main(int argc, char **argv) {
+     if (argc != 2) {
+-        std::cerr << std::format("Usage: {} <input file>", argv[0]) << std::endl;
++        std::cerr << "Usage: " << argv[0] << " <input file>" << std::endl;
+         return 1;
+     }
+ 
+@@ -18,7 +17,7 @@
+     smk::encoder encoder(decoder.width(), decoder.height(), decoder.fps());
+ 
+     for (size_t n = 0; n < decoder.num_frames(); ++n) {
+-        std::cout << std::format("Frame {}... ", n + 1) << std::flush;
++        std::cout << "Frame " << (n + 1) << "... " << std::flush;
+         encoder.encode_frame(decoder.decode_frame());
+     }
+ 
+diff -ruN a/ b/
+--- a/src/smk2avi.cpp	2026-12-24 23:08:34.102003777 +0800
++++ b/src/smk2avi.cpp	2026-12-24 23:09:05.997785705 +0800
+@@ -1,13 +1,12 @@
+ #include <fstream>
+ #include <iostream>
+-#include <format>
+ 
+ #include "avi/encoder.hpp"
+ #include "smk/decoder.hpp"
+ 
+ int main(int argc, char **argv) {
+     if (argc != 2) {
+-        std::cerr << std::format("Usage: {} <input file>", argv[0]) << std::endl;
++        std::cerr << "Usage: " << argv[0] << " <input file>" << std::endl;
+         return 1;
+     }
+ 
+@@ -18,7 +17,7 @@
+     avi::encoder encoder(output, decoder.width(), decoder.height(), decoder.framerate(), decoder.num_frames());
+ 
+     for (size_t n = 0; n < decoder.num_frames(); ++n) {
+-        std::cout << std::format("Frame {}... ", n + 1) << std::flush;
++        std::cout << "Frame " << (n + 1) << "... " << std::flush;
+         encoder.encode_frame(decoder.decode_frame());
+     }
+ 

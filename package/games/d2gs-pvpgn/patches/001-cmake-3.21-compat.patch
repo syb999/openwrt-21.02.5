@@ -1,0 +1,27 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,7 +20,7 @@
+ # 2026/2022 (cl or clang-cl, x86 and x64) builds the same tree for debugging,
+ # through CMakePresets.json (docs/building-msvc.md).
+ 
+-cmake_minimum_required(VERSION 3.24)
++cmake_minimum_required(VERSION 3.21)
+ project(Redivivus LANGUAGES C CXX)
+ # GNU assembly (Redivivus/d2_link_support.s); an MSVC build defines its one symbol in C++.
+ if(NOT MSVC)
+--- a/cmake/server-library.cmake
++++ b/cmake/server-library.cmake
+@@ -63,9 +63,12 @@
+ if(APPLE)
+     # ld64 searches every archive until nothing more resolves: no group needed.
+     target_link_libraries(redivivus_server PRIVATE ${D2_SERVER_LIB_GROUP} ${D2_SERVER_LIB_SYSTEM_LIBS})
+-else()
++elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
+     string(JOIN "," _srvlib_group ${D2_SERVER_LIB_GROUP})
+     target_link_libraries(redivivus_server PRIVATE "$<LINK_GROUP:RESCAN,${_srvlib_group}>" ${D2_SERVER_LIB_SYSTEM_LIBS})
++else()
++    # CMake < 3.24 has no $<LINK_GROUP>; the static library path is what the host uses.
++    target_link_libraries(redivivus_server PRIVATE ${D2_SERVER_LIB_GROUP} ${D2_SERVER_LIB_SYSTEM_LIBS})
+ endif()
+ if(WIN32)
+     set(_srvlib_def "${CMAKE_CURRENT_BINARY_DIR}/redivivus_server.def")

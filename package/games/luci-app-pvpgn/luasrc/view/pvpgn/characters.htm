@@ -1,0 +1,348 @@
+<%+header%>
+
+<style>
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:6px 0; }
+.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:150px; }
+.pvgn-field input, .pvgn-field select { width:100%; box-sizing:border-box; }
+.pvgn-field input[type=checkbox] { width:auto; }
+.pvgn-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px 14px; margin-top:8px; }
+.pvgn-note { opacity:.75; font-size:12px; margin:6px 0; line-height:1.55; }
+.pvgn-check { display:inline-flex; gap:4px; align-items:center; margin-right:12px; font-size:13px; }
+.pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; }
+.pvgn-pill.bad { color:#c0392b; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[PvPGN Character Management (Diablo II Closed Realm)]])%></h2>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Filter / Create character]])%></legend>
+  <div class="pvgn-form" style="margin-bottom:8px;">
+    <label class="pvgn-field"><%=translate([[Account filter (blank = all, exact name)]])%>
+      <input type="text" class="cbi-input-text" id="ch-filter-account" placeholder="player01" onkeydown="if(event.key==='Enter'){CHAR_PAGE=1;loadChars();}">
+    </label>
+    <label class="pvgn-field"><%=translate([[Character / account search]])%>
+      <input type="text" class="cbi-input-text" id="ch-q" placeholder="<%=translate([[Fuzzy search]])%>" onkeydown="if(event.key==='Enter'){CHAR_PAGE=1;loadChars();}">
+    </label>
+    <label class="pvgn-field"><%=translate([[Items per page]])%>
+      <select class="cbi-input-select" id="ch-perpage" onchange="CHAR_PAGE=1;loadChars()">
+        <option value="20">20</option>
+        <option value="50" selected>50</option>
+        <option value="100">100</option>
+        <option value="200">200</option>
+      </select>
+    </label>
+    <button type="button" class="cbi-button cbi-button-action" onclick="CHAR_PAGE=1;loadChars()"><%=translate([[Search / Refresh]])%></button>
+    <button type="button" class="cbi-button cbi-button-reset" onclick="resetFilter()"><%=translate([[Reset filter]])%></button>
+  </div>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[Account (enter existing account name)]])%>
+      <input type="text" class="cbi-input-text" id="ch-account" maxlength="15" placeholder="player01">
+    </label>
+    <label class="pvgn-field"><%=translate([[Character name (starts with a letter, 2-15 chars, may contain _ . -, no digits)]])%>
+      <input type="text" class="cbi-input-text" id="ch-name" maxlength="15" placeholder="HeroName">
+    </label>
+    <label class="pvgn-field"><%=translate([[Class]])%>
+      <select class="cbi-input-select" id="ch-class">
+        <option value="0"><%=translate([[Amazon]])%></option>
+        <option value="1"><%=translate([[Sorceress]])%></option>
+        <option value="2"><%=translate([[Necromancer]])%></option>
+        <option value="3"><%=translate([[Paladin]])%></option>
+        <option value="4"><%=translate([[Barbarian]])%></option>
+        <option value="5"><%=translate([[Druid]])%></option>
+        <option value="6"><%=translate([[Assassin]])%></option>
+      </select>
+    </label>
+    <label class="pvgn-check"><input type="checkbox" id="ch-exp" checked> <%=translate([[Expansion]])%></label>
+    <label class="pvgn-check"><input type="checkbox" id="ch-hc"> <%=translate([[Hardcore]])%></label>
+    <label class="pvgn-check"><input type="checkbox" id="ch-ladder"> <%=translate([[Ladder]])%></label>
+    <button type="button" class="cbi-button cbi-button-add" onclick="createChar()"><%=translate([[Create character]])%></button>
+  </div>
+  <div class="pvgn-note">
+    <%=translate([[Character files: /opt/pvpgn/charinfo/&lt;account&gt;/&lt;character&gt; and /opt/pvpgn/charsave/&lt;character&gt;.]])%>
+    <%=translate([[Create an account first; after creating a character it appears in the game's character selection list.]])%>
+  </div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Characters]])%></legend>
+  <div id="ch-page-bar" class="pvgn-form" style="margin-top:8px;align-items:center;">
+    <span id="ch-total" class="pvgn-note" style="margin:0;"><%=translate([[Loading...]])%></span>
+    <button type="button" class="cbi-button cbi-button-action" id="ch-prev" onclick="gotoPage(CHAR_PAGE-1)"><%=translate([[Previous]])%></button>
+    <span id="ch-page-info" class="pvgn-note" style="margin:0;">- / -</span>
+    <button type="button" class="cbi-button cbi-button-action" id="ch-next" onclick="gotoPage(CHAR_PAGE+1)"><%=translate([[Next]])%></button>
+  </div>
+  <table class="table cbi-section-table" id="ch-table">
+    <thead><tr class="tr"><th class="th"><%=translate([[Account]])%></th><th class="th"><%=translate([[Character name]])%></th><th class="th"><%=translate([[Class]])%></th><th class="th"><%=translate([[Level]])%></th><th class="th"><%=translate([[Expansion]])%></th><th class="th"><%=translate([[Hardcore]])%></th><th class="th"><%=translate([[Ladder]])%></th><th class="th"><%=translate([[Created]])%></th><th class="th"><%=translate([[Actions]])%></th></tr></thead>
+    <tbody><tr class="tr"><td class="td" colspan="9"><%=translate([[Loading...]])%></td></tr></tbody>
+  </table>
+</fieldset>
+
+<fieldset class="cbi-section" id="ch-edit-card" style="display:none;">
+  <legend id="ch-edit-title"><%=translate([[Edit character]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[Character name]])%>
+      <input type="text" class="cbi-input-text" id="ed-newname" maxlength="15">
+    </label>
+    <label class="pvgn-field"><%=translate([[Class]])%>
+      <select class="cbi-input-select" id="ed-class">
+        <option value="0"><%=translate([[Amazon]])%></option>
+        <option value="1"><%=translate([[Sorceress]])%></option>
+        <option value="2"><%=translate([[Necromancer]])%></option>
+        <option value="3"><%=translate([[Paladin]])%></option>
+        <option value="4"><%=translate([[Barbarian]])%></option>
+        <option value="5"><%=translate([[Druid]])%></option>
+        <option value="6"><%=translate([[Assassin]])%></option>
+      </select>
+    </label>
+    <label class="pvgn-field"><%=translate([[Level (1~99)]])%>
+      <input type="number" class="cbi-input-text" id="ed-level" min="1" max="99">
+    </label>
+    <label class="pvgn-check"><input type="checkbox" id="ed-exp"> <%=translate([[Expansion]])%></label>
+    <label class="pvgn-check"><input type="checkbox" id="ed-hc"> <%=translate([[Hardcore]])%></label>
+    <label class="pvgn-check"><input type="checkbox" id="ed-ladder"> <%=translate([[Ladder]])%></label>
+  </div>
+  <h4 style="margin:12px 0 4px;font-size:13px;"><%=translate([[Character stats (written to charsave)]])%></h4>
+  <div class="pvgn-grid">
+    <label class="pvgn-field"><%=translate([[Strength]])%><input type="number" class="ed-stat cbi-input-text" id="ed-strength" min="0" max="1023"></label>
+    <label class="pvgn-field"><%=translate([[Dexterity]])%><input type="number" class="ed-stat cbi-input-text" id="ed-dexterity" min="0" max="1023"></label>
+    <label class="pvgn-field"><%=translate([[Vitality]])%><input type="number" class="ed-stat cbi-input-text" id="ed-vitality" min="0" max="1023"></label>
+    <label class="pvgn-field"><%=translate([[Energy]])%><input type="number" class="ed-stat cbi-input-text" id="ed-energy" min="0" max="1023"></label>
+    <label class="pvgn-field"><%=translate([[Stat points]])%><input type="number" class="ed-stat cbi-input-text" id="ed-statpoints" min="0" max="1023"></label>
+    <label class="pvgn-field"><%=translate([[Skill points]])%><input type="number" class="ed-stat cbi-input-text" id="ed-skillpoints" min="0" max="255"></label>
+    <label class="pvgn-field"><%=translate([[Life]])%><input type="number" class="ed-stat cbi-input-text" id="ed-life" min="0" max="8191"></label>
+    <label class="pvgn-field"><%=translate([[Max life]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxlife" min="0" max="8191"></label>
+    <label class="pvgn-field"><%=translate([[Mana]])%><input type="number" class="ed-stat cbi-input-text" id="ed-mana" min="0" max="8191"></label>
+    <label class="pvgn-field"><%=translate([[Max mana]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxmana" min="0" max="8191"></label>
+    <label class="pvgn-field"><%=translate([[Stamina]])%><input type="number" class="ed-stat cbi-input-text" id="ed-stamina" min="0" max="8191"></label>
+    <label class="pvgn-field"><%=translate([[Max stamina]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxstamina" min="0" max="8191"></label>
+    <label class="pvgn-field"><%=translate([[Experience]])%><input type="number" class="ed-stat cbi-input-text" id="ed-experience" min="0"></label>
+    <label class="pvgn-field"><%=translate([[Gold]])%><input type="number" class="ed-stat cbi-input-text" id="ed-gold" min="0" max="33554431"></label>
+    <label class="pvgn-field"><%=translate([[Stash gold]])%><input type="number" class="ed-stat cbi-input-text" id="ed-stashgold" min="0" max="33554431"></label>
+  </div>
+  <div id="ed-note" class="pvgn-note"></div>
+  <div style="margin-top:10px;">
+    <button type="button" class="cbi-button cbi-button-save" onclick="saveEdit()"><%=translate([[Save changes]])%></button>
+    <button type="button" class="cbi-button cbi-button-reset" onclick="closeEdit()"><%=translate([[Cancel]])%></button>
+  </div>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+var CHARS = {};
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnApi(action, params) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  if (params) for (var k in params) {
+    if (params[k] !== undefined && params[k] !== null) body.append(k, params[k]);
+  }
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+function pvgnFmtTime(t) {
+  t = parseInt(t || 0, 10);
+  if (!t) return '-';
+  var d = new Date(t * 1000);
+  function p(n) { return n < 10 ? '0' + n : '' + n; }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+var CHAR_PAGE = 1;
+var CHAR_PAGES = 1;
+function resetFilter() {
+  document.getElementById('ch-filter-account').value = '';
+  document.getElementById('ch-q').value = '';
+  CHAR_PAGE = 1;
+  loadChars();
+}
+function gotoPage(p) {
+  if (p < 1 || p > CHAR_PAGES) return;
+  CHAR_PAGE = p;
+  loadChars();
+}
+function loadChars() {
+  var tb = document.querySelector('#ch-table tbody');
+  var acct = document.getElementById('ch-filter-account').value.trim();
+  var q = document.getElementById('ch-q').value.trim();
+  var per = document.getElementById('ch-perpage').value;
+  var params = { page: CHAR_PAGE, per_page: per };
+  if (acct) params.account = acct;
+  if (q) params.q = q;
+  pvgnApi('chars', params).then(function(j) {
+    if (!j || !j.ok) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="9"> read failed</td></tr>]]))%>; return; }
+    CHARS = {};
+    CHAR_PAGE = j.page || 1;
+    CHAR_PAGES = j.pages || 1;
+    document.getElementById('ch-total').textContent = <%=luci.jsonc.stringify(translate([[common ]]))%> + (j.total || 0) + <%=luci.jsonc.stringify(translate([[ characters per page ]]))%> + j.per_page;
+    document.getElementById('ch-page-info').textContent = CHAR_PAGE + ' / ' + CHAR_PAGES;
+    document.getElementById('ch-prev').disabled = (CHAR_PAGE <= 1);
+    document.getElementById('ch-next').disabled = (CHAR_PAGE >= CHAR_PAGES);
+    if (!j.characters.length) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="9">No matching role</td></tr>]]))%>; return; }
+    var h = '';
+    j.characters.forEach(function(c) {
+      var key = c.account + '/' + c.name;
+      CHARS[key] = c;
+      h += '<tr class="tr">' +
+        '<td class="td">' + pvgnEsc(c.account) + '</td>' +
+        '<td class="td"><b>' + pvgnEsc(c.name) + '</b></td>' +
+        '<td class="td">' + pvgnEsc(c.class_name) + '</td>' +
+        '<td class="td">' + pvgnEsc(c.level) + '</td>' +
+        '<td class="td">' + (c.expansion ? <%=luci.jsonc.stringify(translate([[Yes]]))%> : '-') + '</td>' +
+        '<td class="td">' + (c.hardcore ? <%=luci.jsonc.stringify(translate([[Yes]]))%> : '-') + '</td>' +
+        '<td class="td">' + (c.ladder ? <%=luci.jsonc.stringify(translate([[Yes]]))%> : '-') + '</td>' +
+        '<td class="td">' + pvgnFmtTime(c.ctime) + '</td>' +
+        '<td class="td">' +
+          '<button class="cbi-button cbi-button-edit" onclick="openEdit(\'' + pvgnEsc(key) + <%=luci.jsonc.stringify(translate([[')">Edit</button> ]]))%> +
+          '<button class="cbi-button cbi-button-action" onclick="renameChar(\'' + pvgnEsc(key) + <%=luci.jsonc.stringify(translate([[')">Renamed </button> ]]))%> +
+          '<button class="cbi-button cbi-button-action" onclick="toggleFlag(\'' + pvgnEsc(key) + <%=luci.jsonc.stringify(translate([[','expansion')">Expansion pack:]]))%> + (c.expansion ? <%=luci.jsonc.stringify(translate([[Off]]))%> : <%=luci.jsonc.stringify(translate([[On]]))%>) + '</button> ' +
+          '<button class="cbi-button cbi-button-action" onclick="toggleFlag(\'' + pvgnEsc(key) + <%=luci.jsonc.stringify(translate([[','hardcore')">Experts:]]))%> + (c.hardcore ? <%=luci.jsonc.stringify(translate([[Off]]))%> : <%=luci.jsonc.stringify(translate([[On]]))%>) + '</button> ' +
+          '<button class="cbi-button cbi-button-action" onclick="toggleFlag(\'' + pvgnEsc(key) + <%=luci.jsonc.stringify(translate([[','ladder')">Ladder:]]))%> + (c.ladder ? <%=luci.jsonc.stringify(translate([[Off]]))%> : <%=luci.jsonc.stringify(translate([[On]]))%>) + '</button> ' +
+          '<button class="cbi-button cbi-button-remove" onclick="delChar(\'' + pvgnEsc(key) + <%=luci.jsonc.stringify(translate([[')">Delete </button>]]))%> +
+        '</td></tr>';
+    });
+    tb.innerHTML = h;
+  }).catch(function(e) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="9"> read failed: ]]))%> + pvgnEsc(e.message) + '</td></tr>'; });
+}
+function createChar() {
+  var acct = document.getElementById('ch-account').value;
+  var name = document.getElementById('ch-name').value.trim();
+  if (!acct) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please select an account first]]))%>, true); return; }
+  if (!name) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please enter a character name]]))%>, true); return; }
+  pvgnApi('char-create', {
+    account: acct, name: name,
+    class: document.getElementById('ch-class').value,
+    expansion: document.getElementById('ch-exp').checked ? '1' : '0',
+    hardcore: document.getElementById('ch-hc').checked ? '1' : '0',
+    ladder: document.getElementById('ch-ladder').checked ? '1' : '0'
+  }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Create failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Created character ]]))%> + name + <%=luci.jsonc.stringify(translate([[(account ]]))%> + acct + ')');
+    document.getElementById('ch-name').value = '';
+    loadChars();
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+function renameChar(key) {
+  var c = CHARS[key]; if (!c) return;
+  var nn = prompt(<%=luci.jsonc.stringify(translate([[New character name (current: ]]))%> + c.name + ')', c.name);
+  if (nn === null) return;
+  nn = nn.trim();
+  if (!nn || nn === c.name) return;
+  pvgnApi('char-update', {
+    account: c.account, name: c.name, newname: nn,
+    expansion: c.expansion ? '1' : '0',
+    hardcore: c.hardcore ? '1' : '0',
+    ladder: c.ladder ? '1' : '0'
+  }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Update failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Renamed ]]))%> + c.name + ' -> ' + nn);
+    loadChars();
+  });
+}
+function toggleFlag(key, flag) {
+  var c = CHARS[key]; if (!c) return;
+  var params = {
+    account: c.account, name: c.name, newname: c.name,
+    expansion: c.expansion ? '1' : '0',
+    hardcore: c.hardcore ? '1' : '0',
+    ladder: c.ladder ? '1' : '0'
+  };
+  params[flag] = c[flag] ? '0' : '1';
+  pvgnApi('char-update', params).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Update failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Updated character ]]))%> + c.name);
+    loadChars();
+  });
+}
+var EDIT_KEY = null;
+var EDIT_STATS = ['strength','dexterity','vitality','energy','statpoints','skillpoints',
+  'life','maxlife','mana','maxmana','stamina','maxstamina','experience','gold','stashgold'];
+function openEdit(key) {
+  var c = CHARS[key]; if (!c) return;
+  EDIT_KEY = key;
+  document.getElementById('ch-edit-title').textContent = <%=luci.jsonc.stringify(translate([[Edit character: ]]))%> + c.name + ' (' + c.account + ')';
+  document.getElementById('ed-newname').value = c.name;
+  document.getElementById('ed-class').value = String(c.class);
+  document.getElementById('ed-level').value = c.level;
+  document.getElementById('ed-exp').checked = !!c.expansion;
+  document.getElementById('ed-hc').checked = !!c.hardcore;
+  document.getElementById('ed-ladder').checked = !!c.ladder;
+  var st = c.stats || {};
+  var supported = !!c.stats_supported;
+  EDIT_STATS.forEach(function(k) {
+    var el = document.getElementById('ed-' + k);
+    el.disabled = !supported;
+    el.value = (st[k] !== undefined && st[k] !== null) ? st[k] : '';
+  });
+  var note = '';
+  if (c.legacy_stub) {
+    note = <%=luci.jsonc.stringify(translate([[This character is a 1.08 new-character stub (header only, no stats area). Saving will expand it to a full 1.08 character save and write the level and stats above.]]))%>;
+  } else if (!supported) {
+    note = <%=luci.jsonc.stringify(translate([[This save is an unplayed stub or an unrecognized format; for now only level/class/name/flags can be changed.]]))%>;
+  } else {
+    note = <%=luci.jsonc.stringify(translate([[Stats are written to charsave and charinfo is updated; 1.10+ saves have their checksum recalculated automatically.]]))%>;
+  }
+  document.getElementById('ed-note').textContent = note;
+  var card = document.getElementById('ch-edit-card');
+  card.style.display = 'block';
+  card.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function closeEdit() {
+  EDIT_KEY = null;
+  document.getElementById('ch-edit-card').style.display = 'none';
+}
+function saveEdit() {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  var newname = document.getElementById('ed-newname').value.trim();
+  if (!newname) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Character name cannot be empty]]))%>, true); return; }
+  var params = {
+    account: c.account, name: c.name, newname: newname,
+    class: document.getElementById('ed-class').value,
+    expansion: document.getElementById('ed-exp').checked ? '1' : '0',
+    hardcore: document.getElementById('ed-hc').checked ? '1' : '0',
+    ladder: document.getElementById('ed-ladder').checked ? '1' : '0'
+  };
+  var lv = document.getElementById('ed-level').value.trim();
+  if (lv !== '') params.level = lv;
+  if (c.stats_supported) {
+    EDIT_STATS.forEach(function(k) {
+      var el = document.getElementById('ed-' + k);
+      if (!el.disabled && el.value !== '') params[k] = el.value.trim();
+    });
+  }
+  pvgnApi('char-update', params).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Save failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Saved character ]]))%> + newname + <%=luci.jsonc.stringify(translate([[ level/attribute]]))%>);
+    closeEdit();
+    loadChars();
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+function delChar(key) {
+  var c = CHARS[key]; if (!c) return;
+  if (!confirm(<%=luci.jsonc.stringify(translate([[Delete character ]]))%> + c.name + <%=luci.jsonc.stringify(translate([[(account ]]))%> + c.account + ') ?')) return;
+  pvgnApi('char-delete', { account: c.account, name: c.name }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Delete failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Deleted character ]]))%> + c.name);
+    loadChars();
+  });
+}
+document.addEventListener('DOMContentLoaded', function() { loadChars(); });
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

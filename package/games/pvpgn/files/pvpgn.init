@@ -1,0 +1,45 @@
+#!/bin/sh /etc/rc.common
+
+START=90
+STOP=10
+USE_PROCD=1
+
+ADMIN=/usr/libexec/pvpgn/pvpgn-admin.py
+
+start_service() {
+	[ "$(uci -q get pvpgn.main.enabled)" = "0" ] && return 0
+	"$ADMIN" render >/dev/null 2>&1
+	mkdir -p /opt/pvpgn /opt/pvpgn/users /opt/pvpgn/clans \
+		/opt/pvpgn/teams /opt/pvpgn/files /opt/pvpgn/bnmail \
+		/opt/pvpgn/reports /opt/pvpgn/chanlogs /opt/pvpgn/userlogs \
+		/opt/pvpgn/ladders /opt/pvpgn/status /opt/pvpgn/charinfo \
+		/opt/pvpgn/charsave /opt/pvpgn/bak/charinfo /opt/pvpgn/bak/charsave
+
+	procd_open_instance bnetd
+	procd_set_param command /usr/sbin/bnetd -f -c /etc/pvpgn/bnetd.conf
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+
+	[ "$(uci -q get pvpgn.main.d2cs_enabled)" = "0" ] && return 0
+
+	procd_open_instance d2cs
+	procd_set_param command /bin/sh -c "exec /usr/sbin/d2cs -f -c /etc/pvpgn/d2cs.conf >>/opt/pvpgn/d2cs.log 2>&1"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+
+	procd_open_instance d2dbs
+	procd_set_param command /bin/sh -c "exec /usr/sbin/d2dbs -f -c /etc/pvpgn/d2dbs.conf >>/opt/pvpgn/d2dbs.log 2>&1"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	start
+}

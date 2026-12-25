@@ -1,0 +1,1469 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-pvpgn\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "\">Download</a>"
+msgstr "\">下载</a>"
+
+msgid "# Or restore manually:"
+msgstr "# 或手动还原："
+
+msgid "# Or specify Game.exe manually (auto-detects /opt/diablo2/Game.exe, ~/.wine-d2/..., etc.)"
+msgstr "# 或手动指定 Game.exe（默认自动查找 /opt/diablo2/Game.exe、~/.wine-d2/... 等）"
+
+msgid "# Or:"
+msgstr "# 或者"
+
+msgid "&nbsp; account"
+msgstr " &nbsp; 账号 "
+
+msgid "&nbsp; port"
+msgstr " &nbsp; 端口 "
+
+msgid "')\">Change password</button>"
+msgstr "')\">改密码</button> "
+
+msgid "')\">Delete </button>"
+msgstr "')\">删除</button>"
+
+msgid "')\">Edit</button>"
+msgstr "')\">编辑</button> "
+
+msgid "')\">Renamed </button>"
+msgstr "')\">改名</button> "
+
+msgid "','expansion')\">Expansion pack:"
+msgstr "','expansion')\">资料片:"
+
+msgid "','hardcore')\">Experts:"
+msgstr "','hardcore')\">专家:"
+
+msgid "','ladder')\">Ladder:"
+msgstr "','ladder')\">天梯:"
+
+msgid "(3,618,792 bytes, SHA-256"
+msgstr "（3,618,792 字节，SHA-256"
+
+msgid "(Diablo II Battle.net gateways / BNETIP); it prefers ~/.wine-d2 by default, or specify a prefix with --prefix or WINEPREFIX."
+msgstr "（Diablo II Battle.net gateways / BNETIP）；默认优先使用 ~/.wine-d2，也可用 --prefix 或 WINEPREFIX 指定前缀。"
+
+msgid "(account"
+msgstr " (账号 "
+
+msgid "), the service has been restarted"
+msgstr "), 服务已重启"
+
+msgid ", and subsequent runs detect an already patched file and skip it."
+msgstr "，重复运行会识别已打补丁并跳过。"
+
+msgid ", characters"
+msgstr "，角色 "
+
+msgid ", converted from"
+msgstr "，已由 "
+
+msgid ", then"
+msgstr "，其次"
+
+msgid "/ upper limit"
+msgstr " / 上限 "
+
+msgid "0 Turn off sending information to external tracking servers"
+msgstr "0 关闭向外部 tracking 服务器发送信息"
+
+msgid "0 means no limit"
+msgstr "0 表示不限"
+
+msgid "1. Completely exit Diablo II (including the Game.exe process of wine/Box64)."
+msgstr "1. 先完全退出 Diablo II（包括 wine / Box64 的 Game.exe 进程）。"
+
+msgid "1. Completely exit the Diablo II and Wine processes first (to avoid overwriting the registry when wineserver exits)."
+msgstr "1. 先完全退出 Diablo II 和 Wine 进程（避免 wineserver 退出时覆盖注册表）。"
+
+msgid "2. Click the button above to download the script and execute it on the Linux host running Diablo II:"
+msgstr "2. 点击上面的按钮下载脚本，在运行 Diablo II 的 Linux 主机上执行："
+
+msgid "2. Execute the patch script on the host running Diablo II (requires python3):"
+msgstr "2. 在运行 Diablo II 的主机上执行补丁脚本（需要 python3）："
+
+msgid "3. Restart the game and log in to the channel, enter Chinese to test. The original file backup can be restored with the following command:"
+msgstr "3. 重新启动游戏并登录频道，输入中文测试。原文件备份可用以下命令恢复："
+
+msgid "</b> Gateway name: <b>"
+msgstr "</b>　网关名称：<b>"
+
+msgid "<br> Recently activated: No record found in d2cs.log"
+msgstr "<br>最近激活：未在 d2cs.log 发现记录"
+
+msgid "<br> recently activated:"
+msgstr "<br>最近激活："
+
+msgid "<span class=\"pvgn-note\"> Current server: <b>"
+msgstr "<span class=\"pvgn-note\">当前服务器：<b>"
+
+msgid "<span class=\"pvgn-pill bad\"> has locked </span>"
+msgstr "<span class=\"pvgn-pill bad\">已锁定</span>"
+
+msgid "<span class=\"pvgn-pill bad\"> is missing</span>"
+msgstr "<span class=\"pvgn-pill bad\">缺失</span>"
+
+msgid "<span class=\"pvgn-pill bad\"> is not listening </span>"
+msgstr "<span class=\"pvgn-pill bad\">未监听</span>"
+
+msgid "<span class=\"pvgn-pill bad\">PvPGN is not running</span>"
+msgstr "<span class=\"pvgn-pill bad\">PvPGN 未运行</span>"
+
+msgid "<span class=\"pvgn-pill bad\">bnetd is not running </span>"
+msgstr "<span class=\"pvgn-pill bad\">bnetd 未运行</span>"
+
+msgid "<span class=\"pvgn-pill ok\"> is currently using a custom banner </span>"
+msgstr "<span class=\"pvgn-pill ok\">当前使用自定义横幅</span>"
+
+msgid "<span class=\"pvgn-pill ok\"> is monitoring </span>"
+msgstr "<span class=\"pvgn-pill ok\">监听中</span>"
+
+msgid "<span class=\"pvgn-pill ok\">PvPGN is running</span>"
+msgstr "<span class=\"pvgn-pill ok\">PvPGN 运行中</span>"
+
+msgid "<span class=\"pvgn-pill ok\">bnetd is running </span>"
+msgstr "<span class=\"pvgn-pill ok\">bnetd 运行中</span>"
+
+msgid "<span class=\"pvgn-pill ok\">d2cs/d2dbs is running</span>"
+msgstr "<span class=\"pvgn-pill ok\">d2cs/d2dbs 运行中</span>"
+
+msgid "<span class=\"pvgn-pill\"> allows clients to:"
+msgstr "<span class=\"pvgn-pill\">允许客户端: "
+
+msgid "<span class=\"pvgn-pill\"> currently uses the default banner </span>"
+msgstr "<span class=\"pvgn-pill\">当前使用默认横幅</span>"
+
+msgid "<span class=\"pvgn-pill\">Admin</span>"
+msgstr "<span class=\"pvgn-pill\">管理员</span>"
+
+msgid "<span class=\"pvgn-pill\">bnetd port:"
+msgstr "<span class=\"pvgn-pill\">bnetd 端口: "
+
+msgid "<span class=\"pvgn-pill\">w3route port:"
+msgstr "<span class=\"pvgn-pill\">w3route 端口: "
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"3\">There are currently no game rooms</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"3\">当前没有游戏房间</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"4\">There is no running PvPGN process</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"4\">没有运行中的 PvPGN 进程</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"5\">No port data</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"5\">无端口数据</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"5\">There are currently no online players</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"5\">当前没有在线玩家</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"6\"> read failed:"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"6\">读取失败: "
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"6\"> read failed</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"6\">读取失败</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"7\"> read failed:"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"7\">读取失败: "
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"7\"> read failed</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"7\">读取失败</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"8\"> doesn’t have an account yet, please create one above. </td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"8\">还没有账号，先在上方创建一个。</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"8\"> read failed:"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"8\">读取失败: "
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"8\"> read failed</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"8\">读取失败</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"9\"> read failed:"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"9\">读取失败: "
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"9\"> read failed</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"9\">读取失败</td></tr>"
+
+msgid "<tr class=\"tr\"><td class=\"td\" colspan=\"9\">No matching role</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"9\">没有匹配的角色</td></tr>"
+
+msgid "A Steam/Proton prefix or other directory can be set with"
+msgstr "Steam/Proton 前缀或其它目录可用"
+
+msgid "AVI requirements: 468 x 60, 24-bit uncompressed RGB/BGR (rawvideo), and width divisible by 4. Use ffmpeg to create an AVI from an image or video:"
+msgstr "AVI 要求：468x60、24 位未压缩 RGB/BGR（rawvideo），宽度能被 4 整除。可用 ffmpeg 把图片或视频做成 AVI："
+
+msgid "Account"
+msgstr "账号"
+
+msgid "Account (enter existing account name)"
+msgstr "所属账号（填写已有账号名）"
+
+msgid "Account Management"
+msgstr "账号管理"
+
+msgid "Account created"
+msgstr "已创建账号 "
+
+msgid "Account deleted"
+msgstr "已删除账号 "
+
+msgid "Account filter (blank = all, exact name)"
+msgstr "账号筛选（留空=全部，支持精确账号名）"
+
+msgid "Account list"
+msgstr "账号列表"
+
+msgid "Account name (2-15 chars)"
+msgstr "账号名（2~15 位）"
+
+msgid "Accounts"
+msgstr "注册账号数"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Active Connections"
+msgstr "活动连接数"
+
+msgid "Admin"
+msgstr "管理员"
+
+msgid "Admin canceled"
+msgstr " 已取消管理员"
+
+msgid "After a successful upload, it becomes the only custom banner and PvPGN is restarted to apply it."
+msgstr "上传成功后会自动替换为单一自定义横幅并重启 PvPGN 使其生效。"
+
+msgid "After downloading, run it on the Linux host; it backs up and edits the Wine prefix user.reg gateway"
+msgstr "下载后在 Linux 主机执行，脚本会自动备份并修改该 Wine 前缀的 user.reg 网关"
+
+msgid "Afterwards, open Battle.net in the game and select the gateway name written by the script."
+msgstr "修改完成后进入游戏 Battle.net，选择脚本写入的网关名称即可。"
+
+msgid "All clients (NULL)"
+msgstr "全部客户端 (NULL)"
+
+msgid "All logs"
+msgstr "全部日志"
+
+msgid "Allow clients to create characters"
+msgstr "允许客户端创建角色"
+
+msgid "Allow clients to register new accounts"
+msgstr "允许客户端注册新账号"
+
+msgid "Allowed client types"
+msgstr "允许的客户端类型"
+
+msgid "Already set as administrator"
+msgstr " 已设为管理员"
+
+msgid "Amazon"
+msgstr "Amazon 亚马逊"
+
+msgid "Assassin"
+msgstr "Assassin 刺客"
+
+msgid "Auto (by client language: zhTW=Big5, zhCN=GBK)"
+msgstr "自动（按客户端语言：zhTW=Big5，zhCN=GBK）"
+
+msgid "Auto-refresh every 3s"
+msgstr "每 3 秒自动刷新"
+
+msgid "Banner applied:"
+msgstr "横幅已应用："
+
+msgid "Barbarian"
+msgstr "Barbarian 野蛮人"
+
+msgid "Big5 / CP950 (Traditional Windows client ACP=950)"
+msgstr "Big5 / CP950（繁体 Windows 客户端 ACP=950）"
+
+msgid "CP1251 (Russian)"
+msgstr "CP1251（俄语）"
+
+msgid "CP1252 (Western)"
+msgstr "CP1252（西欧）"
+
+msgid "CP932 (Japanese)"
+msgstr "CP932（日语）"
+
+msgid "CP949 (Korean)"
+msgstr "CP949（韩语）"
+
+msgid "CPU Cores"
+msgstr "CPU 核心"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Channel"
+msgstr "频道"
+
+msgid "Channel Top Ad Banner"
+msgstr "频道顶部广告横幅"
+
+msgid "Channels"
+msgstr "频道数"
+
+msgid "Character"
+msgstr "角色"
+
+msgid "Character / account search"
+msgstr "角色名 / 账号搜索"
+
+msgid "Character Management"
+msgstr "角色管理"
+
+msgid "Character files: /opt/pvpgn/charinfo/&lt;account&gt;/&lt;character&gt; and /opt/pvpgn/charsave/&lt;character&gt;."
+msgstr "角色文件：/opt/pvpgn/charinfo/&lt;账号&gt;/&lt;角色&gt; 和 /opt/pvpgn/charsave/&lt;角色&gt;。"
+
+msgid "Character name"
+msgstr "角色名"
+
+msgid "Character name (starts with a letter, 2-15 chars, may contain _ . -, no digits)"
+msgstr "角色名（字母开头，2~15 位，可含 _ . -，不含数字）"
+
+msgid "Character name cannot be empty"
+msgstr "角色名不能为空"
+
+msgid "Character stats (written to charsave)"
+msgstr "角色属性（写入 charsave 存档）"
+
+msgid "Characters"
+msgstr "角色列表"
+
+msgid "Chat channel Chinese display support!"
+msgstr "聊天频道中文显示支持！"
+
+msgid "Class"
+msgstr "职业"
+
+msgid "Clear"
+msgstr "确认清空 "
+
+msgid "Clear failed"
+msgstr "清空失败"
+
+msgid "Clear log"
+msgstr "清空日志"
+
+msgid "Cleared"
+msgstr "已清空 "
+
+msgid "Client"
+msgstr "客户端"
+
+msgid "Compact (warn)"
+msgstr "精简 (warn)"
+
+msgid "Configuration:"
+msgstr "配置："
+
+msgid "Confirm to restore default ad banners and restart PvPGN?"
+msgstr "确认恢复默认广告横幅并重启 PvPGN？"
+
+msgid "Contact email"
+msgstr "联系人邮箱"
+
+msgid "Correctly display the Chinese message returned by the server in the chat channel (no more word gaps)"
+msgstr "在聊天频道正确显示服务端回传的中文消息（不再出现字间"
+
+msgid "Correctly display the input Simplified/Traditional Chinese in the input field (simplified input in traditional font will be converted to traditional display);"
+msgstr "在输入栏正确显示输入的简体/繁体中文（繁体字体下简体输入会转成繁体显示）；"
+
+msgid "Corresponds to war3_ladder_update_secs of bnetd.conf"
+msgstr "对应 bnetd.conf 的 war3_ladder_update_secs"
+
+msgid "Country/Region"
+msgstr "国家/地区"
+
+msgid "Create account"
+msgstr "创建账号"
+
+msgid "Create an account first; after creating a character it appears in the game's character selection list."
+msgstr "需要先创建账号；创建后可直接进入游戏的角色选择列表。"
+
+msgid "Create character"
+msgstr "创建角色"
+
+msgid "Create failed"
+msgstr "创建失败"
+
+msgid "Created"
+msgstr "创建时间"
+
+msgid "Created character"
+msgstr "已创建角色 "
+
+msgid "D2 1.14d chat events (talk/whisper/emote) are displayed using the system ANSI code page, while server notices use UTF-8;"
+msgstr "D2 1.14d 的聊天事件（talk/whisper/emote）按系统 ANSI 代码页显示，而系统提示消息按 UTF-8 显示；"
+
+msgid "D2 Chat Patch"
+msgstr "D2 聊天补丁"
+
+msgid "D2 Linux custom server script"
+msgstr "D2 Linux 自定义服务器脚本"
+
+msgid "D2 Linux script download"
+msgstr "D2 Linux 脚本下载"
+
+msgid "D2 chat event encoding"
+msgstr "D2 聊天事件编码"
+
+msgid "D2 client chat Chinese patch"
+msgstr "D2 客户端聊天中文补丁"
+
+msgid "D2 custom server script"
+msgstr "D2 自定义服务器脚本"
+
+msgid "D2GS configuration:"
+msgstr "D2GS 配置："
+
+msgid "D2GS connection password"
+msgstr "D2GS 连接密码"
+
+msgid "D2GS is a Windows game server and cannot run on this device; run it on an x86-64 Docker/Wine host (e.g. espenmjos/d2gs) and allow port 4000 in the firewall"
+msgstr "D2GS 是 Windows 游戏服，本机不能运行，可放到 x86-64 Docker/Wine 主机（如 espenmjos/d2gs）并在防火墙放行 4000 端口"
+
+msgid "Daily Note & Ad Banner"
+msgstr "每日说明与广告"
+
+msgid "Daily Note (MOTD)"
+msgstr "每日说明（MOTD）"
+
+msgid "Daily descriptions and channel ads"
+msgstr "每日说明与频道广告"
+
+msgid "Daily instructions and advertisements"
+msgstr "每日说明与广告"
+
+msgid "Daily note saved to"
+msgstr "每日说明已保存到 "
+
+msgid "Debug (debug)"
+msgstr "调试 (debug)"
+
+msgid "Default banner restored; service restarted"
+msgstr "已恢复默认横幅，服务已重启"
+
+msgid "Default prefix is tried first"
+msgstr "默认前缀会优先使用"
+
+msgid "Delete account"
+msgstr "确认删除账号 "
+
+msgid "Delete character"
+msgstr "确认删除角色 "
+
+msgid "Delete failed"
+msgstr "删除失败"
+
+msgid "Deleted character"
+msgstr "已删除角色 "
+
+msgid "Description"
+msgstr "Realm 描述"
+
+msgid "Dexterity"
+msgstr "敏捷"
+
+msgid "Diablo II Closed Realm (d2cs/d2dbs)"
+msgstr "Diablo II 封闭战网 (d2cs/d2dbs)"
+
+msgid "Diablo II channel top bar uses a Smacker (.smk) animation; the size must be 468 x 60 pixels."
+msgstr "Diablo II 频道顶部横条使用 Smacker (.smk) 动画文件，尺寸必须为 468 x 60 像素。"
+
+msgid "Diablo II running on Linux/Wine/Proton/Box64"
+msgstr "Linux / Wine / Proton / Box64 上运行的 Diablo II"
+
+msgid "Dimensions"
+msgstr "尺寸"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Display number of rows"
+msgstr "显示行数"
+
+msgid "Does not exist (general description is displayed and will be created after saving)"
+msgstr "不存在（显示的是通用说明，保存后会新建）"
+
+msgid "Download pvpgn-d2-chat-patch.py"
+msgstr "下载 pvpgn-d2-chat-patch.py"
+
+msgid "Download pvpgn-d2-linux-gateway.sh"
+msgstr "下载 pvpgn-d2-linux-gateway.sh"
+
+msgid "Druid"
+msgstr "Druid 德鲁伊"
+
+msgid "Edit character"
+msgstr "编辑角色"
+
+msgid "Edit character:"
+msgstr "编辑角色："
+
+msgid "Email (optional)"
+msgstr "邮箱（可选）"
+
+msgid "Emoji are not available in old D2 fonts and are converted to ASCII emoticons such as :D or <3."
+msgstr "Emoji 无法在 D2 旧字体中显示，会自动转成 :D、<3 之类 ASCII 表情。"
+
+msgid "Enable Westwood Online (WOLv1/WOLv2)"
+msgstr "启用 Westwood Online (WOLv1/WOLv2)"
+
+msgid "Enable service"
+msgstr "启用服务"
+
+msgid "End tag. Note that zhTW client uses traditional fonts, and simplified special characters may appear as"
+msgstr "结束标记。注意 zhTW 客户端使用繁体字体，简体专用字可能显示为"
+
+msgid "Energy"
+msgstr "精力"
+
+msgid "Established"
+msgstr "已建立连接"
+
+msgid "Exists"
+msgstr "已存在"
+
+msgid "Expansion"
+msgstr "资料片"
+
+msgid "Experience"
+msgstr "经验值"
+
+msgid "External D2GS address (gameservlist)"
+msgstr "外部 D2GS 地址（gameservlist）"
+
+msgid "External D2GS address (gameservlist):"
+msgstr "外部 D2GS 地址（gameservlist）: "
+
+msgid "External/LAN IP"
+msgstr "对外/局域网 IP"
+
+msgid "Failed to read status"
+msgstr "读取状态失败"
+
+msgid "File:<code>"
+msgstr "文件：<code>"
+
+msgid "Filter / Create character"
+msgstr "筛选 / 创建角色"
+
+msgid "Fuzzy search"
+msgstr "支持模糊搜索"
+
+msgid "GBK / CP936 (recommended for Simplified ACP=936)"
+msgstr "GBK / CP936（推荐：System ANSI=936 的简体环境）"
+
+msgid "Game"
+msgstr "游戏"
+
+msgid "Game ID"
+msgstr "游戏 ID"
+
+msgid "Game Rooms"
+msgstr "游戏房间"
+
+msgid "Game and client support"
+msgstr "游戏与客户端支持"
+
+msgid "General Settings"
+msgstr "基本配置"
+
+msgid "Generally keep 0.0.0.0 (all network cards)"
+msgstr "一般保持 0.0.0.0（所有网卡）"
+
+msgid "Go to server settings"
+msgstr "去服务器设置"
+
+msgid "Gold"
+msgstr "金币"
+
+msgid "Hardcore"
+msgstr "专家"
+
+msgid "Host"
+msgstr "主机 "
+
+msgid "How to use"
+msgstr "使用方法"
+
+msgid "How to use (Linux / Wine / Box64 host)"
+msgstr "使用方法（Linux / Wine / Box64 主机）"
+
+msgid "If Game.exe is not 1.14d or has been modified, the script refuses to change it and keeps the original file."
+msgstr "若使用非 1.14d 或已修改过的 Game.exe，脚本会拒绝修改并保留原文件。"
+
+msgid "If Game.exe is running, the script asks you to exit first; add"
+msgstr "如果检测到 Game.exe 正在运行，脚本会提示先退出；确定要强制修改可加"
+
+msgid "It needs to be consistent with the password in D2Server.ini of D2GS; leaving it blank means no verification"
+msgstr "需与 D2GS 的 D2Server.ini 中密码一致；留空表示不校验"
+
+msgid "Items per page"
+msgstr "每页条数"
+
+msgid "Ladder"
+msgstr "天梯"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Last login"
+msgstr "最后登录"
+
+msgid "Leave blank to automatically detect LAN IP; realm.conf and d2cs will use this address"
+msgstr "留空自动探测 LAN IP；realm.conf 和 d2cs 会使用这个地址"
+
+msgid "Leave it blank and follow the bnetd listening address; when crossing network segments/NAT, address translation can be done in address_translation.conf"
+msgstr "留空跟随 bnetd 监听地址；跨网段/NAT 时可在 address_translation.conf 做地址转换"
+
+msgid "Level"
+msgstr "等级"
+
+msgid "Level (1~99)"
+msgstr "等级（1~99）"
+
+msgid "Life"
+msgstr "当前生命"
+
+msgid "Link"
+msgstr "链接"
+
+msgid "Listen"
+msgstr "监听"
+
+msgid "Load current note"
+msgstr "读取当前说明"
+
+msgid "Loading server information..."
+msgstr "读取当前服务器信息…"
+
+msgid "Loading..."
+msgstr "加载中…"
+
+msgid "Location"
+msgstr "所在地"
+
+msgid "Lock"
+msgstr "锁定"
+
+msgid "Lock reason:"
+msgstr "锁定原因："
+
+msgid "Log Viewer"
+msgstr "日志查看"
+
+msgid "Log level"
+msgstr "日志级别"
+
+msgid "Log reading failed"
+msgstr "日志读取失败"
+
+msgid "Logging & Privacy"
+msgstr "日志与隐私"
+
+msgid "Make admin"
+msgstr "设为管理"
+
+msgid "Make sure that the chat line only displays the character name and does not reveal the login account."
+msgstr "确保聊天行只显示角色名，不泄露登录账号。"
+
+msgid "Mana"
+msgstr "当前法力"
+
+msgid "Max life"
+msgstr "生命上限"
+
+msgid "Max mana"
+msgstr "法力上限"
+
+msgid "Max stamina"
+msgstr "耐力上限"
+
+msgid "Maximum connections per IP"
+msgstr "每 IP 最大连接数"
+
+msgid "Maximum number of characters per account"
+msgstr "每账号最大角色数"
+
+msgid "Maximum number of connections"
+msgstr "最大连接数"
+
+msgid "Maximum number of simultaneous logins"
+msgstr "最大同时登录数"
+
+msgid "Memory (RSS)"
+msgstr "内存 (RSS)"
+
+msgid "Memory Used / Available / Total"
+msgstr "内存已用 / 可用 / 总量"
+
+msgid "Minimum 32"
+msgstr "最小 32"
+
+msgid "Missing"
+msgstr "缺失"
+
+msgid "Mode"
+msgstr "方式"
+
+msgid "Modified"
+msgstr "已修改 "
+
+msgid "Necromancer"
+msgstr "Necromancer 死灵"
+
+msgid "Network & Connections"
+msgstr "网络与连接"
+
+msgid "New character name (current:"
+msgstr "输入新角色名 (当前: "
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "No channels"
+msgstr "暂无频道"
+
+msgid "Normal"
+msgstr "普通"
+
+msgid "Normal (info)"
+msgstr "常规 (info)"
+
+msgid "Not generated"
+msgstr "未生成"
+
+msgid "Not running"
+msgstr "未运行"
+
+msgid "Note: the patch includes UTF-8 chat display, input-field display, Simplified→Traditional mapping and character-name display (without showing the account) logic."
+msgstr "说明：补丁包含服务端配套的 UTF-8 聊天显示、输入栏显示、简体→繁体映射与角色名显示（不显示账号）逻辑；"
+
+msgid "Notes"
+msgstr "说明"
+
+msgid "Off"
+msgstr "关"
+
+msgid "Official requirement for WOLv1 to use 4000"
+msgstr "官方要求 WOLv1 使用 4000"
+
+msgid "Official requirement for WOLv2 to use 4005"
+msgstr "官方要求 WOLv2 使用 4005"
+
+msgid "On"
+msgstr "开"
+
+msgid "One or more IPs, comma separated; blank uses local IP."
+msgstr "可填一个或多个 IP，逗号分隔；留空使用本机 IP。"
+
+msgid "Online Players"
+msgstr "在线玩家"
+
+msgid "Operation failed"
+msgstr "操作失败"
+
+msgid "Other"
+msgstr "其他"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Paladin"
+msgstr "Paladin 圣骑士"
+
+msgid "Password (max 12 chars for client)"
+msgstr "密码（客户端上限 12 位）"
+
+msgid "Please enter a character name"
+msgstr "请填写角色名"
+
+msgid "Please fill in your account name and password"
+msgstr "请填写账号名和密码"
+
+msgid "Please select a banner file first"
+msgstr "请先选择横幅文件"
+
+msgid "Please select an account first"
+msgstr "请先选择账号"
+
+msgid "Ports & Connections"
+msgstr "端口与连接"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Process"
+msgstr "进程"
+
+msgid "Purpose"
+msgstr "用途"
+
+msgid "PvPGN Character Management (Diablo II Closed Realm)"
+msgstr "PvPGN 角色管理（Diablo II 封闭战网）"
+
+msgid "PvPGN Log View"
+msgstr "PvPGN 日志查看"
+
+msgid "PvPGN Process Memory"
+msgstr "PvPGN 进程内存合计"
+
+msgid "PvPGN account management"
+msgstr "PvPGN 账号管理"
+
+msgid "PvPGN server"
+msgstr "PvPGN 服务器"
+
+msgid "PvPGN server settings"
+msgstr "PvPGN 服务器设置"
+
+msgid "PvPGN server status"
+msgstr "PvPGN 服务器状态"
+
+msgid "PvPGN supported games"
+msgstr "PvPGN 支持的游戏"
+
+msgid "PvPGN's bnetd natively supports many Battle.net games and needs no extra daemons;"
+msgstr "PvPGN 的 bnetd 本身就支持 Battle.net 系列的多种游戏，不需要额外守护进程；"
+
+msgid "PvPGN-PRO server parameters are saved by UCI. After saving, /etc/pvpgn/*.conf will be regenerated and the service will be restarted."
+msgstr "PvPGN-PRO 服务器参数由 UCI 保存，保存后会重新生成 /etc/pvpgn/*.conf 并重启服务。"
+
+msgid "Read failed"
+msgstr "读取失败"
+
+msgid "Read failed:"
+msgstr "读取失败: "
+
+msgid "Reading status..."
+msgstr "读取状态…"
+
+msgid "Realm name"
+msgstr "Realm 名称"
+
+msgid "Realm type"
+msgstr "Realm 类型"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Refresh now"
+msgstr "立即刷新"
+
+msgid "Refresh status"
+msgstr "刷新状态"
+
+msgid "Renamed"
+msgstr "已改名 "
+
+msgid "Request failed:"
+msgstr "请求失败: "
+
+msgid "Reset filter"
+msgstr "重置筛选"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Restore default banner"
+msgstr "恢复默认横幅"
+
+msgid "Return to supported games"
+msgstr "返回支持的游戏"
+
+msgid "Revoke admin"
+msgstr "取消管理"
+
+msgid "Role"
+msgstr "权限"
+
+msgid "Room ID"
+msgstr "房间 ID"
+
+msgid "Room name"
+msgstr "房间名"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Running Status"
+msgstr "运行状态"
+
+msgid "Save changes"
+msgstr "保存修改"
+
+msgid "Save daily note"
+msgstr "保存每日说明"
+
+msgid "Save failed"
+msgstr "保存失败"
+
+msgid "Saved character"
+msgstr "已保存角色 "
+
+msgid "Script Download"
+msgstr "脚本下载"
+
+msgid "Search / Refresh"
+msgstr "搜索 / 刷新"
+
+msgid "Server Settings"
+msgstr "服务器设置"
+
+msgid "Server Status"
+msgstr "服务器状态"
+
+msgid "Server description"
+msgstr "服务器描述"
+
+msgid "Server name"
+msgstr "服务器名称"
+
+msgid "Service Overview"
+msgstr "服务概览"
+
+msgid "Service Processes"
+msgstr "服务进程"
+
+msgid "Service action done:"
+msgstr "服务操作已执行: "
+
+msgid "Service log"
+msgstr "服务日志"
+
+msgid "Service status"
+msgstr "服务状态"
+
+msgid "Set new password:"
+msgstr " 设置新密码："
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Skill points"
+msgstr "剩余技能点"
+
+msgid "Sorceress"
+msgstr "Sorceress 法师"
+
+msgid "Stamina"
+msgstr "当前耐力"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Start d2cs/d2dbs"
+msgstr "启动 d2cs/d2dbs"
+
+msgid "Stash gold"
+msgstr "储物箱金币"
+
+msgid "Stat points"
+msgstr "剩余属性点"
+
+msgid "Stats are written to charsave and charinfo is updated; 1.10+ saves have their checksum recalculated automatically."
+msgstr "属性会写入 charsave 存档，并同步更新 charinfo 列表信息；1.10+ 存档会自动重算校验和。"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Strength"
+msgstr "力量"
+
+msgid "Supported Games"
+msgstr "支持的游戏"
+
+msgid "Supports Tiberian Sun/Firestorm, Red Alert, RA2, Yuri's Revenge, Renegade, Dune 2000, Nox, Emperor: Battle for Dune, etc."
+msgstr "支持 Tiberian Sun/Firestorm、Red Alert、RA2、Yuri's Revenge、Renegade、Dune 2000、Nox、Emperor: Battle for Dune 等"
+
+msgid "Swap used / total amount"
+msgstr "Swap 已用 / 总量"
+
+msgid "System Load (1/5/15 min)"
+msgstr "系统负载 (1/5/15 分钟)"
+
+msgid "Target URL (optional)"
+msgstr "点击广告跳转链接（可选）"
+
+msgid "The \"D2 Linux custom server setup script\" is for Diablo II running on Linux + Wine/Proton/Box64:"
+msgstr "“D2 Linux 自定义服务器设置脚本”供 Linux + Wine/Proton/Box64 上运行的 Diablo II 使用："
+
+msgid "The PvPGN server now uses UTF-8 info messages for Chinese chat; the client still needs this patch to:"
+msgstr "服务端 PvPGN 已经升级为使用 UTF-8 信息通道显示中文聊天；客户端仍需打此补丁才能："
+
+msgid "The account file is saved in /opt/pvpgn/users. After modifying the account, bnetd will automatically restart to make it effective."
+msgstr "账号文件保存在 /opt/pvpgn/users，修改账号后会自动重启 bnetd 使其生效。"
+
+msgid "The client local echo;"
+msgstr "的客户端本地回显；"
+
+msgid "The file <span class=\"pvgn-pill ok\"> exists in </span>"
+msgstr "<span class=\"pvgn-pill ok\">文件存在</span>"
+
+msgid "The first run backs up the original file as"
+msgstr "首次打补丁会自动备份原文件为"
+
+msgid "The script edits the Wine prefix user.reg to point the Battle.net gateway and BNETIP to this PvPGN server:"
+msgstr "脚本会直接修改 Wine 前缀的 user.reg，把 Battle.net 网关和 BNETIP 指向本 PvPGN 服务器："
+
+msgid "The script only supports the original Diablo II 1.14d"
+msgstr "脚本只支持原版 Diablo II 1.14d 的"
+
+msgid "The server only converts chat events. Use cp936 for Simplified Wine (ACP=936) and cp950 for Traditional Windows clients."
+msgstr "服务端只转换聊天事件。简体 Wine 环境（ACP=936）用 cp936，繁体 Windows 客户端用 cp950。"
+
+msgid "The welcome instructions that players see when logging in/entering the channel will take effect on the next connection after saving (no need to restart the service). Support for PvPGN placeholders:"
+msgstr "玩家登录/进入频道时看到的欢迎说明，保存后下个连接即生效（无需重启服务）。支持 PvPGN 占位符："
+
+msgid "There is no D2GS game server for Linux. Character list/create character is available. To enter the game, you need to configure D2GS separately."
+msgstr "Linux 没有 D2GS 游戏服，角色列表/建角色可用，进入游戏需要另配 D2GS"
+
+msgid "There is no advertising entry in <tr class=\"tr\"><td class=\"td\" colspan=\"7\">ad.json</td></tr>"
+msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"7\">ad.json 中没有广告条目</td></tr>"
+
+msgid "This character is a 1.08 new-character stub (header only, no stats area). Saving will expand it to a full 1.08 character save and write the level and stats above."
+msgstr "当前角色是 1.08 新建存根（只有文件头、没有属性区）。保存时会自动扩展为完整的 1.08 角色存档并写入上面的等级和属性。"
+
+msgid "This page provides the chat Chinese patch for the Diablo II 1.14d client"
+msgstr "本页面提供 Diablo II 1.14d 客户端聊天中文补丁下载。"
+
+msgid "This page supports two upload types: .smk is applied directly; .avi is automatically converted to .smk by avi2smk in the background."
+msgstr "本页支持上传两类文件：.smk 直接应用；.avi 由后台自动调用 avi2smk 转换成 .smk 后应用。"
+
+msgid "This save is an unplayed stub or an unrecognized format; for now only level/class/name/flags can be changed."
+msgstr "当前存档是未游玩的新角色存根或无法识别的格式，暂时只能修改等级/职业/名字/标记。"
+
+msgid "Threads"
+msgstr "线程"
+
+msgid "Tracking reporting interval (seconds)"
+msgstr "Tracking 上报间隔（秒）"
+
+msgid "UTF-8 pass-through"
+msgstr "UTF-8 原样透传"
+
+msgid "Unlock"
+msgstr "解锁"
+
+msgid "Unlocked"
+msgstr " 已解锁"
+
+msgid "Up to 12 chars"
+msgstr "最多 12 位"
+
+msgid "Update failed"
+msgstr "修改失败"
+
+msgid "Updated character"
+msgstr "已更新角色 "
+
+msgid "Upload & apply banner"
+msgstr "上传并应用横幅"
+
+msgid "Upload banner file (Diablo II: .smk or .avi; W3: .png/.mng)"
+msgstr "上传横幅文件（Diablo II：.smk 或 .avi；W3：.png/.mng）"
+
+msgid "Upload failed"
+msgstr "上传失败"
+
+msgid "Upload failed:"
+msgstr "上传失败: "
+
+msgid "Uploading..."
+msgstr "上传中…"
+
+msgid "Verbose (trace)"
+msgstr "详细 (trace)"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "View log"
+msgstr "查看日志"
+
+msgid "View service log"
+msgstr "查看服务日志"
+
+msgid "Vitality"
+msgstr "体力"
+
+msgid "WOL API registration port"
+msgstr "WOL API 注册端口"
+
+msgid "WOL game results service port"
+msgstr "WOL 游戏结果服务端口"
+
+msgid "WOL latitude"
+msgstr "WOL 纬度"
+
+msgid "WOL longitude"
+msgstr "WOL 经度"
+
+msgid "WOL time zone"
+msgstr "WOL 时区"
+
+msgid "WOLv1 port"
+msgstr "WOLv1 端口"
+
+msgid "WOLv2 port"
+msgstr "WOLv2 端口"
+
+msgid "War3 ladder refresh interval (seconds)"
+msgstr "War3 天梯刷新间隔（秒）"
+
+msgid "Warcraft III Router Port"
+msgstr "Warcraft III 路由端口"
+
+msgid "Warcraft III routing listening address"
+msgstr "Warcraft III 路由监听地址"
+
+msgid "Westwood Online (C&C series of games)"
+msgstr "Westwood Online（C&C 系列游戏）"
+
+msgid "When sending Chinese, automatically GBK→Unicode Simplified→Traditional→UTF-8, and remove it to display"
+msgstr "发送中文时自动 GBK→Unicode 简体→繁体→UTF-8，并去掉会显示"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "You can also upload an existing 468x60 .smk; Warcraft III supports PNG/MNG (SMK/AVI is not supported)."
+msgstr "也可以直接上传已有的 468x60 .smk；Warcraft III 可用 PNG/MNG（不支持 SMK/AVI）。"
+
+msgid "accounts,"
+msgstr "账号数、"
+
+msgid "all=all; or comma list: d2dv,d2xp,war3,w3xp,star,sexp,sshr,w2bn,drtl,dshr,chat,tsun,tsxp,ralt,ral2,dn2k,nox,noxq,rngd,rfds,yuri,ebfd"
+msgstr "all=全部；或逗号列表：d2dv,d2xp,war3,w3xp,star,sexp,sshr,w2bn,drtl,dshr,chat,tsun,tsxp,ralt,ral2,dn2k,nox,noxq,rngd,rfds,yuri,ebfd"
+
+msgid "allowed"
+msgstr "已允许"
+
+msgid "and its character saves? This cannot be undone."
+msgstr " 及其角色存档？此操作不可恢复。"
+
+msgid "automatically"
+msgstr " 自动转换"
+
+msgid "bnetd is not running"
+msgstr "bnetd 未运行"
+
+msgid "bnetd is running"
+msgstr "bnetd 运行中"
+
+msgid "bnetd port"
+msgstr "bnetd 端口"
+
+msgid "bnetd version/running time"
+msgstr "bnetd 版本 / 运行时间"
+
+msgid "bnetd.log (main service)"
+msgstr "bnetd.log（主服务）"
+
+msgid "bnetd/d2cs/d2dbs will not start even after shutting down and restarting."
+msgstr "关闭后开机和重启都不会启动 bnetd/d2cs/d2dbs"
+
+msgid "byte"
+msgstr " 字节"
+
+msgid "byte)"
+msgstr " 字节)"
+
+msgid "channels,"
+msgstr "频道数、"
+
+msgid "characters per page"
+msgstr " 个角色，每页 "
+
+msgid "client type"
+msgstr "客户端类型"
+
+msgid "common"
+msgstr "共 "
+
+msgid "d2cs port"
+msgstr "d2cs 端口"
+
+msgid "d2cs.log (Diablo II role service)"
+msgstr "d2cs.log（Diablo II 角色服务）"
+
+msgid "d2dbs port"
+msgstr "d2dbs 端口"
+
+msgid "d2dbs.log (role database)"
+msgstr "d2dbs.log（角色数据库）"
+
+msgid "days"
+msgstr " 天 "
+
+msgid "default (general/other languages)"
+msgstr "default（通用 / 其他语言）"
+
+msgid "download"
+msgstr "下载"
+
+msgid "enUS (English client)"
+msgstr "enUS（英文客户端）"
+
+msgid "file name"
+msgstr "文件名"
+
+msgid "for account"
+msgstr "为账号 "
+
+msgid "game type,"
+msgstr "游戏类型、"
+
+msgid "games,"
+msgstr "游戏数、"
+
+msgid "host,"
+msgstr "主机、"
+
+msgid "hr"
+msgstr " 小时 "
+
+msgid "level/attribute"
+msgstr " 的等级/属性"
+
+msgid "listening address"
+msgstr "监听地址"
+
+msgid "location,"
+msgstr "所在地、"
+
+msgid "locked"
+msgstr " 已锁定"
+
+msgid "log file"
+msgstr "日志文件"
+
+msgid "min"
+msgstr " 分"
+
+msgid "online players,"
+msgstr "在线玩家、"
+
+msgid "only Diablo II Closed Realm needs d2cs/d2dbs, and Westwood Online requires WOL enabled in server settings."
+msgstr "只有 Diablo II 封闭战网需要 d2cs/d2dbs，Westwood Online 需要在服务器设置中启用 WOL。"
+
+msgid "or garbled characters);"
+msgstr "或乱码）；"
+
+msgid "password"
+msgstr " 的密码"
+
+msgid "player game,"
+msgstr "玩家所在游戏、"
+
+msgid "player name,"
+msgstr "玩家名、"
+
+msgid "port"
+msgstr "端口"
+
+msgid "sec"
+msgstr " 秒"
+
+msgid "seconds ago"
+msgstr " 秒前"
+
+msgid "seconds old; online player/room numbers may lag."
+msgstr " 秒未更新；在线玩家/房间数字可能滞后。"
+
+msgid "server name,"
+msgstr "服务器名、"
+
+msgid "server.dat has"
+msgstr "server.dat 已 "
+
+msgid "to force modification."
+msgstr "强制修改。"
+
+msgid "user.reg is backed up automatically before modification."
+msgstr "修改前自动备份 user.reg。"
+
+msgid "version,"
+msgstr "版本、"
+
+msgid "zhCN (Simplified Chinese client)"
+msgstr "zhCN（简体中文客户端）"
+
+msgid "zhTW (Traditional Chinese client)"
+msgstr "zhTW（繁体中文客户端）"
+
+msgid "　Configuration:<code>"
+msgstr "　配置：<code>"
+
+msgid "　D2GS current room:"
+msgstr "　D2GS 当前房间："
+
+msgid "　System running"
+msgstr "　系统运行 "
+
+msgid "　monitor"
+msgstr "　监听 "
+
+msgid "　refreshed on"
+msgstr "　刷新于 "
+
+msgid "　server.dat update time:"
+msgstr "　server.dat 更新时间："
+
+msgid "　| This machine cannot run Windows D2GS; it can be used with x86-64 espenmjos/d2gs (Docker + Wine)."
+msgstr "　|　本机不能运行 Windows D2GS；可配合 x86-64 的 espenmjos/d2gs（Docker + Wine）使用。"
+
+msgid "　——Updated on"
+msgstr "　——　更新于 "
+
+msgid "Diablo II / native D2GS status"
+msgstr "暗黑破坏神 II / 原生 D2GS 状态"
+
+msgid "d2cs is running"
+msgstr "d2cs 运行中"
+
+msgid "d2cs is not running"
+msgstr "d2cs 未运行"
+
+msgid "d2dbs is running"
+msgstr "d2dbs 运行中"
+
+msgid "d2dbs is not running"
+msgstr "d2dbs 未运行"
+
+msgid "d2gs-pvpgn is running"
+msgstr "d2gs-pvpgn 运行中"
+
+msgid "d2gs-pvpgn is not running"
+msgstr "d2gs-pvpgn 未运行"
+
+msgid "Character list/create character and closed-realm services; use with the native d2gs-pvpgn game server below to enter games."
+msgstr "角色列表/创建角色与封闭战网服务；配合下面的原生 d2gs-pvpgn 游戏服务器即可进入游戏。"
+
+msgid "Enable native D2GS (d2gs-pvpgn)"
+msgstr "启用本机原生 D2GS（d2gs-pvpgn）"
+
+msgid "Start the native OpenWrt game server d2gs-pvpgn on this device. No Wine, Box64 or Docker is required; it uses the MPQ files in the MPQ directory."
+msgstr "在本机启动原生 OpenWrt 游戏服务器 d2gs-pvpgn，无需 Wine、Box64 或 Docker，使用 MPQ 目录中的游戏数据。"
+
+msgid "Native D2GS listen port"
+msgstr "原生 D2GS 监听端口"
+
+msgid "Game clients connect to this port; keep it open in the firewall. Do not share it with WOLv1 when both are enabled."
+msgstr "游戏客户端连接此端口，请在防火墙中放行；同时启用 WOLv1 时不要共用端口。"
+
+msgid "Native D2GS maximum games"
+msgstr "原生 D2GS 最大游戏房间数"
+
+msgid "Concurrent game rooms (1-7). The device has limited memory; 1-2 is recommended."
+msgstr "并发游戏房间数（1-7）。设备内存有限，建议 1-2。"
+
+msgid "Native D2GS log level"
+msgstr "原生 D2GS 日志级别"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Info"
+msgstr "信息"
+
+msgid "Debug"
+msgstr "调试"
+
+msgid "D2 MPQ directory"
+msgstr "D2 MPQ 数据目录"
+
+msgid "Directory containing d2data.mpq, d2exp.mpq and patch_d2.mpq"
+msgstr "包含 d2data.mpq、d2exp.mpq 和 patch_d2.mpq 的目录"
+
+msgid "D2GS address list (gameservlist)"
+msgstr "D2GS 地址列表（gameservlist）"
+
+msgid "One or more IPs, comma separated; blank uses the local IP automatically. For the native d2gs-pvpgn keep this empty or set to this device's IP; fill in an external D2GS host only when using one."
+msgstr "一个或多个 IP，逗号分隔；留空自动使用本机 IP。使用本机原生 d2gs-pvpgn 时保持留空或填本机 IP；仅在使用外部 D2GS 时填写其地址。"
+
+msgid "Only for an external Windows D2GS (must match D2Server.ini); the native d2gs-pvpgn does not require it. Leave blank for local use."
+msgstr "仅外部 Windows D2GS 需要（须与 D2Server.ini 一致）；本机原生 d2gs-pvpgn 不需要，留空即可。"
+
+msgid "d2gs.log (native game server)"
+msgstr "d2gs.log（原生游戏服务器）"
+
+msgid "Native D2GS (d2gs-pvpgn): "
+msgstr "原生 D2GS（d2gs-pvpgn）："
+
+msgid "running"
+msgstr "运行中"
+
+msgid "enabled but not running"
+msgstr "已启用但未运行"
+
+msgid "disabled"
+msgstr "已禁用"
+
+msgid "　| port: "
+msgstr "　| 端口："
+
+msgid "　| max games: "
+msgstr "　| 最大房间："
+
+msgid "　| MPQ files: "
+msgstr "　| MPQ 文件："
+
+msgid "ready"
+msgstr "就绪"
+
+msgid "missing"
+msgstr "缺失"
+
+msgid "　| gameservlist: "
+msgstr "　| gameservlist："
+
+msgid "<span class=\"pvgn-pill ok\">Native D2GS is running</span>"
+msgstr "<span class=\"pvgn-pill ok\">原生 D2GS 运行中</span>"
+
+msgid "<span class=\"pvgn-pill bad\">Native D2GS is not running</span>"
+msgstr "<span class=\"pvgn-pill bad\">原生 D2GS 未运行</span>"
+
+msgid "　port "
+msgstr "　端口 "
+
+msgid "　max games "
+msgstr "　最大房间 "
+
+msgid "　PID "
+msgstr "　PID "
+
+msgid "　memory "
+msgstr "　内存 "
+
+msgid "　MPQ: "
+msgstr "　MPQ："
+
+msgid " (ready)"
+msgstr "（就绪）"
+
+msgid " (missing files)"
+msgstr "（缺少文件）"
+
+msgid "<span class=\"pvgn-pill off\">Native D2GS disabled</span>"
+msgstr "<span class=\"pvgn-pill off\">原生 D2GS 已禁用</span>"
+
+msgid "gameservlist: "
+msgstr "gameservlist："
+

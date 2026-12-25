@@ -1,0 +1,71 @@
+#!/bin/sh /etc/rc.common
+
+START=91
+STOP=10
+USE_PROCD=1
+
+LOG_FILE=/opt/pvpgn/d2gs.log
+MPQ_DIR=/opt/pvpgn/d2data
+
+# Pull the PvPGN realm connection parameters from /etc/config/pvpgn.
+pvpgn_val() {
+	uci -q get "pvpgn.main.$1"
+}
+
+first_host() {
+	# command servers can be space/comma separated; use the first entry
+	echo "$1" | sed 's/[,;]/ /g' | awk '{print $1}'
+}
+
+start_service() {
+	local old_enabled old_mpq old_port old_max old_level old_log native_enabled
+	old_enabled=$(uci -q get d2gs-pvpgn.main.enabled)
+	old_mpq=$(uci -q get d2gs-pvpgn.main.mpq_dir)
+	old_port=$(uci -q get d2gs-pvpgn.main.listen_port)
+	old_max=$(uci -q get d2gs-pvpgn.main.max_games)
+	old_level=$(uci -q get d2gs-pvpgn.main.log_level)
+	old_log=$(uci -q get d2gs-pvpgn.main.log_file)
+
+	# Primary configuration lives in /etc/config/pvpgn (and therefore in LuCI).
+	# Fall back to the legacy /etc/config/d2gs-pvpgn values when unset.
+	native_enabled=$(uci -q get pvpgn.main.d2gs_native_enabled)
+	[ -n "$native_enabled" ] || native_enabled=${old_enabled:-1}
+	[ "$native_enabled" = "0" ] && return 0
+	[ "$(uci -q get pvpgn.main.enabled)" = "0" ] && return 0
+	[ -x /usr/sbin/d2gs-pvpgn ] || return 0
+
+	local mpq_dir listen_port max_games log_level log_file
+	mpq_dir=$(uci -q get pvpgn.main.d2gs_mpq_dir); mpq_dir=${mpq_dir:-${old_mpq:-$MPQ_DIR}}
+	listen_port=$(uci -q get pvpgn.main.d2gs_native_port); listen_port=${listen_port:-${old_port:-4000}}
+	max_games=$(uci -q get pvpgn.main.d2gs_native_max_games); max_games=${max_games:-${old_max:-1}}
+	log_level=$(uci -q get pvpgn.main.d2gs_native_log_level); log_level=${log_level:-${old_level:-2}}
+	log_file=$(uci -q get pvpgn.main.d2gs_native_log); log_file=${log_file:-${old_log:-$LOG_FILE}}
+
+	if [ ! -f "$mpq_dir/d2data.mpq" ] || [ ! -f "$mpq_dir/d2exp.mpq" ] || [ ! -f "$mpq_dir/patch_d2.mpq" ]; then
+		logger -t d2gs-pvpgn "MPQ files not found in $mpq_dir; not starting"
+		return 0
+	fi
+
+	local host d2cs_port d2dbs_port realm
+	host=$(first_host "$(pvpgn_val d2gs_list)")
+	[ -n "$host" ] || host=$(pvpgn_val realm_ip)
+	[ -n "$host" ] || host=127.0.0.1
+	d2cs_port=$(pvpgn_val d2cs_port); d2cs_port=${d2cs_port:-6113}
+	d2dbs_port=$(pvpgn_val d2dbs_port); d2dbs_port=${d2dbs_port:-6114}
+	realm=$(pvpgn_val realm_name); realm=${realm:-D2CS}
+
+	mkdir -p "$(dirname "$log_file")"
+
+	procd_open_instance d2gs
+	procd_set_param command /bin/sh -c "exec /usr/sbin/d2gs-pvpgn --mpq-dir '$mpq_dir' --d2cs '$host:$d2cs_port' --d2dbs '$host:$d2dbs_port' --realm '$realm' --listen-port '$listen_port' --max-games '$max_games' --log-level '$log_level' >>'$log_file' 2>&1"
+	procd_set_param respawn 3600 5 5
+	procd_set_param term_timeout 5
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	start
+}

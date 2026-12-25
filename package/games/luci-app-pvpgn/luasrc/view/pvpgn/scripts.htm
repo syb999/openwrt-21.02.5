@@ -1,0 +1,76 @@
+<%+header%>
+
+<style>
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.pvgn-note { opacity:.78; font-size:12px; margin:6px 0; line-height:1.6; }
+.pvgn-code { padding:8px 10px; border-radius:4px; background:rgba(128,128,128,.10); border:1px solid rgba(128,128,128,.35); font-family:monospace; font-size:12px; white-space:pre-wrap; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[D2 Linux custom server script]])%></h2>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Diablo II running on Linux/Wine/Proton/Box64]])%></legend>
+  <div id="script-info"><%=translate([[Loading server information...]])%></div>
+  <div class="pvgn-actions">
+    <a class="cbi-button cbi-button-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "d2linux")%>"><%=translate([[Download pvpgn-d2-linux-gateway.sh]])%></a>
+    <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "games")%>"><%=translate([[Return to supported games]])%></a>
+    <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "logs")%>"><%=translate([[View service log]])%></a>
+  </div>
+  <div class="pvgn-note">
+    <%=translate([[The script edits the Wine prefix user.reg to point the Battle.net gateway and BNETIP to this PvPGN server:]])%>
+    HKCU\Software\Battle.net\Configuration &#8594; Diablo II Battle.net gateways;
+    HKCU\Software\Blizzard Entertainment\Diablo II &#8594; BNETIP.
+    <%=translate([[user.reg is backed up automatically before modification.]])%>
+  </div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[How to use]])%></legend>
+  <div class="pvgn-note"><%=translate([[1. Completely exit the Diablo II and Wine processes first (to avoid overwriting the registry when wineserver exits).]])%></div>
+  <div class="pvgn-note"><%=translate([[2. Click the button above to download the script and execute it on the Linux host running Diablo II:]])%></div>
+  <div class="pvgn-code">chmod +x pvpgn-d2-linux-gateway.sh
+sh pvpgn-d2-linux-gateway.sh</div>
+  <div class="pvgn-note">
+    <%=translate([[Default prefix is tried first]])%> <code>~/.wine-d2</code><%=translate([[, then ]])%> <code>~/.wine</code>;
+    <%=translate([[A Steam/Proton prefix or other directory can be set with]])%> <code>--prefix</code>:
+  </div>
+  <div class="pvgn-code">sh pvpgn-d2-linux-gateway.sh --prefix ~/.local/share/Steam/steamapps/compatdata/&lt;AppID&gt;/pfx
+<%=translate([[# Or:]])%>
+WINEPREFIX=/path/to/prefix sh pvpgn-d2-linux-gateway.sh</div>
+  <div class="pvgn-note">
+    <%=translate([[If Game.exe is running, the script asks you to exit first; add]])%> <code>--force</code> <%=translate([[to force modification.]])%>
+    <%=translate([[Afterwards, open Battle.net in the game and select the gateway name written by the script.]])%>
+  </div>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnApi(action) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+pvgnApi('status').then(function(j) {
+  if (!j || !j.ok) { document.getElementById('script-info').textContent = <%=luci.jsonc.stringify(translate([[Failed to read status]]))%>; return; }
+  document.getElementById('script-info').innerHTML =
+    <%=luci.jsonc.stringify(translate([[<span class="pvgn-note"> Current server: <b>]]))%> + pvgnEsc(j.realm_ip) + ':' + pvgnEsc(j.port) +
+    <%=luci.jsonc.stringify(translate([[</b> Gateway name: <b>]]))%> + pvgnEsc(j.servername || 'PvPGN') + '</b> · realm: ' + pvgnEsc(j.realm_name || 'D2CS') + '</span>';
+});
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

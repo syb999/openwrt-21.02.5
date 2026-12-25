@@ -1,0 +1,8 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,3 +22,5 @@
+         add_test(NAME ${test_name}Test COMMAND ${test_name})
+     endforeach()
+ endif()
++
++install(TARGETS avi2smk smk2avi RUNTIME DESTINATION bin)

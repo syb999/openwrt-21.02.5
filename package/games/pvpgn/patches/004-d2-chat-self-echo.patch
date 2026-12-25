@@ -1,0 +1,43 @@
+--- a/src/bnetd/message.h	2026-12-24 21:58:08.021341609 +0800
++++ b/src/bnetd/message.h	2026-12-24 21:58:10.845371722 +0800
+@@ -143,6 +143,7 @@
+ 		extern int message_send_text(t_connection * dst, t_message_type type, t_connection * src, std::string text);
+ 		extern int message_send_text(t_connection * dst, t_message_type type, t_connection * src, char const * text);
+ 		extern std::string d2_chat_from_client(std::string const & input, t_connection const * src);
++		extern bool d2_chat_is_client(t_connection const * c);
+ 		extern int message_send_formatted(t_connection * dst, char const * text);
+ 		extern int message_send_file(t_connection * dst, std::FILE * fd);
+ 		extern int messagebox_show(t_connection * dst, char const * text, char const * caption = "", int type = SERVER_MESSAGEBOX_OK);
+--- a/src/bnetd/message.cpp	2026-12-24 21:58:08.021341609 +0800
++++ b/src/bnetd/message.cpp	2026-12-24 21:58:10.849371765 +0800
+@@ -984,7 +984,7 @@
+ 		}
+ 
+ 
+-		static bool d2_chat_is_client(t_connection const * c)
++		bool d2_chat_is_client(t_connection const * c)
+ 		{
+ 			if (!c)
+ 				return false;
+--- a/src/bnetd/handle_bnet.cpp	2026-12-24 21:58:08.021341609 +0800
++++ b/src/bnetd/handle_bnet.cpp	2026-12-24 21:58:10.849371765 +0800
+@@ -3766,8 +3766,18 @@
+ 
+ 				if (msgtext[0] == '/')
+ 					handle_command(c, msgtext);
+-				else if (channel && !conn_quota_exceeded(c, msgtext))
++				else if (channel && !conn_quota_exceeded(c, msgtext)) {
+ 					channel_message_send(channel, message_type_talk, c, msgtext);
++					/* D2 draws its own local echo from the narrow input
++					 * buffer (GBK on Chinese locales), which shows as ???? .
++					 * Send the normalized text back to the speaker as a
++					 * server chat event so they see readable Chinese too. */
++					bool nonascii = false;
++					for (char const * p = msgtext; *p; ++p)
++						if ((unsigned char)*p >= 0x80) { nonascii = true; break; }
++					if (nonascii && d2_chat_is_client(c))
++						message_send_text(c, message_type_talk, c, msgtext);
++				}
+ 				/* else discard */
+ 			}
+ 

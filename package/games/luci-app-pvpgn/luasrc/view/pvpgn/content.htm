@@ -1,0 +1,192 @@
+<%+header%>
+
+<style>
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:6px 0 4px; }
+.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:170px; }
+.pvgn-field input, .pvgn-field select { width:100%; box-sizing:border-box; }
+.pvgn-note { opacity:.78; font-size:12px; margin:6px 0; line-height:1.6; }
+.pvgn-code { padding:8px 10px; border-radius:4px; background:rgba(128,128,128,.10); border:1px solid rgba(128,128,128,.35); font-family:monospace; font-size:12px; white-space:pre-wrap; }
+.pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; }
+.pvgn-pill.ok { color:#2e8b57; }
+.pvgn-pill.bad { color:#c0392b; }
+textarea.pvgn-motd { width:100%; box-sizing:border-box; min-height:260px; font-family:monospace; font-size:13px; line-height:1.5; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[Daily descriptions and channel ads]])%></h2>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Daily Note (MOTD)]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[Language]])%>
+      <select class="cbi-input-select" id="motd-lang" onchange="loadMotd()">
+        <option value="zhTW"><%=translate([[zhTW (Traditional Chinese client)]])%></option>
+        <option value="zhCN"><%=translate([[zhCN (Simplified Chinese client)]])%></option>
+        <option value="enUS"><%=translate([[enUS (English client)]])%></option>
+        <option value="default"><%=translate([[default (general/other languages)]])%></option>
+      </select>
+    </label>
+    <button type="button" class="cbi-button cbi-button-reload" onclick="loadMotd()"><%=translate([[Load current note]])%></button>
+    <button type="button" class="cbi-button cbi-button-save" onclick="saveMotd()"><%=translate([[Save daily note]])%></button>
+  </div>
+  <div id="motd-info" class="pvgn-note"><%=translate([[Loading...]])%></div>
+  <textarea class="pvgn-motd cbi-input-text" id="motd-text" spellcheck="false"></textarea>
+  <div class="pvgn-note">
+    <%=translate([[The welcome instructions that players see when logging in/entering the channel will take effect on the next connection after saving (no need to restart the service). Support for PvPGN placeholders:]])%>
+    <code>%l</code> <%=translate([[player name, ]])%><code>%s</code> <%=translate([[server name, ]])%><code>%H</code> <%=translate([[host, ]])%><code>%h</code> <%=translate([[location, ]])%><code>%v</code> <%=translate([[version, ]])%>
+    <code>%a</code> <%=translate([[accounts, ]])%><code>%U</code> <%=translate([[online players, ]])%><code>%N</code> <%=translate([[game type, ]])%><code>%G</code> <%=translate([[games, ]])%><code>%g</code> <%=translate([[player game, ]])%>
+    <code>%c</code> <%=translate([[channels, ]])%><code>%M%m</code> <%=translate([[End tag. Note that zhTW client uses traditional fonts, and simplified special characters may appear as]])%> <code>?</code>。
+  </div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Channel Top Ad Banner]])%></legend>
+  <div id="ad-current" class="pvgn-note"><%=translate([[Loading...]])%></div>
+  <table class="table cbi-section-table">
+    <thead><tr class="tr"><th class="th"><%=translate([[file name]])%></th><th class="th"><%=translate([[Client]])%></th><th class="th"><%=translate([[Link]])%></th><th class="th"><%=translate([[Size]])%></th><th class="th"><%=translate([[Dimensions]])%></th><th class="th"><%=translate([[Status]])%></th><th class="th"><%=translate([[download]])%></th></tr></thead>
+    <tbody id="ad-list"><tr class="tr"><td class="td" colspan="7"><%=translate([[Loading...]])%></td></tr></tbody>
+  </table>
+  <div class="pvgn-form" style="margin-top:10px;">
+    <label class="pvgn-field"><%=translate([[Upload banner file (Diablo II: .smk or .avi; W3: .png/.mng)]])%>
+      <input type="file" class="cbi-input-file" id="ad-file" accept=".smk,.avi,.pcx,.png,.mng">
+    </label>
+    <label class="pvgn-field"><%=translate([[Target URL (optional)]])%>
+      <input type="text" class="cbi-input-text" id="ad-url" placeholder="https://example.com">
+    </label>
+    <label class="pvgn-field"><%=translate([[Client]])%>
+      <select class="cbi-input-select" id="ad-client">
+        <option value="D2XP">Diablo II: LoD (D2XP)</option>
+        <option value="D2DV">Diablo II Classic (D2DV)</option>
+        <option value="NULL"><%=translate([[All clients (NULL)]])%></option>
+        <option value="W3XP">Warcraft III: TFT (W3XP)</option>
+        <option value="WAR3">Warcraft III: RoC (WAR3)</option>
+      </select>
+    </label>
+    <button type="button" class="cbi-button cbi-button-apply" onclick="uploadAd()"><%=translate([[Upload & apply banner]])%></button>
+    <button type="button" class="cbi-button cbi-button-reset" onclick="clearAd()"><%=translate([[Restore default banner]])%></button>
+  </div>
+  <div class="pvgn-note">
+    <%=translate([[Diablo II channel top bar uses a Smacker (.smk) animation; the size must be 468 x 60 pixels.]])%>
+    <%=translate([[This page supports two upload types: .smk is applied directly; .avi is automatically converted to .smk by avi2smk in the background.]])%>
+    <br>
+    <%=translate([[AVI requirements: 468 x 60, 24-bit uncompressed RGB/BGR (rawvideo), and width divisible by 4. Use ffmpeg to create an AVI from an image or video:]])%>
+    <div class="pvgn-code">ffmpeg -loop 1 -i banner.png -t 6 -r 10 \
+  -vf "scale=468:60:force_original_aspect_ratio=decrease,pad=468:60:(ow-iw)/2:(oh-ih)/2" \
+  -c:v rawvideo -pix_fmt bgr24 banner.avi</div>
+    <%=translate([[You can also upload an existing 468x60 .smk; Warcraft III supports PNG/MNG (SMK/AVI is not supported).]])%>
+    <%=translate([[After a successful upload, it becomes the only custom banner and PvPGN is restarted to apply it.]])%>
+  </div>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+var PVGN_ADDOWN = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "adfile")%>';
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnApi(action, params) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  if (params) for (var k in params) {
+    if (params[k] !== undefined && params[k] !== null) body.append(k, params[k]);
+  }
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+function loadMotd() {
+  var lang = document.getElementById('motd-lang').value;
+  var info = document.getElementById('motd-info');
+  info.textContent = <%=luci.jsonc.stringify(translate([[Loading...]]))%>;
+  pvgnApi('motd-get', { lang: lang }).then(function(j) {
+    if (!j || !j.ok) { info.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Read failed]]))%>; return; }
+    document.getElementById('motd-text').value = j.text || '';
+    info.innerHTML = <%=luci.jsonc.stringify(translate([[File:<code>]]))%> + pvgnEsc(j.path) + '</code> ' + (j.exists ? <%=luci.jsonc.stringify(translate([[Exists]]))%> : <%=luci.jsonc.stringify(translate([[Does not exist (general description is displayed and will be created after saving)]]))%>);
+    pvgnMsg('');
+  }).catch(function(e) { info.textContent = <%=luci.jsonc.stringify(translate([[Read failed: ]]))%> + e.message; });
+}
+function saveMotd() {
+  var lang = document.getElementById('motd-lang').value;
+  var text = document.getElementById('motd-text').value;
+  pvgnApi('motd-set', { lang: lang, text: text }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Save failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Daily note saved to ]]))%> + j.path + ' (' + j.bytes + <%=luci.jsonc.stringify(translate([[ byte)]]))%>);
+    loadMotd();
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+function loadAd() {
+  pvgnApi('ad-get').then(function(j) {
+    if (!j || !j.ok) { document.getElementById('ad-list').innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="7"> read failed</td></tr>]]))%>; return; }
+    var rows = '';
+    (j.ads || []).forEach(function(a) {
+      var dim = (a.width && a.height) ? (a.width + ' x ' + a.height) : '-';
+      rows += '<tr class="tr">' +
+        '<td class="td">' + pvgnEsc(a.filename) + '</td>' +
+        '<td class="td">' + pvgnEsc(a.client || 'NULL') + '</td>' +
+        '<td class="td">' + (a.url ? pvgnEsc(a.url) : '-') + '</td>' +
+        '<td class="td">' + fmtSize(a.size) + '</td>' +
+        '<td class="td">' + pvgnEsc(dim) + '</td>' +
+        '<td class="td">' + (a.exists ? <%=luci.jsonc.stringify(translate([[The file <span class="pvgn-pill ok"> exists in </span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad"> is missing</span>]]))%>) + '</td>' +
+        '<td class="td">' + (a.exists ? '<a class="cbi-button cbi-button-download" href="' + PVGN_ADDOWN + '?name=' + encodeURIComponent(a.filename) + <%=luci.jsonc.stringify(translate([[">Download</a>]]))%> : '-') + '</td></tr>';
+    });
+    document.getElementById('ad-list').innerHTML = rows || <%=luci.jsonc.stringify(translate([[There is no advertising entry in <tr class="tr"><td class="td" colspan="7">ad.json</td></tr>]]))%>;
+    document.getElementById('ad-current').innerHTML =
+      (j.custom ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> is currently using a custom banner </span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill"> currently uses the default banner </span>]]))%>) +
+      <%=luci.jsonc.stringify(translate([[Configuration: ]]))%> + '<code>' + pvgnEsc(j.path) + '</code>';
+  }).catch(function(e) { document.getElementById('ad-list').innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="7"> read failed: ]]))%> + pvgnEsc(e.message) + '</td></tr>'; });
+}
+function uploadAd() {
+  var inp = document.getElementById('ad-file');
+  if (!inp.files || !inp.files.length) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please select a banner file first]]))%>, true); return; }
+  var file = inp.files[0];
+  var fd = new FormData();
+  fd.append('do', 'ad-upload');
+  fd.append('filename', file.name);
+  fd.append('url', document.getElementById('ad-url').value.trim());
+  fd.append('client', document.getElementById('ad-client').value);
+  fd.append('file', file, file.name);
+  pvgnMsg(<%=luci.jsonc.stringify(translate([[Uploading...]]))%>);
+  fetch(PVGN_API, { method: 'POST', credentials: 'same-origin', body: fd })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Upload failed]]))%>, true); return; }
+      pvgnMsg(<%=luci.jsonc.stringify(translate([[Banner applied: ]]))%> + j.filename + ' (' + fmtSize(j.size) +
+        (j.width ? ', ' + j.width + 'x' + j.height : '') +
+        (j.converted_from ? <%=luci.jsonc.stringify(translate([[, converted from ]]))%> + j.converted_from.toUpperCase() + <%=luci.jsonc.stringify(translate([[ automatically]]))%> : '') +
+        <%=luci.jsonc.stringify(translate([[), the service has been restarted]]))%>);
+      inp.value = '';
+      loadAd();
+    }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Upload failed: ]]))%> + e.message, true); });
+}
+function clearAd() {
+  if (!confirm(<%=luci.jsonc.stringify(translate([[Confirm to restore default ad banners and restart PvPGN?]]))%>)) return;
+  pvgnApi('ad-clear').then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Operation failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Default banner restored; service restarted]]))%>);
+    loadAd();
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
+document.addEventListener('DOMContentLoaded', function() { loadMotd(); loadAd(); });
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

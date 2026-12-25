@@ -1,0 +1,391 @@
+--- a/src/common/setup_before.h
++++ b/src/common/setup_before.h
+@@ -229,6 +229,7 @@
+ const unsigned BNETD_MAIL_SUPPORT = 0;
+ const unsigned BNETD_MAIL_QUOTA = 5;
+ const char * const BNETD_LOG_NOTICE = "*** Please note this channel is logged! ***";
++const char * const BNETD_D2_CHAT_ENCODING = "cp936"; /* D2 Battle.net chat output encoding */
+ const unsigned BNETD_HASHTABLE_SIZE = 61;
+ const int BNETD_REALM_PORT = 6113;  /* where D2CS listens */
+ const char * const BNETD_TELNET_ADDRS = ""; /* this means none */
+--- a/src/bnetd/prefs.h
++++ b/src/bnetd/prefs.h
+@@ -112,6 +112,7 @@
+ 		extern unsigned int prefs_get_mail_quota(void);
+ 		extern char const * prefs_get_maildir(void);
+ 		extern char const * prefs_get_log_notice(void);
++		extern char const * prefs_get_d2_chat_encoding(void);
+ 		extern unsigned int prefs_get_savebyname(void);
+ 		extern unsigned int prefs_get_allow_bad_version(void);
+ 		extern unsigned int prefs_get_allow_unknown_version(void);
+--- a/src/bnetd/prefs.cpp
++++ b/src/bnetd/prefs.cpp
+@@ -117,6 +117,7 @@
+ 			unsigned int mail_quota;
+ 			char const * maildir;
+ 			char const * log_notice;
++			char const * d2_chat_encoding;
+ 			unsigned int savebyname;
+ 			unsigned int allow_bad_version;
+ 			unsigned int allow_unknown_version;
+@@ -501,6 +502,10 @@
+ 		static const char *conf_get_log_notice(void);
+ 		static int conf_setdef_log_notice(void);
+ 
++		static int conf_set_d2_chat_encoding(const char *valstr);
++		static const char *conf_get_d2_chat_encoding(void);
++		static int conf_setdef_d2_chat_encoding(void);
++
+ 		static int conf_set_savebyname(const char *valstr);
+ 		static const char *conf_get_savebyname(void);
+ 		static int conf_setdef_savebyname(void);
+@@ -862,6 +867,7 @@
+ 			{ "mail_quota", conf_set_mail_quota, conf_get_mail_quota, conf_setdef_mail_quota },
+ 			{ "maildir", conf_set_maildir, conf_get_maildir, conf_setdef_maildir },
+ 			{ "log_notice", conf_set_log_notice, conf_get_log_notice, conf_setdef_log_notice },
++			{ "d2_chat_encoding", conf_set_d2_chat_encoding, conf_get_d2_chat_encoding, conf_setdef_d2_chat_encoding },
+ 			{ "savebyname", conf_set_savebyname, conf_get_savebyname, conf_setdef_savebyname },
+ 			{ "allow_bad_version", conf_set_allow_bad_version, conf_get_allow_bad_version, conf_setdef_allow_bad_version },
+ 			{ "allow_unknown_version", conf_set_allow_unknown_version, conf_get_allow_unknown_version, conf_setdef_allow_unknown_version },
+@@ -2599,6 +2605,27 @@
+ 		}
+ 
+ 
++		extern char const * prefs_get_d2_chat_encoding(void)
++		{
++			return prefs_runtime_config.d2_chat_encoding;
++		}
++
++		static int conf_set_d2_chat_encoding(const char *valstr)
++		{
++			return conf_set_str(&prefs_runtime_config.d2_chat_encoding, valstr, NULL);
++		}
++
++		static int conf_setdef_d2_chat_encoding(void)
++		{
++			return conf_set_str(&prefs_runtime_config.d2_chat_encoding, NULL, BNETD_D2_CHAT_ENCODING);
++		}
++
++		static const char* conf_get_d2_chat_encoding(void)
++		{
++			return prefs_runtime_config.d2_chat_encoding;
++		}
++
++
+ 		extern unsigned int prefs_get_savebyname(void)
+ 		{
+ 			return prefs_runtime_config.savebyname;
+--- a/src/bnetd/message.h
++++ b/src/bnetd/message.h
+@@ -99,6 +99,7 @@
+ 			t_conn_class * classes;    /* classes of cached message connections */
+ 			unsigned int * dstflags;   /* overlaid flags of cached messages */
+ 			t_message_class * mclasses; /* classes of cached messages */
++			t_tag * gamelangs;         /* target gamelangs of cached messages */
+ 			/* ---- */
+ 			t_message_type type;       /* format of message */
+ 			t_connection * src;        /* originator message */
+--- a/src/bnetd/message.cpp
++++ b/src/bnetd/message.cpp
+@@ -23,6 +23,9 @@
+ #include <cstring>
+ #include <cerrno>
+ #include <string>
++#include <vector>
++#include <iconv.h>
++#include <cctype>
+ 
+ #include "compat/gethostname.h"
+ #include "common/xalloc.h"
+@@ -981,6 +984,197 @@
+ 		}
+ 
+ 
++		static bool d2_chat_is_client(t_connection const * c)
++		{
++			if (!c)
++				return false;
++			t_clienttag tag = conn_get_clienttag(c);
++			return (tag == CLIENTTAG_DIABLO2DV_UINT) ||
++			       (tag == CLIENTTAG_DIABLO2XP_UINT) ||
++			       (tag == CLIENTTAG_DIABLO2ST_UINT);
++		}
++
++		static bool d2_utf8_next(std::string const & s, std::size_t & pos, unsigned int & cp)
++		{
++			if (pos >= s.size())
++				return false;
++			unsigned char c = (unsigned char)s[pos];
++			if (c < 0x80) {
++				cp = c;
++				pos += 1;
++				return true;
++			}
++			unsigned int need = 0;
++			unsigned int minv = 0;
++			if ((c & 0xE0) == 0xC0) { need = 1; cp = c & 0x1F; minv = 0x80; }
++			else if ((c & 0xF0) == 0xE0) { need = 2; cp = c & 0x0F; minv = 0x800; }
++			else if ((c & 0xF8) == 0xF0) { need = 3; cp = c & 0x07; minv = 0x10000; }
++			else return false;
++			if (pos + need >= s.size())
++				return false;
++			for (unsigned int k = 1; k <= need; ++k) {
++				unsigned char b = (unsigned char)s[pos + k];
++				if ((b & 0xC0) != 0x80)
++					return false;
++				cp = (cp << 6) | (b & 0x3F);
++			}
++			if (cp < minv || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
++				return false;
++			pos += need + 1;
++			return true;
++		}
++
++		static char const * d2_emoji_replacement(unsigned int cp)
++		{
++			static const struct { unsigned int cp; char const * txt; } tbl[] = {
++				{ 0x1F600, ":D" }, { 0x1F603, ":D" }, { 0x1F604, ":D" }, { 0x1F601, ":D" },
++				{ 0x1F606, "XD" }, { 0x1F605, "XD" }, { 0x1F602, "XD" }, { 0x1F923, "XD" },
++				{ 0x1F642, ":)" }, { 0x1F60A, ":)" }, { 0x1F607, ":)" }, { 0x1F609, ";)" },
++				{ 0x1F60F, ";)" }, { 0x1F60D, "<3" }, { 0x1F970, "<3" }, { 0x1F618, "<3" },
++				{ 0x1F617, "<3" }, { 0x1F61A, "<3" }, { 0x1F60E, "8)" }, { 0x1F633, "8-)" },
++				{ 0x1F914, ":?" }, { 0x1F62D, "T_T" }, { 0x1F622, ":'(" }, { 0x1F62A, ":(" },
++				{ 0x1F616, ";(" }, { 0x1F621, ">:(" }, { 0x1F620, ">:(" }, { 0x1F92C, ">:(" },
++				{ 0x1F631, "O_O" }, { 0x1F632, "O_O" }, { 0x1F62E, ":O" }, { 0x1F634, "-_-" },
++				{ 0x1F644, ":-/" }, { 0x1F612, ":-/" }, { 0x1F615, ":-/" }, { 0x1F60B, ":P" },
++				{ 0x1F61B, ":P" }, { 0x1F61C, ";P" }, { 0x1F61D, "XP" }, { 0x1F629, "D:" },
++				{ 0x1F44D, "(y)" }, { 0x1F44E, "(n)" }, { 0x1F44F, "[clap]" }, { 0x1F64F, "[pray]" },
++				{ 0x1F64C, "[yay]" }, { 0x1F4AA, "[flex]" }, { 0x1F44B, "[wave]" },
++				{ 0x1F525, "[fire]" }, { 0x1F389, "[party]" }, { 0x1F480, "x_x" },
++				{ 0x1F91D, "[handshake]" }, { 0x1F440, "[eyes]" }, { 0x1F4A9, "[poop]" },
++				{ 0x2764, "<3" }, { 0x1F495, "<3" }, { 0x1F496, "<3" }, { 0x1F497, "<3" },
++				{ 0x1F498, "<3" }, { 0x1F49A, "<3" }, { 0x1F49B, "<3" }, { 0x1F49C, "<3" },
++				{ 0x1F49D, "<3" }, { 0x2B50, "*" }, { 0x1F31F, "*" },
++				{ 0x2705, "[OK]" }, { 0x274C, "[X]" }
++			};
++			for (std::size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); ++i)
++				if (tbl[i].cp == cp)
++					return tbl[i].txt;
++			return NULL;
++		}
++
++		static bool d2_is_emoji_codepoint(unsigned int cp)
++		{
++			return (cp >= 0x1F000 && cp <= 0x1FAFF);
++		}
++
++		static std::string d2_chat_to_client(std::string const & input, t_connection const * dst)
++		{
++			if (!dst || !d2_chat_is_client(dst))
++				return input;
++
++			char const * cfg = prefs_get_d2_chat_encoding();
++			std::string mode;
++			if (cfg) {
++				for (char const * p = cfg; *p; ++p) {
++					unsigned char ch = (unsigned char)*p;
++					if (ch == ' ' || ch == '	' || ch == '\r' || ch == '\n')
++						continue;
++					mode.push_back((char)std::tolower(ch));
++				}
++			}
++			if (mode.empty() || mode == "off" || mode == "none" || mode == "raw" ||
++			    mode == "utf8" || mode == "utf-8")
++				return input;
++
++			std::string target;
++			if (mode == "auto") {
++				t_tag lang = conn_get_gamelang(dst);
++				if (lang == GAMELANG_CHINESE_T_UINT) target = "CP950";
++				else if (lang == GAMELANG_CHINESE_S_UINT) target = "CP936";
++				else if (lang == GAMELANG_KOREAN_UINT) target = "CP949";
++				else if (lang == GAMELANG_JAPANESE_UINT) target = "CP932";
++				else if (lang == GAMELANG_RUSSIAN_UINT) target = "CP1251";
++				else if (lang == GAMELANG_POLISH_UINT || lang == GAMELANG_CZECH_UINT) target = "CP1250";
++				else target = "CP1252";
++			} else if (mode == "cp936" || mode == "gbk" || mode == "gb2312" || mode == "gb18030") {
++				target = "CP936";
++			} else if (mode == "cp950" || mode == "big5") {
++				target = "CP950";
++			} else if (mode == "cp949" || mode == "euckr" || mode == "uhc") {
++				target = "CP949";
++			} else if (mode == "cp932" || mode == "sjis" || mode == "shift_jis" || mode == "shift-jis") {
++				target = "CP932";
++			} else if (mode == "cp1251" || mode == "windows-1251") {
++				target = "CP1251";
++			} else if (mode == "cp1250" || mode == "windows-1250") {
++				target = "CP1250";
++			} else if (mode == "cp1252" || mode == "windows-1252" || mode == "latin1") {
++				target = "CP1252";
++			} else {
++				target = mode;
++			}
++
++			if (target.empty() || target == "utf-8" || target == "UTF-8")
++				return input;
++
++			bool has_high = false;
++			for (std::size_t i = 0; i < input.size(); ++i)
++				if ((unsigned char)input[i] >= 0x80) { has_high = true; break; }
++			if (!has_high)
++				return input;
++
++			/* Only rewrite text that really is UTF-8.  Legacy ANSI clients are passed through. */
++			std::size_t check = 0;
++			unsigned int cp = 0;
++			while (check < input.size()) {
++				if (!d2_utf8_next(input, check, cp))
++					return input;
++			}
++
++			iconv_t cd = iconv_open(target.c_str(), "UTF-8");
++			if (cd == (iconv_t)-1) {
++				eventlog(eventlog_level_warn, __FUNCTION__, "iconv_open(UTF-8 -> {}) failed", target);
++				return input;
++			}
++
++			std::string out;
++			out.reserve(input.size());
++			std::size_t pos = 0;
++			while (pos < input.size()) {
++				std::size_t start = pos;
++				if (!d2_utf8_next(input, pos, cp))
++					break;
++				if (cp == 0xFE0F || cp == 0x200D || cp == 0x20E3 ||
++				    (cp >= 0x1F3FB && cp <= 0x1F3FF))
++					continue;
++				if (cp >= 0x1F1E6 && cp <= 0x1F1FF) {
++					std::size_t next = pos;
++					unsigned int cp2 = 0;
++					if (d2_utf8_next(input, next, cp2) && cp2 >= 0x1F1E6 && cp2 <= 0x1F1FF) {
++						out += "[flag]";
++						pos = next;
++					} else {
++						out += "[e]";
++					}
++					continue;
++				}
++				char const * repl = d2_emoji_replacement(cp);
++				if (repl) {
++					out += repl;
++					continue;
++				}
++				char inbuf[8];
++				std::size_t inlen = pos - start;
++				if (inlen > sizeof(inbuf))
++					inlen = sizeof(inbuf);
++				std::memcpy(inbuf, input.data() + start, inlen);
++				char outbuf[16];
++				char * inptr = inbuf;
++				std::size_t inleft = inlen;
++				char * outptr = outbuf;
++				std::size_t outleft = sizeof(outbuf);
++				std::size_t rc = iconv(cd, &inptr, &inleft, &outptr, &outleft);
++				if (rc == (std::size_t)-1 || inleft != 0) {
++					iconv(cd, NULL, NULL, NULL, NULL);
++					out += (d2_is_emoji_codepoint(cp) ? "[e]" : "?");
++				} else {
++					out.append(outbuf, (std::size_t)(outptr - outbuf));
++				}
++			}
++			iconv_close(cd);
++			return out;
++		}
++
+ 		static int message_bnet_format(t_packet * packet, t_message_type type, t_connection * me, t_connection * dst, char const * text, unsigned int dstflags)
+ 		{
+ 			if (!packet)
+@@ -1001,6 +1195,17 @@
+ 				text = temp.c_str();
+ 			}
+ 
++			/* Diablo II 1.14d sends Battle.net chat as UTF-8, but its client
++			 * interprets received chat bytes as the Windows ANSI code page.
++			 * Convert to the code page configured for the destination client. */
++			std::string d2converted;
++			if (text && dst && d2_chat_is_client(dst)) {
++				d2converted = d2_chat_to_client(text, dst);
++				if (d2converted.empty())
++					d2converted = " ";
++				text = d2converted.c_str();
++			}
++
+ 			packet_set_size(packet, sizeof(t_server_message));
+ 			packet_set_type(packet, SERVER_MESSAGE);
+ 			bn_int_set(&packet->u.server_message.player_ip, SERVER_MESSAGE_PLAYER_IP_DUMMY);
+@@ -1390,6 +1595,7 @@
+ 			message->classes = NULL;
+ 			message->dstflags = NULL;
+ 			message->mclasses = NULL;
++			message->gamelangs = NULL;
+ 			message->type = type;
+ 			message->src = src;
+ 			message->text = text;
+@@ -1423,6 +1629,8 @@
+ 				xfree(message->dstflags);
+ 			if (message->mclasses)
+ 				xfree(message->mclasses);
++			if (message->gamelangs)
++				xfree(message->gamelangs);
+ 			xfree(message);
+ 
+ 			return 0;
+@@ -1435,6 +1643,7 @@
+ 			t_packet * packet;
+ 			t_message_class mclass;
+ 			t_conn_class cclass;
++			t_tag langkey = 0;
+ 
+ 			if (!message)
+ 			{
+@@ -1444,13 +1653,15 @@
+ 
+ 			cclass = conn_get_class(dst);
+ 			mclass = conn_get_message_class(message->src, dst);
++			if (d2_chat_is_client(dst))
++				langkey = conn_get_gamelang(dst);
+ 
+-			if (message->classes && message->mclasses && message->packets && message->dstflags)
++			if (message->classes && message->mclasses && message->packets && message->dstflags && message->gamelangs)
+ 			{
+ 				for (i = 0; i < message->num_cached; i++)
+ 				{
+ 					if (message->classes[i] == cclass && message->dstflags[i] == dstflags
+-						&& message->mclasses[i] == mclass)
++						&& message->mclasses[i] == mclass && message->gamelangs[i] == langkey)
+ 						return message->packets[i];
+ 				}
+ 			}
+@@ -1459,6 +1670,7 @@
+ 				t_conn_class * temp_classes;
+ 				unsigned int * temp_dstflags;
+ 				t_message_class *temp_mclasses;
++				t_tag * temp_gamelangs;
+ 
+ 				if (!message->packets)
+ 					temp_packets = (t_packet**)xmalloc(sizeof(t_packet *)*(message->num_cached + 1));
+@@ -1480,10 +1692,16 @@
+ 				else
+ 					temp_mclasses = (t_message_class*)xrealloc(message->mclasses, sizeof(t_message_class)*(message->num_cached + 1));
+ 
++				if (!message->gamelangs)
++					temp_gamelangs = (t_tag*)xmalloc(sizeof(t_tag)*(message->num_cached + 1));
++				else
++					temp_gamelangs = (t_tag*)xrealloc(message->gamelangs, sizeof(t_tag)*(message->num_cached + 1));
++
+ 				message->packets = temp_packets;
+ 				message->classes = temp_classes;
+ 				message->dstflags = temp_dstflags;
+ 				message->mclasses = temp_mclasses;
++				message->gamelangs = temp_gamelangs;
+ 			}
+ 
+ 			switch (cclass)
+@@ -1557,6 +1775,7 @@
+ 			message->classes[i] = cclass;
+ 			message->dstflags[i] = dstflags;
+ 			message->mclasses[i] = mclass;
++			message->gamelangs[i] = langkey;
+ 
+ 			return packet;
+ 		}

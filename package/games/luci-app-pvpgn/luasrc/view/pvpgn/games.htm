@@ -1,0 +1,130 @@
+<%+header%>
+
+<style>
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; white-space:nowrap; }
+.pvgn-pill.ok { color:#2e8b57; }
+.pvgn-pill.bad { color:#c0392b; }
+.pvgn-pill.off { opacity:.55; }
+.pvgn-note { opacity:.78; font-size:12px; margin:6px 0; line-height:1.55; }
+.pvgn-tags { opacity:.8; font-size:12px; }
+.pvgn-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[PvPGN supported games]])%></h2>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Service Overview]])%></legend>
+  <div id="games-summary"><%=translate([[Loading...]])%></div>
+  <div id="games-d2gs" class="pvgn-note"></div>
+  <div class="pvgn-note">
+    <%=translate([[PvPGN's bnetd natively supports many Battle.net games and needs no extra daemons;]])%>
+    <%=translate([[only Diablo II Closed Realm needs d2cs/d2dbs, and Westwood Online requires WOL enabled in server settings.]])%>
+  </div>
+  <div class="pvgn-note">
+    <%=translate([[The "D2 Linux custom server setup script" is for Diablo II running on Linux + Wine/Proton/Box64:]])%>
+    <%=translate([[After downloading, run it on the Linux host; it backs up and edits the Wine prefix user.reg gateway]])%>
+    <%=translate([[(Diablo II Battle.net gateways / BNETIP); it prefers ~/.wine-d2 by default, or specify a prefix with --prefix or WINEPREFIX.]])%>
+  </div>
+  <div class="pvgn-actions">
+    <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "settings")%>"><%=translate([[Go to server settings]])%></a>
+    <a class="cbi-button cbi-button-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "scripts")%>"><%=translate([[D2 Linux script download]])%></a>
+    <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "logs")%>"><%=translate([[View log]])%></a>
+    <button type="button" class="cbi-button cbi-button-reload" onclick="loadGames()"><%=translate([[Refresh status]])%></button>
+  </div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Game and client support]])%></legend>
+  <table class="table cbi-section-table">
+    <thead><tr class="tr"><th class="th"><%=translate([[Game]])%></th><th class="th"><%=translate([[client type]])%></th><th class="th"><%=translate([[Mode]])%></th><th class="th"><%=translate([[Status]])%></th><th class="th"><%=translate([[port]])%></th><th class="th"><%=translate([[Notes]])%></th></tr></thead>
+    <tbody id="games-body"><tr class="tr"><td class="td" colspan="6"><%=translate([[Loading...]])%></td></tr></tbody>
+  </table>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnApi(action, params) {
+  var body = new URLSearchParams();
+  body.append('do', action);
+  if (params) for (var k in params) {
+    if (params[k] !== undefined && params[k] !== null) body.append(k, params[k]);
+  }
+  return fetch(PVGN_API, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function(r) { return r.json(); });
+}
+function loadGames() {
+  var body = document.getElementById('games-body');
+  pvgnApi('games').then(function(j) {
+    if (!j || !j.ok) {
+      body.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="6"> read failed</td></tr>]]))%>;
+      pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Read failed]]))%>, true);
+      return;
+    }
+    pvgnMsg('');
+    var sum = '<div>' +
+      '<span class="pvgn-pill ' + (j.bnetd_running ? 'ok' : 'bad') + '">bnetd ' + (j.bnetd_running ? <%=luci.jsonc.stringify(translate([[Running]]))%> : <%=luci.jsonc.stringify(translate([[Not running]]))%>) + '</span>' +
+      '<span class="pvgn-pill ' + (j.d2cs_running ? 'ok' : 'bad') + '">d2cs ' + (j.d2cs_running ? <%=luci.jsonc.stringify(translate([[Running]]))%> : <%=luci.jsonc.stringify(translate([[Not running]]))%>) + '</span>' +
+      '<span class="pvgn-pill ' + (j.d2dbs_running ? 'ok' : 'bad') + '">d2dbs ' + (j.d2dbs_running ? <%=luci.jsonc.stringify(translate([[Running]]))%> : <%=luci.jsonc.stringify(translate([[Not running]]))%>) + '</span>' +
+      '<span class="pvgn-pill ' + (j.d2gs_native_running ? 'ok' : (j.d2gs_native_enabled ? 'bad' : 'off')) + '">d2gs-pvpgn ' + (j.d2gs_native_running ? <%=luci.jsonc.stringify(translate([[Running]]))%> : (j.d2gs_native_enabled ? <%=luci.jsonc.stringify(translate([[Not running]]))%> : <%=luci.jsonc.stringify(translate([[Disabled]]))%>)) + '</span>' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill"> allows clients to: ]]))%> + pvgnEsc(j.allowed_clients) + '</span>' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill">bnetd port: ]]))%> + pvgnEsc(j.port) + '</span>' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill">w3route port: ]]))%> + pvgnEsc(j.w3route_port) + '</span>' +
+      '</div>';
+    document.getElementById('games-summary').innerHTML = sum;
+    document.getElementById('games-d2gs').textContent =
+      <%=luci.jsonc.stringify(translate([[Native D2GS (d2gs-pvpgn): ]]))%> +
+      (j.d2gs_native_enabled
+        ? (j.d2gs_native_running ? <%=luci.jsonc.stringify(translate([[running]]))%> : <%=luci.jsonc.stringify(translate([[enabled but not running]]))%>)
+        : <%=luci.jsonc.stringify(translate([[disabled]]))%>) +
+      <%=luci.jsonc.stringify(translate([[　| port: ]]))%> + j.d2gs_native_port +
+      <%=luci.jsonc.stringify(translate([[　| max games: ]]))%> + j.d2gs_native_max_games +
+      <%=luci.jsonc.stringify(translate([[　| MPQ files: ]]))%> + (j.d2gs_native_mpq_ok ? <%=luci.jsonc.stringify(translate([[ready]]))%> : <%=luci.jsonc.stringify(translate([[missing]]))%>) +
+      <%=luci.jsonc.stringify(translate([[　| gameservlist: ]]))%> + j.d2gs_list;
+    var h = '';
+    j.games.forEach(function(g) {
+      var status = '';
+      status += '<span class="pvgn-pill ' + (g.enabled ? 'ok' : 'off') + '">' + (g.enabled ? <%=luci.jsonc.stringify(translate([[allowed]]))%> : <%=luci.jsonc.stringify(translate([[Disabled]]))%>) + '</span>';
+      status += '<span class="pvgn-pill ' + (g.running ? 'ok' : 'bad') + '">' + (g.running ? <%=luci.jsonc.stringify(translate([[Running]]))%> : <%=luci.jsonc.stringify(translate([[Not running]]))%>) + '</span>';
+      var ports = '';
+      (g.ports || []).forEach(function(p) {
+        ports += '<span class="pvgn-pill ' + (p.listening ? 'ok' : 'off') + '">' + p.port + (p.listening ? ' ✓' : ' ×') + '</span> ';
+      });
+      var tags = (g.tags || []).join(', ');
+      h += '<tr class="tr">' +
+        '<td class="td"><b>' + pvgnEsc(g.name) + '</b></td>' +
+        '<td class="td pvgn-tags">' + pvgnEsc(tags) + '</td>' +
+        '<td class="td">' + pvgnEsc(g.mode) + '</td>' +
+        '<td class="td">' + status + '</td>' +
+        '<td class="td">' + ports + '</td>' +
+        '<td class="td pvgn-note">' + pvgnEsc(g.note) + '</td>' +
+        '</tr>';
+    });
+    body.innerHTML = h;
+  }).catch(function(e) {
+    body.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="6"> read failed: ]]))%> + pvgnEsc(e.message) + '</td></tr>';
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true);
+  });
+}
+document.addEventListener('DOMContentLoaded', function() { loadGames(); });
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

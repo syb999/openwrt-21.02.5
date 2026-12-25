@@ -1,0 +1,20 @@
+--- a/src/bnetd/message.cpp	2026-12-24 22:20:28.398057901 +0800
++++ b/src/bnetd/message.cpp	2026-12-24 22:20:28.442058020 +0800
+@@ -1281,7 +1281,7 @@
+ 			if (text && dst && d2_chat_is_client(dst) && d2_chat_event) {
+ 				std::string composed;
+ 				if (me) {
+-					char const * tname = conn_get_chatcharname(me, dst);
++					char const * tname = conn_get_chatname(me);
+ 					if (type == message_type_emote)
+ 						composed = std::string("* ") + (tname ? tname : "") + " " + text;
+ 					else if (type == message_type_whisper || type == message_type_gameopt_whisper)
+@@ -1291,7 +1291,7 @@
+ 					else
+ 						composed = std::string("<") + (tname ? tname : "") + "> " + text;
+ 					if (tname)
+-						conn_unget_chatcharname(me, tname);
++						conn_unget_chatname(me, tname);
+ 				} else {
+ 					composed = text;
+ 				}
