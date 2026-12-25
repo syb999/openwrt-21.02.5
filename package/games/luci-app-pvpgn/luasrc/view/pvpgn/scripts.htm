@@ -9,38 +9,42 @@
 </style>
 
 <div class="cbi-map">
-<h2 name="content"><%=translate([[D2 Linux custom server script]])%></h2>
+<h2 name="content"><%=translate([[D2 custom server script (Linux / Windows)]])%></h2>
 <div id="pv-msg" class="pvgn-msg"></div>
 
 <fieldset class="cbi-section">
-  <legend><%=translate([[Diablo II running on Linux/Wine/Proton/Box64]])%></legend>
+  <legend><%=translate([[Diablo II running on Linux (Wine/Proton/Box64) or Windows]])%></legend>
   <div id="script-info"><%=translate([[Loading server information...]])%></div>
   <div class="pvgn-actions">
-    <a class="cbi-button cbi-button-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "d2linux")%>"><%=translate([[Download pvpgn-d2-linux-gateway.sh]])%></a>
+    <a class="cbi-button cbi-button-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "d2gateway")%>"><%=translate([[Download pvpgn-d2-gateway.py]])%></a>
     <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "games")%>"><%=translate([[Return to supported games]])%></a>
     <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "logs")%>"><%=translate([[View service log]])%></a>
   </div>
   <div class="pvgn-note">
-    <%=translate([[The script edits the Wine prefix user.reg to point the Battle.net gateway and BNETIP to this PvPGN server:]])%>
-    HKCU\Software\Battle.net\Configuration &#8594; Diablo II Battle.net gateways;
-    HKCU\Software\Blizzard Entertainment\Diablo II &#8594; BNETIP.
-    <%=translate([[user.reg is backed up automatically before modification.]])%>
+    <%=translate([[The Python script sets the Battle.net gateway and BNETIP to this PvPGN server on both Linux and Windows:]])%>
+    <br>Linux / Wine: <%=translate([[it backs up and edits the Wine prefix user.reg (HKCU\Software\Battle.net\Configuration -> Diablo II Battle.net gateways, and HKCU\Software\Blizzard Entertainment\Diablo II -> BNETIP).]])%>
+    <br>Windows: <%=translate([[it writes the same values to the current user HKCU registry directly via winreg (no Wine required).]])%>
   </div>
 </fieldset>
 
 <fieldset class="cbi-section">
   <legend><%=translate([[How to use]])%></legend>
-  <div class="pvgn-note"><%=translate([[1. Completely exit the Diablo II and Wine processes first (to avoid overwriting the registry when wineserver exits).]])%></div>
-  <div class="pvgn-note"><%=translate([[2. Click the button above to download the script and execute it on the Linux host running Diablo II:]])%></div>
-  <div class="pvgn-code">chmod +x pvpgn-d2-linux-gateway.sh
-sh pvpgn-d2-linux-gateway.sh</div>
-  <div class="pvgn-note">
-    <%=translate([[Default prefix is tried first]])%> <code>~/.wine-d2</code><%=translate([[, then ]])%> <code>~/.wine</code>;
-    <%=translate([[A Steam/Proton prefix or other directory can be set with]])%> <code>--prefix</code>:
-  </div>
-  <div class="pvgn-code">sh pvpgn-d2-linux-gateway.sh --prefix ~/.local/share/Steam/steamapps/compatdata/&lt;AppID&gt;/pfx
+  <div class="pvgn-note"><%=translate([[1. Completely exit Diablo II (Game.exe) and Wine processes first (to avoid overwriting the registry when wineserver exits).]])%></div>
+  <div class="pvgn-note"><%=translate([[2. Click the button above to download the Python script and run it on the Linux or Windows machine running Diablo II (requires Python 3):]])%></div>
+  <div class="pvgn-note"><b>Linux / Wine / Proton / Box64:</b></div>
+  <div class="pvgn-code">python3 pvpgn-d2-gateway.py
+python3 pvpgn-d2-gateway.py --prefix ~/.local/share/Steam/steamapps/compatdata/&lt;AppID&gt;/pfx
 <%=translate([[# Or:]])%>
-WINEPREFIX=/path/to/prefix sh pvpgn-d2-linux-gateway.sh</div>
+WINEPREFIX=/path/to/prefix python3 pvpgn-d2-gateway.py</div>
+  <div class="pvgn-note"><b>Windows (cmd / PowerShell):</b></div>
+  <div class="pvgn-code">python pvpgn-d2-gateway.py
+<%=translate([[# Or if python is not in PATH:]])%>
+py -3 pvpgn-d2-gateway.py</div>
+  <div class="pvgn-note">
+    <%=translate([[On Linux the default prefix is tried first]])%> <code>~/.wine-d2</code><%=translate([[, then ]])%> <code>~/.wine</code>;
+    <%=translate([[a Steam/Proton prefix or other directory can be set with]])%> <code>--prefix</code> <%=translate([[or]])%> <code>WINEPREFIX</code>.
+    <%=translate([[On Windows the script automatically writes the current user registry; no prefix argument is needed.]])%>
+  </div>
   <div class="pvgn-note">
     <%=translate([[If Game.exe is running, the script asks you to exit first; add]])%> <code>--force</code> <%=translate([[to force modification.]])%>
     <%=translate([[Afterwards, open Battle.net in the game and select the gateway name written by the script.]])%>

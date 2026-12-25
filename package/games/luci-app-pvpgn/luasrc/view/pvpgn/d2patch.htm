@@ -31,21 +31,38 @@
 </fieldset>
 
 <fieldset class="cbi-section">
-  <legend><%=translate([[How to use (Linux / Wine / Box64 host)]])%></legend>
-  <div class="pvgn-note"><%=translate([[1. Completely exit Diablo II (including the Game.exe process of wine/Box64).]])%></div>
-  <div class="pvgn-note"><%=translate([[2. Execute the patch script on the host running Diablo II (requires python3):]])%></div>
+  <legend><%=translate([[How to use (Linux / Windows)]])%></legend>
+  <div class="pvgn-note"><%=translate([[1. Completely exit Diablo II (including the game.exe process on Linux/Wine/Proton/Box64 or Windows).]])%></div>
+  <div class="pvgn-note"><%=translate([[2. Execute the patch script on the machine running Diablo II (Linux or Windows, requires Python 3):]])%></div>
+  <div class="pvgn-note"><b>Linux / Wine / Proton / Box64:</b></div>
   <div class="pvgn-code">python3 pvpgn-d2-chat-patch.py
 <%=translate([[# Or specify Game.exe manually (auto-detects /opt/diablo2/Game.exe, ~/.wine-d2/..., etc.)]])%>
 python3 pvpgn-d2-chat-patch.py --gameexe /opt/diablo2/Game.exe</div>
+  <div class="pvgn-note"><b>Windows (cmd / PowerShell):</b></div>
+  <div class="pvgn-code">python pvpgn-d2-chat-patch.py
+<%=translate([[# Or if python is not in PATH:]])%>
+py -3 pvpgn-d2-chat-patch.py
+<%=translate([[# Or specify Game.exe manually:]])%>
+python pvpgn-d2-chat-patch.py --gameexe "C:\Program Files (x86)\Diablo II\Game.exe"</div>
+  <div class="pvgn-note">
+    <%=translate([[The script auto-detects /opt/diablo2/Game.exe, Wine prefixes, the Windows registry InstallPath and Program Files, or you can specify Game.exe with]])%> <code>--gameexe</code>.
+  </div>
   <div class="pvgn-note">
     <%=translate([[The script only supports the original Diablo II 1.14d]])%> <code>Game.exe</code><%=translate([[ (3,618,792 bytes, SHA-256]])%>
     <code>631066c1649c4ea9ffe48bf97e24c00bca1f7a6759c21150f1a79982589adaaf</code>).
     <%=translate([[The first run backs up the original file as]])%> <code>Game.exe.pvpgn.bak</code><%=translate([[, and subsequent runs detect an already patched file and skip it. If an older version of the patch is installed, running the new script automatically upgrades from the backup.]])%>
   </div>
+  <div class="pvgn-note"><%=translate([[If Game.exe is running, the script asks you to exit first; add]])%> <code>--force</code> <%=translate([[to force modification.]])%></div>
+  <div class="pvgn-note"><%=translate([[On Windows, if Diablo II is installed under Program Files and writing is denied, run the command prompt or PowerShell as administrator.]])%></div>
   <div class="pvgn-note"><%=translate([[3. Restart the game and log in to the channel, enter Chinese to test. The original file backup can be restored with the following command:]])%></div>
+  <div class="pvgn-note"><b>Linux:</b></div>
   <div class="pvgn-code">python3 pvpgn-d2-chat-patch.py --restore
 <%=translate([[# Or restore manually:]])%>
 cp -f Game.exe.pvpgn.bak Game.exe</div>
+  <div class="pvgn-note"><b>Windows:</b></div>
+  <div class="pvgn-code">python pvpgn-d2-chat-patch.py --restore
+<%=translate([[# Or restore manually:]])%>
+copy /Y Game.exe.pvpgn.bak Game.exe</div>
   <div class="pvgn-note">
     <%=translate([[Note: the patch includes UTF-8 chat display, input-field display, Simplified→Traditional mapping and character-name display (without showing the account) logic.]])%>
     <%=translate([[If Game.exe is not 1.14d or has been modified, the script refuses to change it and keeps the original file.]])%>

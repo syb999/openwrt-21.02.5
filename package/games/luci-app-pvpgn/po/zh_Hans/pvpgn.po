@@ -1966,3 +1966,77 @@ msgstr "把所有复制到界面控件上的文本中的简体字转换为繁体
 msgid ", and subsequent runs detect an already patched file and skip it. If an older version of the patch is installed, running the new script automatically upgrades from the backup."
 msgstr "，后续运行会检测到已打补丁并跳过。如果客户端已安装旧版补丁，运行新版脚本会自动使用备份升级到新版。"
 
+msgid "D2 custom server script (Linux / Windows)"
+msgstr "D2 自定义服务器脚本（Linux / Windows）"
+
+msgid "Diablo II running on Linux (Wine/Proton/Box64) or Windows"
+msgstr "运行在 Linux（Wine/Proton/Box64）或 Windows 上的 Diablo II"
+
+msgid "Download pvpgn-d2-gateway.py"
+msgstr "下载 pvpgn-d2-gateway.py"
+
+msgid "The Python script sets the Battle.net gateway and BNETIP to this PvPGN server on both Linux and Windows:"
+msgstr "这个 Python 脚本会同时支持 Linux 和 Windows，把 Battle.net 网关和 BNETIP 设置为本 PvPGN 服务器："
+
+msgid "it backs up and edits the Wine prefix user.reg (HKCU\\Software\\Battle.net\\Configuration -> Diablo II Battle.net gateways, and HKCU\\Software\\Blizzard Entertainment\\Diablo II -> BNETIP)."
+msgstr "会先备份再修改 Wine 前缀的 user.reg（HKCU\\Software\\Battle.net\\Configuration -> Diablo II Battle.net gateways，以及 HKCU\\Software\\Blizzard Entertainment\\Diablo II -> BNETIP）。"
+
+msgid "it writes the same values to the current user HKCU registry directly via winreg (no Wine required)."
+msgstr "会通过 winreg 直接写入当前用户 HKCU 注册表的相同键值（不需要 Wine）。"
+
+msgid "1. Completely exit Diablo II (Game.exe) and Wine processes first (to avoid overwriting the registry when wineserver exits)."
+msgstr "1. 请先完全退出 Diablo II（Game.exe）和 Wine 进程（避免 wineserver 退出时覆盖注册表）。"
+
+msgid "2. Click the button above to download the Python script and run it on the Linux or Windows machine running Diablo II (requires Python 3):"
+msgstr "2. 点击上面的按钮下载 Python 脚本，然后在运行 Diablo II 的 Linux 或 Windows 机器上执行（需要 Python 3）："
+
+msgid "# Or if python is not in PATH:"
+msgstr "# 或者如果 python 不在 PATH 中："
+
+msgid "On Linux the default prefix is tried first"
+msgstr "Linux 下默认优先尝试前缀"
+
+msgid ", then "
+msgstr "，其次"
+
+msgid "a Steam/Proton prefix or other directory can be set with"
+msgstr "Steam/Proton 前缀或其他目录可以用"
+
+msgid "or"
+msgstr "或"
+
+msgid "On Windows the script automatically writes the current user registry; no prefix argument is needed."
+msgstr "Windows 下脚本自动写入当前用户注册表，不需要指定前缀参数。"
+
+msgid "How to use (Linux / Windows)"
+msgstr "使用方法（Linux / Windows）"
+
+msgid "1. Completely exit Diablo II (including the game.exe process on Linux/Wine/Proton/Box64 or Windows)."
+msgstr "1. 请先完全退出 Diablo II（包括 Linux/Wine/Proton/Box64 或 Windows 上的 Game.exe 进程）。"
+
+msgid "2. Execute the patch script on the machine running Diablo II (Linux or Windows, requires Python 3):"
+msgstr "2. 在运行 Diablo II 的机器上执行补丁脚本（Linux 或 Windows，需要 Python 3）："
+
+msgid "# Or specify Game.exe manually:"
+msgstr "# 或者手动指定 Game.exe："
+
+msgid "The script auto-detects /opt/diablo2/Game.exe, Wine prefixes, the Windows registry InstallPath and Program Files, or you can specify Game.exe with"
+msgstr "脚本会自动查找 /opt/diablo2/Game.exe、Wine 前缀、Windows 注册表 InstallPath 和 Program Files，也可以用 --gameexe 手动指定 Game.exe。"
+
+msgid " (3,618,792 bytes, SHA-256"
+msgstr "（3,618,792 字节，SHA-256"
+
+msgid "The \"D2 custom server script\" supports Diablo II running on Linux (Wine/Proton/Box64) and Windows:"
+msgstr "“D2 自定义服务器脚本”支持运行在 Linux（Wine/Proton/Box64）和 Windows 上的 Diablo II："
+
+msgid "On Linux it backs up and edits the Wine prefix user.reg gateway; on Windows it writes the HKCU registry directly (Diablo II Battle.net gateways / BNETIP)."
+msgstr "Linux 下会备份并修改 Wine 前缀 user.reg 的网关；Windows 下会直接写入 HKCU 注册表（Diablo II Battle.net gateways / BNETIP）。"
+
+msgid "The Linux default prefix is ~/.wine-d2, or specify one with --prefix or WINEPREFIX."
+msgstr "Linux 默认前缀是 ~/.wine-d2，也可以用 --prefix 或 WINEPREFIX 指定。"
+
+msgid "D2 custom server script download"
+msgstr "D2 自定义服务器脚本下载"
+
+msgid "On Windows, if Diablo II is installed under Program Files and writing is denied, run the command prompt or PowerShell as administrator."
+msgstr "Windows 下如果 Diablo II 安装在 Program Files 且没有写入权限，请以管理员身份运行命令提示符或 PowerShell。"

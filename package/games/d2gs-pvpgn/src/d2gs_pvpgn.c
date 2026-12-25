@@ -71,6 +71,7 @@
 typedef struct {
     uint8_t *p;
     size_t len, cap;
+    int err;
 } Buf;
 
 static void die(const char *fmt, ...) {
@@ -83,32 +84,40 @@ static void die(const char *fmt, ...) {
 }
 
 static void blog(const char *fmt, ...) {
-    char ts[32];
+    char ts[32], body[768], line[1024];
     time_t t = time(NULL);
     struct tm tmv;
     localtime_r(&t, &tmv);
     strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
     va_list ap;
     va_start(ap, fmt);
-    printf("%s d2gs-pvpgn: ", ts);
-    vprintf(fmt, ap);
-    printf("\n");
-    fflush(stdout);
+    vsnprintf(body, sizeof(body), fmt, ap);
     va_end(ap);
+    int n = snprintf(line, sizeof(line), "%s d2gs-pvpgn: %s\n", ts, body);
+    if (n <= 0) return;
+    if ((size_t)n >= sizeof(line)) n = (int)sizeof(line) - 1;
+    flockfile(stdout);
+    fwrite(line, 1, (size_t)n, stdout);
+    fflush(stdout);
+    funlockfile(stdout);
 }
 
 static int b_reserve(Buf *b, size_t n) {
+    if (b->err) return -1;
+    if (n > SIZE_MAX - b->len) { b->err = 1; return -1; }
     if (b->len + n <= b->cap) return 0;
     size_t cap = b->cap ? b->cap : 256;
-    while (cap < b->len + n) cap *= 2;
+    while (cap < b->len + n) {
+        if (cap > SIZE_MAX / 2) { cap = b->len + n; break; }
+        cap *= 2;
+    }
     uint8_t *p = realloc(b->p, cap);
-    if (!p) return -1;
+    if (!p) { b->err = 1; return -1; }
     b->p = p;
     b->cap = cap;
     return 0;
 }
-static void b_free(Buf *b) { free(b->p); b->p = NULL; b->len = b->cap = 0; }
-static void b_put8(Buf *b, uint8_t v) { if (!b_reserve(b, 1)) b->p[b->len++] = v; }
+static void b_free(Buf *b) { free(b->p); b->p = NULL; b->len = b->cap = 0; b->err = 0; }
 static void b_put16(Buf *b, uint16_t v) {
     if (!b_reserve(b, 2)) { b->p[b->len++] = v & 0xff; b->p[b->len++] = (v >> 8) & 0xff; }
 }
@@ -123,9 +132,10 @@ static void b_put32(Buf *b, uint32_t v) {
 static void b_putcstr(Buf *b, const char *s) {
     if (!s) s = "";
     size_t n = strlen(s) + 1;
-    if (!b_reserve(b, n)) { memcpy(b->p + b->len, s, n); b->len += n; }
+    if (!b_reserve(b, n)) { if (n > 1) memcpy(b->p + b->len, s, n - 1); b->p[b->len + n - 1] = 0; b->len += n; }
 }
 static void b_putbytes(Buf *b, const void *d, size_t n) {
+    if (!n) return;
     if (!b_reserve(b, n)) { memcpy(b->p + b->len, d, n); b->len += n; }
 }
 
@@ -161,12 +171,14 @@ static int send_all(int fd, const void *buf, size_t n) {
             if (errno == EINTR) continue;
             return -1;
         }
+        if (r == 0) return -1;
         sent += (size_t)r;
     }
     return 0;
 }
 
-static int tcp_connect(const char *host, uint16_t port) {
+static int tcp_connect_ex(const char *host, uint16_t port, int connect_ms,
+                          int send_timeout_s, int recv_timeout_s) {
     char pbuf[16];
     snprintf(pbuf, sizeof(pbuf), "%u", (unsigned)port);
     struct addrinfo hints, *res = NULL;
@@ -182,7 +194,33 @@ static int tcp_connect(const char *host, uint16_t port) {
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
-        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        if (rc < 0 && errno == EINPROGRESS) {
+            struct pollfd pfd = {.fd = fd, .events = POLLOUT, .revents = 0};
+            int pr;
+            do {
+                pr = poll(&pfd, 1, connect_ms);
+            } while (pr < 0 && errno == EINTR);
+            if (pr > 0) {
+                int soerr = 0;
+                socklen_t sl = sizeof(soerr);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr == 0)
+                    rc = 0;
+                else {
+                    errno = soerr ? soerr : EIO;
+                    rc = -1;
+                }
+            } else {
+                if (pr == 0) errno = ETIMEDOUT;
+                rc = -1;
+            }
+        }
+        if (rc == 0) {
+            if (flags >= 0) fcntl(fd, F_SETFL, flags);
+            break;
+        }
         close(fd);
         fd = -1;
     }
@@ -191,7 +229,25 @@ static int tcp_connect(const char *host, uint16_t port) {
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+#ifdef TCP_KEEPIDLE
+    int idle = 30, intvl = 10, cnt = 3;
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#endif
+    if (send_timeout_s > 0) {
+        struct timeval tv = {.tv_sec = send_timeout_s, .tv_usec = 0};
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    }
+    if (recv_timeout_s > 0) {
+        struct timeval tv = {.tv_sec = recv_timeout_s, .tv_usec = 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    }
     return fd;
+}
+
+static int tcp_connect(const char *host, uint16_t port) {
+    return tcp_connect_ex(host, port, 5000, 5, 0);
 }
 
 /* ---------------- configuration ---------------- */
@@ -237,6 +293,7 @@ static struct {
     int used;
     int active;
     int had_player;
+    int closing;
     time_t empty_since;
 } g_games[MAX_GAMES];
 
@@ -249,6 +306,15 @@ static struct {
     int used;
 } g_joins[MAX_JOGS];
 
+static void copy_cstr(char *dst, size_t cap, const char *src, size_t maxlen) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = 0; return; }
+    size_t n = strnlen(src, maxlen);
+    if (n >= cap) n = cap - 1;
+    if (n) memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
 static int game_exists_locked(uint32_t id) {
     for (int i = 0; i < MAX_GAMES; i++)
         if (g_games[i].used && g_games[i].game_id == id) return 1;
@@ -256,18 +322,22 @@ static int game_exists_locked(uint32_t id) {
 }
 static void games_add(uint32_t id, const char *name) {
     pthread_mutex_lock(&g_games_mu);
+    int placed = 0;
     for (int i = 0; i < MAX_GAMES; i++) {
         if (!g_games[i].used) {
             g_games[i].used = 1;
             g_games[i].game_id = id;
             g_games[i].active = 0;
             g_games[i].had_player = 0;
+            g_games[i].closing = 0;
             g_games[i].empty_since = 0;
             snprintf(g_games[i].name, sizeof(g_games[i].name), "%s", name ? name : "");
+            placed = 1;
             break;
         }
     }
     pthread_mutex_unlock(&g_games_mu);
+    if (!placed) blog("games_add: table full, game id=%u not tracked", id);
 }
 static void games_remove(uint32_t id) {
     pthread_mutex_lock(&g_games_mu);
@@ -312,6 +382,7 @@ static int d2cs_send(uint16_t type, uint32_t seq, const void *body, size_t blen)
     b_put16(&b, type);
     b_put32(&b, seq);
     if (blen) b_putbytes(&b, body, blen);
+    if (b.err) { b_free(&b); return -1; }
     pthread_mutex_lock(&g_cs_mu);
     int fd = g_cs_fd;
     int rc = (fd >= 0) ? send_all(fd, b.p, b.len) : -1;
@@ -330,9 +401,20 @@ typedef struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     int done;
+    int abandoned;
+    int refs;
     rd_result rc;
     rd_game_id gid;
 } CreateReq;
+
+static void createreq_release(CreateReq *r) {
+    if (!r) return;
+    if (__sync_sub_and_fetch(&r->refs, 1) == 0) {
+        pthread_cond_destroy(&r->cv);
+        pthread_mutex_destroy(&r->mu);
+        free(r);
+    }
+}
 
 static int is_event_room(const char *name) {
     if (!name || !cfg.event_prefix || !*cfg.event_prefix) return 0;
@@ -354,94 +436,131 @@ static void RD_CALL create_on_server(void *user) {
     p.max_players = 8;
     p.seed = 0;
     p.enhanced_room = is_event_room(r->name) ? 1 : 0;
+    pthread_mutex_lock(&r->mu);
+    int abandoned = r->abandoned;
+    pthread_mutex_unlock(&r->mu);
+    if (abandoned) {
+        blog("rd_game_create(\"%s\") skipped: requester already timed out", r->name);
+        createreq_release(r);
+        return;
+    }
     rd_game_id gid = 0;
     rd_result rc = rd_game_create_ex(g_server, &p, (uint32_t)sizeof(p), &gid);
-    if (rc == RD_OK) games_add(gid, r->name);
     pthread_mutex_lock(&r->mu);
-    r->rc = rc;
-    r->gid = gid;
-    r->done = 1;
-    pthread_cond_signal(&r->cv);
-    pthread_mutex_unlock(&r->mu);
-    blog("rd_game_create(\"%s\") enhanced=%u -> %s id=%u", r->name, p.enhanced_room, rd_result_string(rc), (unsigned)gid);
+    if (r->abandoned) {
+        /* The waiting d2cs thread already replied failure; destroy the newly
+         * created game immediately instead of leaving an orphan room. */
+        rc = RD_ERR_STATE;
+        r->rc = rc;
+        r->gid = gid;
+        r->done = 1;
+        pthread_cond_signal(&r->cv);
+        pthread_mutex_unlock(&r->mu);
+        if (gid) {
+            rd_result crc = rd_game_close(g_server, gid);
+            blog("rd_game_create(\"%s\") late result closed id=%u -> %s", r->name, (unsigned)gid, rd_result_string(crc));
+        }
+    } else {
+        if (rc == RD_OK) games_add(gid, r->name);
+        r->rc = rc;
+        r->gid = gid;
+        r->done = 1;
+        pthread_cond_signal(&r->cv);
+        pthread_mutex_unlock(&r->mu);
+        blog("rd_game_create(\"%s\") enhanced=%u -> %s id=%u", r->name, p.enhanced_room, rd_result_string(rc), (unsigned)gid);
+    }
+    createreq_release(r);
 }
 
 static void d2cs_handle_creategame(uint32_t seq, const uint8_t *body, size_t blen) {
-    CreateReq r;
-    memset(&r, 0, sizeof(r));
-    pthread_mutex_init(&r.mu, NULL);
-    pthread_cond_init(&r.cv, NULL);
     uint32_t result = 1, gameid = 0;
-    if (blen >= 4 && g_server) {
-        r.ladder = body[0] ? 1 : 0;
-        r.expansion = body[1] ? 1 : 0;
-        r.difficulty = body[2] <= 2 ? body[2] : 0;
-        r.hardcore = body[3] ? 1 : 0;
+    CreateReq *r = calloc(1, sizeof(*r));
+    if (!r) {
+        blog("CREATE failed: out of memory");
+    } else if (pthread_mutex_init(&r->mu, NULL) != 0) {
+        free(r);
+        r = NULL;
+    } else if (pthread_cond_init(&r->cv, NULL) != 0) {
+        pthread_mutex_destroy(&r->mu);
+        free(r);
+        r = NULL;
+    }
+    if (r) r->refs = 1; /* caller reference */
+    if (r && blen >= 4 && g_server) {
+        r->ladder = body[0] ? 1 : 0;
+        r->expansion = body[1] ? 1 : 0;
+        r->difficulty = body[2] <= 2 ? body[2] : 0;
+        r->hardcore = body[3] ? 1 : 0;
         size_t off = 4;
-        const char *name = "", *pass = "", *desc = "", *acct = "", *charn = "", *ip = "";
-        char *fields[6] = {(char *)name, (char *)pass, (char *)desc, (char *)acct, (char *)charn, (char *)ip};
-        (void)fields;
-        /* parse six cstrs */
         const char *vals[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+        size_t flen[6] = {0, 0, 0, 0, 0, 0};
         for (int i = 0; i < 6; i++) {
             if (off >= blen) break;
             vals[i] = (const char *)(body + off);
-            size_t l = strnlen(vals[i], blen - off);
-            off += l + 1;
+            flen[i] = strnlen(vals[i], blen - off);
+            off += flen[i] + 1;
         }
-        if (vals[0]) snprintf(r.name, sizeof(r.name), "%s", vals[0]);
-        if (vals[1]) snprintf(r.pass, sizeof(r.pass), "%s", vals[1]);
-        if (vals[2]) snprintf(r.desc, sizeof(r.desc), "%s", vals[2]);
-        blog("CREATEGAME \"%s\" pass=\"%s\" desc=\"%s\" acct=\"%s\" char=\"%s\" ip=\"%s\" flags lad=%u exp=%u diff=%u hc=%u",
-             r.name, r.pass, r.desc, vals[3] ? vals[3] : "", vals[4] ? vals[4] : "", vals[5] ? vals[5] : "",
-             r.ladder, r.expansion, r.difficulty, r.hardcore);
-        if (r.name[0]) {
-            if (rd_server_post(g_server, create_on_server, &r) != RD_OK) {
+        if (vals[0]) copy_cstr(r->name, sizeof(r->name), vals[0], flen[0]);
+        if (vals[1]) copy_cstr(r->pass, sizeof(r->pass), vals[1], flen[1]);
+        if (vals[2]) copy_cstr(r->desc, sizeof(r->desc), vals[2], flen[2]);
+        blog("CREATEGAME \"%s\" pass=%s desc=\"%s\" acct=\"%.*s\" char=\"%.*s\" ip=\"%.*s\" flags lad=%u exp=%u diff=%u hc=%u",
+             r->name, r->pass[0] ? "<set>" : "", r->desc,
+             (int)flen[3], vals[3] ? vals[3] : "",
+             (int)flen[4], vals[4] ? vals[4] : "",
+             (int)flen[5], vals[5] ? vals[5] : "",
+             r->ladder, r->expansion, r->difficulty, r->hardcore);
+        if (r->name[0]) {
+            r->refs = 2; /* caller + server callback */
+            if (rd_server_post(g_server, create_on_server, r) != RD_OK) {
                 blog("rd_server_post failed for create");
+                __sync_sub_and_fetch(&r->refs, 1); /* callback will not run */
             } else {
                 struct timespec ts;
                 clock_gettime(CLOCK_REALTIME, &ts);
                 ts.tv_sec += 8;
-                pthread_mutex_lock(&r.mu);
-                while (!r.done) {
-                    if (pthread_cond_timedwait(&r.cv, &r.mu, &ts) == ETIMEDOUT) break;
+                pthread_mutex_lock(&r->mu);
+                while (!r->done) {
+                    if (pthread_cond_timedwait(&r->cv, &r->mu, &ts) == ETIMEDOUT) break;
                 }
-                if (r.done && r.rc == RD_OK) {
+                if (r->done && r->rc == RD_OK) {
                     result = 0;
-                    gameid = r.gid;
+                    gameid = r->gid;
+                } else if (!r->done) {
+                    r->abandoned = 1;
+                    blog("CREATE timed out waiting for server thread; request abandoned");
                 }
-                pthread_mutex_unlock(&r.mu);
+                pthread_mutex_unlock(&r->mu);
             }
         }
     }
+    if (r) createreq_release(r); /* release caller reference */
     Buf b = {0};
     b_put32(&b, result);
     b_put32(&b, gameid);
     if (d2cs_send(D2GS_D2CS_CREATEGAMEREPLY, seq, b.p, b.len))
         blog("d2cs CREATEGAME reply failed");
     b_free(&b);
-    pthread_cond_destroy(&r.cv);
-    pthread_mutex_destroy(&r.mu);
 }
 
 static void d2cs_handle_joingame(uint32_t seq, const uint8_t *body, size_t blen) {
     uint32_t gameid = blen >= 4 ? rd32(body) : 0;
     uint32_t token = blen >= 8 ? rd32(body + 4) : 0;
     size_t off = 8;
-    const char *charn = "", *acct = "", *ip = "";
+    char charn[RD_CHAR_NAME_MAX], acct[RD_ACCOUNT_NAME_MAX], ip[64];
+    charn[0] = acct[0] = ip[0] = 0;
     if (off < blen) {
-        charn = (const char *)(body + off);
-        size_t l = strnlen(charn, blen - off);
+        size_t l = strnlen((const char *)(body + off), blen - off);
+        copy_cstr(charn, sizeof(charn), (const char *)(body + off), l);
         off += l + 1;
     }
     if (off < blen) {
-        acct = (const char *)(body + off);
-        size_t l = strnlen(acct, blen - off);
+        size_t l = strnlen((const char *)(body + off), blen - off);
+        copy_cstr(acct, sizeof(acct), (const char *)(body + off), l);
         off += l + 1;
     }
     if (off < blen) {
-        ip = (const char *)(body + off);
-        size_t l = strnlen(ip, blen - off);
+        size_t l = strnlen((const char *)(body + off), blen - off);
+        copy_cstr(ip, sizeof(ip), (const char *)(body + off), l);
         off += l + 1;
     }
     pthread_mutex_lock(&g_games_mu);
@@ -489,7 +608,7 @@ static void d2cs_send_authreply(uint32_t seq) {
     b_free(&b);
 }
 
-static void d2cs_thread(void *arg) {
+static void *d2cs_thread(void *arg) {
     (void)arg;
     while (!g_stop) {
         int fd = tcp_connect(cfg.d2cs_host, cfg.d2cs_port);
@@ -514,7 +633,7 @@ static void d2cs_thread(void *arg) {
             uint16_t size = rd16(hdr);
             uint16_t type = rd16(hdr + 2);
             uint32_t seq = rd32(hdr + 4);
-            if (size < 8 || size > 65535) {
+            if (size < 8) {
                 blog("d2cs bad packet size %u", size);
                 break;
             }
@@ -524,8 +643,12 @@ static void d2cs_thread(void *arg) {
             switch (type) {
             case D2CS_D2GS_AUTHREQ: {
                 uint32_t session = blen >= 4 ? rd32(buf) : 0;
-                const char *realm = blen >= 12 ? (const char *)(buf + 8) : "";
-                blog("AUTHREQ session=%u realm=\"%s\"", session, realm);
+                size_t rlen = 0;
+                if (blen >= 12) {
+                    const char *rp = (const char *)(buf + 8);
+                    rlen = strnlen(rp, blen - 8);
+                }
+                blog("AUTHREQ session=%u realm=\"%.*s\"", session, (int)rlen, blen >= 12 ? (const char *)(buf + 8) : "");
                 d2cs_send_authreply(seq);
                 break;
             }
@@ -580,6 +703,7 @@ static void d2cs_thread(void *arg) {
         blog("d2cs disconnected");
         if (!g_stop) sleep(2);
     }
+    return NULL;
 }
 
 /* ---------------- d2dbs link ---------------- */
@@ -605,8 +729,31 @@ static int g_wake_pipe[2] = {-1, -1};
 static int enqueue_job(const Job *j) {
     pthread_mutex_lock(&g_jobs_mu);
     if (g_job_count >= MAX_JOBS) {
-        pthread_mutex_unlock(&g_jobs_mu);
-        return -1;
+        /* Never let non-critical ladder updates crowd out saves/loads/unlocks. */
+        if (j->kind == JOB_LADDER) {
+            pthread_mutex_unlock(&g_jobs_mu);
+            return -1;
+        }
+        int dropped = -1;
+        for (int k = 0; k < g_job_count; k++) {
+            int idx = (g_job_head + k) % MAX_JOBS;
+            if (g_jobs[idx].kind == JOB_LADDER) {
+                for (int m = k; m < g_job_count - 1; m++) {
+                    int dst = (g_job_head + m) % MAX_JOBS;
+                    int nxt = (g_job_head + m + 1) % MAX_JOBS;
+                    g_jobs[dst] = g_jobs[nxt];
+                }
+                g_job_tail = (g_job_tail + MAX_JOBS - 1) % MAX_JOBS;
+                g_job_count--;
+                dropped = 1;
+                break;
+            }
+        }
+        if (g_job_count >= MAX_JOBS) {
+            pthread_mutex_unlock(&g_jobs_mu);
+            return -1;
+        }
+        (void)dropped;
     }
     g_jobs[g_job_tail] = *j;
     g_job_tail = (g_job_tail + 1) % MAX_JOBS;
@@ -628,16 +775,14 @@ static int d2dbs_send_pkt(int fd, uint16_t type, uint32_t seq, const Buf *body) 
     b_put16(&b, type);
     b_put32(&b, seq);
     b_putbytes(&b, body->p, body->len);
-    int rc = send_all(fd, b.p, b.len);
+    int rc = b.err ? -1 : send_all(fd, b.p, b.len);
     b_free(&b);
     return rc;
 }
 
 static int d2dbs_send_echo_reply(int fd, uint32_t seq) {
     Buf b = {0};
-    int rc = d2dbs_send_pkt(fd, D2GS_D2DBS_ECHOREPLY, seq, &b);
-    b_free(&b);
-    return rc;
+    return d2dbs_send_pkt(fd, D2GS_D2DBS_ECHOREPLY, seq, &b);
 }
 
 /* read one d2dbs packet; handles d2dbs ECHOREQUEST transparently */
@@ -648,7 +793,7 @@ static int d2dbs_read_pkt(int fd, uint16_t *type, uint32_t *seq, uint8_t *buf, s
         uint16_t size = rd16(hdr);
         uint16_t typ = rd16(hdr + 2);
         uint32_t sq = rd32(hdr + 4);
-        if (size < 8 || size > 65535) return -1;
+        if (size < 8) return -1;
         if (typ == D2DBS_D2GS_ECHOREQUEST) {
             /* Never put a 64 KiB packet body on this thread's stack: musl
              * pthread stacks are only ~128 KiB and the frame would hit the
@@ -663,7 +808,7 @@ static int d2dbs_read_pkt(int fd, uint16_t *type, uint32_t *seq, uint8_t *buf, s
             if (d2dbs_send_echo_reply(fd, sq)) return -1;
             continue;
         }
-        if (size - 8 > cap) return -1;
+        if ((size_t)(size - 8) > cap) return -1;
         if (size > 8 && read_exact(fd, buf, size - 8)) return -1;
         *type = typ;
         *seq = sq;
@@ -679,7 +824,7 @@ static int d2dbs_idle_read(int fd) {
     uint16_t size = rd16(hdr);
     uint16_t typ = rd16(hdr + 2);
     uint32_t sq = rd32(hdr + 4);
-    if (size < 8 || size > 65535) return -1;
+    if (size < 8) return -1;
     size_t left = (size_t)(size - 8);
     while (left > 0) {
         uint8_t waste[256];
@@ -729,13 +874,16 @@ static int d2dbs_do_load(int fd, const Job *j) {
     uint32_t result = rd32(pkt);
     uint16_t datatype = rd16(pkt + 12);
     uint16_t datalen = rd16(pkt + 14);
-    size_t off = 16;
-    const char *charn = (off < blen) ? (const char *)(pkt + off) : "";
-    size_t cl = strnlen(charn, blen - off);
-    off += cl + 1;
+    size_t off = 16, cl = 0;
+    const char *charn = "";
+    if (off < blen) {
+        charn = (const char *)(pkt + off);
+        cl = strnlen(charn, blen - off);
+        off = (cl < blen - off) ? off + cl + 1 : blen;
+    }
     size_t in_data = blen > off ? blen - off : 0;
-    blog("GET_DATA parsed result=%u datatype=%u datalen=%u char=\"%s\" in=%zu off=%zu",
-         result, datatype, datalen, charn, in_data, off);
+    blog("GET_DATA parsed result=%u datatype=%u datalen=%u char=\"%.*s\" in=%zu off=%zu",
+         result, datatype, datalen, (int)cl, charn, in_data, off);
     uint8_t *save = NULL;
     uint8_t *raw = NULL;
     if (result == 0 && datatype == D2GS_DATA_CHARSAVE && datalen > 0 && datalen <= RD_CHARACTER_SAVE_MAX) {
@@ -817,9 +965,11 @@ static int d2dbs_sync_charinfo(int fd, const char *account, const char *char_nam
     uint16_t datatype = rd16(pkt + 12);
     uint16_t datalen = rd16(pkt + 14);
     size_t off = 16;
-    const char *charn = (off < blen) ? (const char *)(pkt + off) : "";
-    size_t cl = strnlen(charn, blen - off);
-    off += cl + 1;
+    if (off < blen) {
+        const char *charn = (const char *)(pkt + off);
+        size_t cl = strnlen(charn, blen - off);
+        off = (cl < blen - off) ? off + cl + 1 : blen;
+    }
     size_t in_data = blen > off ? blen - off : 0;
     if (result != 0 || datatype != D2GS_DATA_PORTRAIT || datalen != 0xC0) {
         blog("CHARINFO get %s/%s result=%u datatype=%u datalen=%u in=%zu",
@@ -930,7 +1080,7 @@ static int d2dbs_do_ladder(int fd, const Job *j) {
 }
 
 static int d2dbs_connect(void) {
-    int fd = tcp_connect(cfg.d2dbs_host, cfg.d2dbs_port);
+    int fd = tcp_connect_ex(cfg.d2dbs_host, cfg.d2dbs_port, 5000, 5, 10);
     if (fd < 0) return -1;
     if (send_all(fd, (uint8_t[]){D2DBS_INIT_CLASS_D2GS_D2DBS}, 1)) {
         close(fd);
@@ -940,7 +1090,7 @@ static int d2dbs_connect(void) {
     return fd;
 }
 
-static void d2dbs_thread(void *arg) {
+static void *d2dbs_thread(void *arg) {
     (void)arg;
     int fd = -1;
     while (!g_stop) {
@@ -988,7 +1138,7 @@ static void d2dbs_thread(void *arg) {
         pthread_mutex_unlock(&g_jobs_mu);
         if (!have) continue;
         int attempts = 0, done = 0;
-        while (!g_stop && !done && attempts < 4) {
+        while (!g_stop && !done && attempts < 8) {
             if (fd < 0) {
                 fd = d2dbs_connect();
                 if (fd < 0) {
@@ -1014,12 +1164,19 @@ static void d2dbs_thread(void *arg) {
                 attempts++;
             }
         }
-        if (!done && j.kind == JOB_LOAD) {
-            blog("LOAD %s/%s failed after retries, refusing", j.account, j.char_name);
-            rd_character_refuse(g_server, j.req_id);
+        if (!done) {
+            if (j.kind == JOB_LOAD) {
+                blog("LOAD %s/%s failed after retries, refusing", j.account, j.char_name);
+                rd_character_refuse(g_server, j.req_id);
+            } else if (j.kind == JOB_SAVE) {
+                blog("SAVE %s/%s failed after retries, DROPPED", j.account, j.char_name);
+            } else if (j.kind == JOB_UNLOCK) {
+                blog("UNLOCK %s/%s failed after retries", j.account, j.char_name);
+            }
         }
     }
     if (fd >= 0) close(fd);
+    return NULL;
 }
 
 /* ---------------- Redivivus realm callbacks ---------------- */
@@ -1030,10 +1187,18 @@ static int32_t RD_CALL cb_validate_join(void *user, const rd_join_request *req, 
     uint32_t gid = req->game_id;
     const char *charn = req->char_name ? req->char_name : "";
     pthread_mutex_lock(&g_games_mu);
-    int exists = game_exists_locked(gid);
+    int exists = 0, closing = 0;
+    for (int i = 0; i < MAX_GAMES; i++) {
+        if (g_games[i].used && g_games[i].game_id == gid) {
+            exists = 1;
+            closing = g_games[i].closing;
+            break;
+        }
+    }
     pthread_mutex_unlock(&g_games_mu);
-    if (!exists) {
-        blog("validate_join refused: game %u does not exist (char %s)", gid, charn);
+    if (!exists || closing) {
+        blog("validate_join refused: game %u %s (char %s)", gid,
+             exists ? "is closing" : "does not exist", charn);
         return 0;
     }
     int ok = 0;
@@ -1188,9 +1353,11 @@ static int32_t RD_CALL cb_on_tick(void *user) {
         time_t now = time(NULL);
         pthread_mutex_lock(&g_games_mu);
         for (int i = 0; i < MAX_GAMES; i++) {
-            if (g_games[i].used && g_games[i].had_player && g_games[i].active <= 0 &&
-                g_games[i].empty_since && (now - g_games[i].empty_since) >= 2) {
+            if (g_games[i].used && !g_games[i].closing && g_games[i].had_player &&
+                g_games[i].active <= 0 && g_games[i].empty_since &&
+                (now - g_games[i].empty_since) >= 2) {
                 close_ids[n++] = g_games[i].game_id;
+                g_games[i].closing = 1;
                 g_games[i].empty_since = 0;
             }
         }
@@ -1324,14 +1491,18 @@ static void usage(void) {
 }
 
 static void parse_hostport(const char *s, const char **host, uint16_t *port) {
+    if (!s) return;
     char *copy = strdup(s);
+    if (!copy) return;
     char *colon = strrchr(copy, ':');
     if (colon) {
         *colon = 0;
-        int p = atoi(colon + 1);
-        if (p > 0 && p < 65536) *port = (uint16_t)p;
+        char *end = NULL;
+        long p = strtol(colon + 1, &end, 10);
+        if (end && *end == 0 && p > 0 && p < 65536) *port = (uint16_t)p;
     }
-    *host = copy; /* intentionally leaked: process lifetime */
+    if (!copy[0]) { free(copy); return; }
+    *host = copy; /* process-lifetime config string */
 }
 
 int main(int argc, char **argv) {
@@ -1402,9 +1573,24 @@ int main(int argc, char **argv) {
     pthread_attr_t thattr;
     pthread_attr_init(&thattr);
     pthread_attr_setstacksize(&thattr, 1024 * 1024);
-    pthread_create(&cs_th, &thattr, (void *(*)(void *))d2cs_thread, NULL);
-    pthread_create(&dbs_th, &thattr, (void *(*)(void *))d2dbs_thread, NULL);
+    int cs_ok = (pthread_create(&cs_th, &thattr, d2cs_thread, NULL) == 0);
+    int dbs_ok = (pthread_create(&dbs_th, &thattr, d2dbs_thread, NULL) == 0);
     pthread_attr_destroy(&thattr);
+    if (!cs_ok || !dbs_ok) {
+        blog("failed to start %s thread", !cs_ok ? "d2cs" : "d2dbs");
+        g_stop = 1;
+        if (g_wake_pipe[1] >= 0) {
+            char wake = 1;
+            ssize_t wr = write(g_wake_pipe[1], &wake, 1);
+            (void)wr;
+        }
+        if (cs_ok) pthread_join(cs_th, NULL);
+        if (dbs_ok) pthread_join(dbs_th, NULL);
+        if (g_wake_pipe[0] >= 0) close(g_wake_pipe[0]);
+        if (g_wake_pipe[1] >= 0) close(g_wake_pipe[1]);
+        rd_server_destroy(g_server);
+        return 1;
+    }
 
     blog("starting Redivivus server: mpq=%s port=%u max_games=%u pandemonium=%d event_prefix=%s d2cs=%s:%u d2dbs=%s:%u realm=%s",
          cfg.mpq_dir, cfg.listen_port, cfg.max_games, cfg.pandemonium_event, cfg.event_prefix ? cfg.event_prefix : "",
@@ -1426,6 +1612,9 @@ int main(int argc, char **argv) {
     }
     pthread_join(cs_th, NULL);
     pthread_join(dbs_th, NULL);
+    if (g_wake_pipe[0] >= 0) close(g_wake_pipe[0]);
+    if (g_wake_pipe[1] >= 0) close(g_wake_pipe[1]);
     rd_server_destroy(g_server);
+    g_server = NULL;
     return rc == RD_OK ? 0 : 1;
 }

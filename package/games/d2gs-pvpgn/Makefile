@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=d2gs-pvpgn
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=9
+PKG_RELEASE:=11
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 

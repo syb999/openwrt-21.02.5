@@ -16,6 +16,7 @@ function index()
 	entry({"admin", "services", "pvpgn", "d2patch"}, template("pvpgn/d2patch"), _("D2 Chat Patch"), 47).leaf = true
 	entry({"admin", "services", "pvpgn", "d2linux"}, call("d2linux_download")).leaf = true
 	entry({"admin", "services", "pvpgn", "d2patchdl"}, call("d2patch_download")).leaf = true
+	entry({"admin", "services", "pvpgn", "d2gateway"}, call("d2linux_download")).leaf = true
 	entry({"admin", "services", "pvpgn", "adfile"}, call("adfile")).leaf = true
 	entry({"admin", "services", "pvpgn", "api"}, call("api")).leaf = true
 end
@@ -33,14 +34,14 @@ local function addopt(args, name, val)
 end
 
 function d2linux_download()
-	local ok, out = pcall(sys.exec, "/usr/libexec/pvpgn/pvpgn-admin.py d2-linux-script 2>/dev/null")
+	local ok, out = pcall(sys.exec, "/usr/libexec/pvpgn/pvpgn-admin.py d2-gateway-script 2>/dev/null")
 	if not ok or not out or out == "" then
 		http.prepare_content("text/plain; charset=utf-8")
 		http.write("failed to generate script\n")
 		return
 	end
 	http.prepare_content("application/octet-stream")
-	http.header("Content-Disposition", 'attachment; filename="pvpgn-d2-linux-gateway.sh"')
+	http.header("Content-Disposition", 'attachment; filename="pvpgn-d2-gateway.py"')
 	http.header("Cache-Control", "no-store")
 	http.write(out)
 end
@@ -112,6 +113,9 @@ function api()
 	local fv = function(k) return http.formvalue(k) end
 	local args = nil
 	local tmp_files = {}
+	if upload.path and upload.path ~= "" then
+		tmp_files[#tmp_files + 1] = upload.path
+	end
 	local cmd = "/usr/libexec/pvpgn/pvpgn-admin.py "
 
 	if action == "status" or action == "accounts" or action == "games" or action == "serverstatus" then
@@ -159,7 +163,6 @@ function api()
 				(upload.too_big and "file too large (max 4MB)" or "no file uploaded") .. '"}')
 			return
 		end
-		tmp_files[#tmp_files + 1] = upload.path
 		local fname = fv("filename") or ""
 		if type(fname) == "table" then fname = fname[#fname] or "" end
 		if fname == "" or fname == "undefined" then fname = upload.filename or "custom-ad.smk" end
@@ -302,7 +305,7 @@ function api()
 
 	local ok, out = pcall(sys.exec, cmd .. table.concat(args, " ") .. " 2>/dev/null")
 	for _, p in ipairs(tmp_files) do
-		os.remove(p)
+		if p and p ~= "" then pcall(os.remove, p) end
 	end
 	if not ok or not out or out == "" then
 		http.prepare_content("application/json")

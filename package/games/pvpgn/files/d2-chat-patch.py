@@ -12,16 +12,20 @@
   （例如阿卡拉任务奖励的“重置属性/技能点数”、赦免徽章说明）中个别字显示为 ?
 
 用法：
-  python3 pvpgn-d2-chat-patch.py [--gameexe 路径] [--restore]
-默认自动查找 /opt/diablo2/Game.exe、Wine 前缀中的 Diablo II/Game.exe 等。
+  Linux:   python3 pvpgn-d2-chat-patch.py [--gameexe 路径] [--restore] [--force]
+  Windows: python pvpgn-d2-chat-patch.py [--gameexe 路径] [--restore] [--force]
+默认自动查找 /opt/diablo2/Game.exe、Wine 前缀中的 Diablo II/Game.exe、
+Windows 注册表 InstallPath、Program Files 下的 Diablo II/Game.exe 等。
 首次打补丁会自动备份原文件为 Game.exe.pvpgn.bak；旧版补丁会基于该备份自动升级。
 """
 import argparse
 import base64
 import hashlib
 import os
+import re
 import shutil
 import struct
+import subprocess
 import sys
 
 ORIG_SIZE = 3618792
@@ -268,6 +272,116 @@ CANDIDATES = [
 ]
 
 
+def _safe_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+
+
+def _win_reg_install_paths():
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    out = []
+    specs = [
+        (winreg.HKEY_CURRENT_USER, r"Software\Blizzard Entertainment\Diablo II", 0),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Blizzard Entertainment\Diablo II", 0),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Blizzard Entertainment\Diablo II", 0),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Blizzard Entertainment\Diablo II",
+         getattr(winreg, "KEY_WOW64_32KEY", 0)),
+    ]
+    for hive, subkey, flag in specs:
+        try:
+            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ | flag) as k:
+                val, _ = winreg.QueryValueEx(k, "InstallPath")
+            if val:
+                p = os.path.join(str(val), "Game.exe")
+                if p not in out:
+                    out.append(p)
+        except OSError:
+            pass
+    return out
+
+
+def _candidate_paths():
+    vals = list(CANDIDATES)
+    if os.name == "nt":
+        vals = _win_reg_install_paths() + vals
+        pf86 = os.environ.get("ProgramFiles(x86)")
+        pf = os.environ.get("ProgramFiles")
+        sysdrive = os.environ.get("SystemDrive", "C:")
+        bases = [pf86, pf,
+                 os.path.join(sysdrive + os.sep, "Diablo II"),
+                 os.path.join(sysdrive + os.sep, "Games", "Diablo II")]
+        for base in bases:
+            if base:
+                vals.append(os.path.join(base, "Diablo II", "Game.exe") if base in (pf86, pf)
+                            else os.path.join(base, "Game.exe"))
+        vals.append(os.path.join(sysdrive + os.sep, "Diablo II", "Game.exe"))
+    else:
+        env = os.environ.get("WINEPREFIX")
+        if env:
+            for sub in ("drive_c/Program Files/Diablo II",
+                        "drive_c/Program Files (x86)/Diablo II",
+                        "drive_c/Diablo II"):
+                vals.insert(0, os.path.join(env, sub, "Game.exe"))
+        home = os.path.expanduser("~")
+        for prefix in (".wine-d2", ".wine"):
+            base = os.path.join(home, prefix)
+            for sub in ("drive_c/Program Files/Diablo II",
+                        "drive_c/Program Files (x86)/Diablo II",
+                        "drive_c/Diablo II"):
+                vals.append(os.path.join(base, sub, "Game.exe"))
+    seen, out = set(), []
+    for p in vals:
+        try:
+            p = os.path.abspath(os.path.expanduser(os.path.expandvars(p)))
+        except Exception:
+            continue
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def is_game_running():
+    if os.name == "nt":
+        try:
+            out = subprocess.check_output(
+                ["tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq Game.exe"],
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            txt = out.decode("mbcs", errors="replace")
+            return bool(re.search(r'(?im)^"Game\.exe"', txt))
+        except Exception:
+            return False
+    try:
+        if shutil.which("pgrep"):
+            return subprocess.run(["pgrep", "-x", "Game.exe"],
+                                  stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0
+    except Exception:
+        pass
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                comm = open("/proc/%s/comm" % pid, "rb").read().strip()
+            except OSError:
+                continue
+            if comm == b"Game.exe":
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -278,8 +392,8 @@ def sha256_file(path):
 
 def find_gameexe(arg):
     if arg:
-        return os.path.expanduser(arg)
-    for p in CANDIDATES:
+        return os.path.abspath(os.path.expanduser(os.path.expandvars(arg)))
+    for p in _candidate_paths():
         if os.path.isfile(p):
             return p
     return None
@@ -402,10 +516,23 @@ def patch(path):
     struct.pack_into("<I", data, opt + 56, new_sizeimg)
     mode = os.stat(path).st_mode
     tmp = path + ".pvpgn.tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        if os.name != "nt":
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        print("错误：写入 %s 失败：%s" % (path, e))
+        print("请确认游戏已经完全退出（Game.exe 未运行），并检查文件权限后重试。")
+        if os.name == "nt":
+            print("Windows 下如果游戏安装在 Program Files，请以管理员身份运行命令提示符或 PowerShell。")
+        return 1
     print("补丁完成：%s" % path)
     print("  新大小: %d 字节" % len(data))
     print("  SHA-256: %s" % hashlib.sha256(data).hexdigest())
@@ -418,21 +545,34 @@ def restore(path):
     if not os.path.isfile(backup):
         print("找不到备份文件：%s" % backup)
         return 1
-    shutil.copy2(backup, path)
+    try:
+        shutil.copy2(backup, path)
+    except OSError as e:
+        print("错误：恢复 %s 失败：%s" % (path, e))
+        print("请确认游戏已经完全退出（Game.exe 未运行），并检查文件权限后重试。")
+        return 1
     print("已从备份恢复：%s" % path)
     return 0
 
 
 def main():
-    ap = argparse.ArgumentParser(description="PvPGN Diablo II 1.14d 聊天中文补丁")
-    ap.add_argument("--gameexe", help="Game.exe 路径（默认自动查找）")
+    _safe_stdio()
+    ap = argparse.ArgumentParser(description="PvPGN Diablo II 1.14d 聊天中文补丁（Linux / Windows）")
+    ap.add_argument("--gameexe", help="Game.exe 路径（默认自动查找，支持 Linux 与 Windows）")
     ap.add_argument("--restore", action="store_true", help="从 Game.exe.pvpgn.bak 恢复原文件")
+    ap.add_argument("--force", action="store_true", help="即使检测到 Game.exe 正在运行也继续")
     args = ap.parse_args()
     path = find_gameexe(args.gameexe)
     if not path or not os.path.isfile(path):
         print("错误：找不到 Game.exe，请用 --gameexe 指定路径。")
+        print("  Linux 示例: python3 pvpgn-d2-chat-patch.py --gameexe /opt/diablo2/Game.exe")
+        print('  Windows 示例: python pvpgn-d2-chat-patch.py --gameexe "C:\\Program Files (x86)\\Diablo II\\Game.exe"')
         return 1
     print("目标文件：%s" % path)
+    if not args.force and is_game_running():
+        print("错误：检测到 Game.exe 正在运行，请先完全退出 Diablo II 后再运行本脚本。")
+        print("如果确定要继续，可加 --force 参数。")
+        return 1
     if args.restore:
         return restore(path)
     return patch(path)

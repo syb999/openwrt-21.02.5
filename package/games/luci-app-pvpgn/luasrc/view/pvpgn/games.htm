@@ -25,13 +25,13 @@
     <%=translate([[only Diablo II Closed Realm needs d2cs/d2dbs, and Westwood Online requires WOL enabled in server settings.]])%>
   </div>
   <div class="pvgn-note">
-    <%=translate([[The "D2 Linux custom server setup script" is for Diablo II running on Linux + Wine/Proton/Box64:]])%>
-    <%=translate([[After downloading, run it on the Linux host; it backs up and edits the Wine prefix user.reg gateway]])%>
-    <%=translate([[(Diablo II Battle.net gateways / BNETIP); it prefers ~/.wine-d2 by default, or specify a prefix with --prefix or WINEPREFIX.]])%>
+    <%=translate([[The "D2 custom server script" supports Diablo II running on Linux (Wine/Proton/Box64) and Windows:]])%>
+    <%=translate([[On Linux it backs up and edits the Wine prefix user.reg gateway; on Windows it writes the HKCU registry directly (Diablo II Battle.net gateways / BNETIP).]])%>
+    <%=translate([[The Linux default prefix is ~/.wine-d2, or specify one with --prefix or WINEPREFIX.]])%>
   </div>
   <div class="pvgn-actions">
     <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "settings")%>"><%=translate([[Go to server settings]])%></a>
-    <a class="cbi-button cbi-button-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "scripts")%>"><%=translate([[D2 Linux script download]])%></a>
+    <a class="cbi-button cbi-button-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "scripts")%>"><%=translate([[D2 custom server script download]])%></a>
     <a class="cbi-button cbi-button-action" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "logs")%>"><%=translate([[View log]])%></a>
     <button type="button" class="cbi-button cbi-button-reload" onclick="loadGames()"><%=translate([[Refresh status]])%></button>
   </div>

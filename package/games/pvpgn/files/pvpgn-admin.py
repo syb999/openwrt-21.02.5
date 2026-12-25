@@ -7,6 +7,7 @@ files, and renders the PvPGN config files from /etc/config/pvpgn.
 """
 import base64
 import errno
+import fcntl
 import glob
 import json
 import os
@@ -70,14 +71,21 @@ def die(msg):
     sys.exit(1)
 
 
+_UCI_CACHE = {}
+
+
 def uci(key, default=""):
+    if key in _UCI_CACHE:
+        return _UCI_CACHE[key]
     try:
         v = subprocess.check_output(["uci", "-q", "get", "pvpgn.main." + key],
                                     stderr=subprocess.DEVNULL)
         v = v.decode("utf-8", "replace").strip()
-        return v if v != "" else default
+        val = v if v != "" else default
     except Exception:
-        return default
+        val = default
+    _UCI_CACHE[key] = val
+    return val
 
 
 def uci_bool(key, default=True):
@@ -101,6 +109,58 @@ def ensure_dirs():
             os.makedirs(d, exist_ok=True)
         except OSError:
             pass
+
+
+def _atomic_write(path, data, mode=0o644, sync=True):
+    """Atomically replace a file using a unique temp file in the same directory."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    d = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".%s." % os.path.basename(path), dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            if sync:
+                os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _safe_account_name(name):
+    a = (name or "").strip().lower()
+    if not a or len(a) > 64:
+        return None
+    if "/" in a or "\\" in a or ".." in a or "\x00" in a:
+        return None
+    if not re.match(r"^[a-z0-9_.\[\]-]+$", a):
+        return None
+    return a
+
+
+def _safe_char_name(name):
+    n = (name or "").strip()
+    if not CHAR_NAME_RE.match(n):
+        return None
+    return n
+
+
+def _acquire_admin_lock():
+    try:
+        flags = (os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) |
+                 getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open("/tmp/pvpgn-admin.lock", flags, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except Exception:
+        return None
 
 
 def detect_realm_ip():
@@ -138,6 +198,7 @@ def unesc(s):
 
 
 def esc(s):
+    s = str(s).replace("\r", " ").replace("\n", " ")
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -164,14 +225,11 @@ def write_account_file(path, attrs, order=None):
     for k in attrs:
         if k not in keys:
             keys.append(k)
-    tmp = path + ".tmp.%d" % os.getpid()
-    os.makedirs(USERS_DIR, exist_ok=True)
-    with open(tmp, "w", encoding="utf-8") as f:
-        for k in keys:
-            if k in attrs and attrs[k] is not None:
-                f.write('"%s"="%s"\n' % (esc(k), esc(str(attrs[k]))))
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    lines = []
+    for k in keys:
+        if k in attrs and attrs[k] is not None:
+            lines.append('"%s"="%s"\n' % (esc(k), esc(str(attrs[k]))))
+    _atomic_write(path, "".join(lines), 0o600)
 
 
 def account_path(name):
@@ -179,7 +237,7 @@ def account_path(name):
     name = (name or "").strip()
     if not name:
         return None
-    if os.path.sep in name or ".." in name:
+    if os.path.sep in name or "\\" in name or ".." in name or "\x00" in name:
         return None
     low = name.lower()
     cand = os.path.join(USERS_DIR, low)
@@ -233,8 +291,9 @@ def account_public(a):
     attrs = a["attrs"]
     u = a["username"].lower()
     chars = 0
-    cdir = os.path.join(CHARINFO_DIR, u)
-    if os.path.isdir(cdir):
+    cdir = account_chars_dir(u)
+    chars = 0
+    if cdir and os.path.isdir(cdir):
         chars = len([x for x in os.listdir(cdir) if os.path.isfile(os.path.join(cdir, x))])
     return {
         "username": a["username"],
@@ -283,7 +342,9 @@ def _pvpgn_pids():
 
 def service_running():
     try:
-        return subprocess.call("pidof bnetd >/dev/null 2>&1", shell=True) == 0
+        return subprocess.call(["pidof", "bnetd"],
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL) == 0
     except Exception:
         return False
 
@@ -315,13 +376,20 @@ def stop_before_edit():
 
 
 def resume_after_edit(was):
-    if was and os.path.exists("/etc/init.d/pvpgn"):
+    if not was or not os.path.exists("/etc/init.d/pvpgn"):
+        return
+    for _attempt in range(3):
         try:
             subprocess.run(["/etc/init.d/pvpgn", "start"],
                            stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=20)
         except Exception:
             pass
+        for _ in range(25):
+            if _pvpgn_pids():
+                return
+            time.sleep(0.2)
+        time.sleep(0.3)
 
 
 def cmd_accounts_list(_args):
@@ -352,7 +420,10 @@ def cmd_account_create(args):
     attrs[K_GROUPS] = "255" if admin else "1"
     attrs[K_LOCK] = "false"
     if args.get("email"):
-        attrs[K_EMAIL] = args["email"]
+        email = str(args["email"]).strip()
+        if len(email) > 128 or any(ord(c) < 32 for c in email):
+            die("邮箱格式不合法")
+        attrs[K_EMAIL] = email
     path = os.path.join(USERS_DIR, username)
     was = stop_before_edit()
     write_account_file(path, attrs, order)
@@ -396,7 +467,10 @@ def cmd_account_setlock(args):
     locked = args.get("lock") in ("1", "true", "yes", "on")
     attrs[K_LOCK] = "true" if locked else "false"
     if locked:
-        attrs["BNET\\auth\\lockreason"] = args.get("reason") or "locked by admin"
+        reason = str(args.get("reason") or "locked by admin").replace("\r", " ").replace("\n", " ").strip()
+        if len(reason) > 128:
+            reason = reason[:128]
+        attrs["BNET\\auth\\lockreason"] = reason or "locked by admin"
         attrs["BNET\\auth\\lockby"] = "luci"
         attrs["BNET\\auth\\locktime"] = "0"
     else:
@@ -418,8 +492,8 @@ def cmd_account_delete(args):
     except OSError as e:
         die("删除账号文件失败: %s" % e)
     # Remove this account's D2 characters and the shared charsave files too.
-    cdir = os.path.join(CHARINFO_DIR, uname)
-    if os.path.isdir(cdir):
+    cdir = account_chars_dir(uname) if _safe_account_name(uname) else None
+    if cdir and os.path.isdir(cdir):
         for fp in glob.glob(os.path.join(cdir, "*")):
             try:
                 cname = os.path.basename(fp).lower()
@@ -480,13 +554,30 @@ def parse_charinfo(data):
 
 
 def account_chars_dir(account):
-    return os.path.join(CHARINFO_DIR, (account or "").lower())
+    a = _safe_account_name(account)
+    if not a:
+        return None
+    return os.path.join(CHARINFO_DIR, a)
 
 
 def list_chars(account=None):
     res = []
-    accounts = [account.lower()] if account else [a["username"].lower() for a in all_accounts()]
+    if account:
+        acct = _safe_account_name(account)
+        if not acct:
+            return res
+        accounts = [acct]
+    else:
+        accounts = []
+        for a in all_accounts():
+            acct = _safe_account_name(a["username"])
+            if acct:
+                accounts.append(acct)
+    seen = set()
     for acct in accounts:
+        if acct in seen:
+            continue
+        seen.add(acct)
         cdir = os.path.join(CHARINFO_DIR, acct)
         if not os.path.isdir(cdir):
             continue
@@ -500,9 +591,12 @@ def list_chars(account=None):
             info = parse_charinfo(data)
             if not info:
                 continue
+            cname = _safe_char_name(info.get("name"))
+            if not cname:
+                continue
             info["file"] = os.path.basename(fp)
             info["account"] = acct
-            info.update(inspect_save(os.path.join(CHARSAVE_DIR, info["name"].lower()), info))
+            info.update(inspect_save(os.path.join(CHARSAVE_DIR, cname.lower()), info))
             res.append(info)
     return res
 
@@ -858,15 +952,15 @@ def _fill_charsave(template, name, chclass, status):
 
 
 def _write_file_mode(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(data)
-    os.chmod(path, 0o644)
+    _atomic_write(path, data, 0o644)
 
 
 def _char_paths(account, name):
-    a = account.lower()
-    n = name.lower()
+    a = _safe_account_name(account)
+    n = _safe_char_name(name)
+    if not a or not n:
+        raise ValueError("invalid account/character name")
+    n = n.lower()
     return (os.path.join(CHARINFO_DIR, a, n),
             os.path.join(CHARSAVE_DIR, n))
 
@@ -920,6 +1014,10 @@ def cmd_char_create(args):
 
 
 def _load_char(account, name):
+    if not _safe_account_name(account):
+        die("账号名不合法")
+    if not _safe_char_name(name):
+        die("角色名不合法")
     info_path, save_path = _char_paths(account, name)
     if not os.path.isfile(info_path):
         die("角色不存在: %s" % name)
@@ -927,10 +1025,14 @@ def _load_char(account, name):
     info = parse_charinfo(data)
     if not info:
         die("角色信息文件损坏: %s" % info_path)
+    if (info.get("name") or "").lower() != name.strip().lower():
+        die("角色信息与文件名不一致: %s" % name)
     return info_path, save_path, data, info
 
 
 def _d2_bits_get(buf, bitpos, nbits):
+    if bitpos < 0 or nbits < 0 or bitpos + nbits > len(buf) * 8:
+        raise ValueError("bit read out of range")
     v = 0
     for i in range(nbits):
         p = bitpos + i
@@ -940,6 +1042,8 @@ def _d2_bits_get(buf, bitpos, nbits):
 
 
 def _d2_bits_set(buf, bitpos, nbits, value):
+    if bitpos < 0 or nbits < 0 or bitpos + nbits > len(buf) * 8:
+        raise ValueError("bit write out of range")
     for i in range(nbits):
         p = bitpos + i
         mask = 1 << (p & 7)
@@ -966,19 +1070,22 @@ class _D2BitReader:
             if c == 0:
                 break
             out.append(c & 0x7f)
+            if len(out) > 512:
+                raise ValueError("item string too long")
         return out.decode("latin1", "replace")
 
 
 def _d2_read_prop_list(buf, br):
-    while True:
+    for _ in range(4096):
         eid = br.read(9)
         if eid == 0x1ff:
-            break
+            return
         consec = ITEM_CONSEC.get(eid, 1)
         for sid in range(eid, eid + consec):
             pbits, vbits, _add = ITEM_STATS.get(sid, [0, 0, 0])
             br.read(pbits)
             br.read(vbits)
+    raise ValueError("too many item properties")
 
 
 def _d2_item_parse(buf, pos):
@@ -2089,14 +2196,16 @@ def _conf_set(path, key, value):
             out_lines.append(l)
     if not done:
         out_lines.append("%s = %s\n" % (key, value))
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.writelines(out_lines)
-    os.replace(tmp, path)
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    _atomic_write(path, "".join(out_lines), mode, sync=False)
 
 
 def q(s):
-    return '"%s"' % str(s).replace("\\", "\\\\").replace('"', '\\"')
+    s = str(s).replace("\r", " ").replace("\n", " ")
+    return '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')
 
 
 ALLOWED_CLIENT_TAGS = {
@@ -2288,10 +2397,11 @@ def cmd_render(_args):
             lines = f.readlines()
         kept = [l for l in lines if l.lstrip().startswith("#") or l.strip() == ""]
         kept.append('%s\t%s\t%s:%d\n' % (q(realm_name), q(realm_desc), rp, d2port))
-        tmp = realm_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.writelines(kept)
-        os.replace(tmp, realm_file)
+        try:
+            rmode = os.stat(realm_file).st_mode & 0o777
+        except OSError:
+            rmode = 0o644
+        _atomic_write(realm_file, "".join(kept), rmode, sync=False)
     return out({"ok": True, "realm_ip": rp, "port": port,
                 "w3route_port": w3port, "w3route_ip": w3ip,
                 "realm_name": realm_name,
@@ -2541,176 +2651,13 @@ def cmd_d2_linux_script(_args):
     except ValueError:
         port = 6112
     name = _safe_ascii_label(uci("servername", "PvPGN"), "PvPGN")
-    script = r'''#!/bin/sh
-# ---------------------------------------------------------------
-# PvPGN Diablo II Linux/Wine 自定义服务器网关设置脚本
-# 由 LuCI 生成；服务器 IP: @@IP@@  bnetd 端口: @@PORT@@
-# 作用：直接修改 Wine 前缀的 user.reg：
-#   HKCU\Software\Battle.net\Configuration
-#     "Diablo II Battle.net gateways" (REG_MULTI_SZ)
-#   HKCU\Software\Blizzard Entertainment\Diablo II
-#     "BNETIP" (REG_SZ)
-# 修改前会自动备份 user.reg。不需要 wine 命令，适用于 Wine/Proton/Box64。
-# 用法：
-#   sh pvpgn-d2-linux-gateway.sh
-#   sh pvpgn-d2-linux-gateway.sh --prefix /path/to/prefix
-#   WINEPREFIX=/path/to/prefix sh pvpgn-d2-linux-gateway.sh
-# 默认前缀：~/.wine-d2（若存在），否则 ~/.wine
-# 常见 Steam/Proton 前缀：
-#   ~/.local/share/Steam/steamapps/compatdata/<AppID>/pfx
-# 注意：请先完全退出 Diablo II / Wine 进程后再运行，否则退出时
-#       wineserver 可能用内存中的旧注册表覆盖修改。
-# ---------------------------------------------------------------
-set -eu
-
-PREFIX=""
-FORCE=0
-if [ -n "${WINEPREFIX:-}" ]; then
-    PREFIX="$WINEPREFIX"
-fi
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --prefix)
-            if [ -z "${2:-}" ]; then
-                echo "用法: $0 [--prefix <Wine前缀目录>] [--force]" >&2
-                exit 2
-            fi
-            PREFIX="$2"
-            shift 2
-            ;;
-        --force)
-            FORCE=1
-            shift
-            ;;
-        -h|--help)
-            echo "用法: $0 [--prefix <Wine前缀目录>] [--force]"
-            echo "也可以用 WINEPREFIX 环境变量指定前缀；默认优先 ~/.wine-d2，其次 ~/.wine"
-            exit 0
-            ;;
-        *)
-            echo "未知参数: $1" >&2
-            echo "用法: $0 [--prefix <Wine前缀目录>] [--force]" >&2
-            exit 2
-            ;;
-    esac
-done
-
-if [ -z "$PREFIX" ]; then
-    if [ -f "$HOME/.wine-d2/user.reg" ]; then
-        PREFIX="$HOME/.wine-d2"
-    elif [ -f "$HOME/.wine/user.reg" ]; then
-        PREFIX="$HOME/.wine"
-    else
-        echo "错误：没有找到 Wine/D2 前缀（~/.wine-d2 或 ~/.wine）。" >&2
-        echo "请用 --prefix 指定前缀目录（例如 Steam/Proton 的 compatdata/<AppID>/pfx）。" >&2
-        exit 1
-    fi
-fi
-
-if [ ! -f "$PREFIX/user.reg" ]; then
-    echo "错误：找不到 Wine 注册表文件：$PREFIX/user.reg" >&2
-    echo "请用 --prefix 指定正确的 Wine 前缀（或设置 WINEPREFIX）。" >&2
-    exit 1
-fi
-
-if [ "$FORCE" != "1" ] && command -v pgrep >/dev/null 2>&1 && pgrep -x Game.exe >/dev/null 2>&1; then
-    echo "检测到 Diablo II (Game.exe) 正在运行。" >&2
-    echo "请先完全退出游戏和 Wine 进程后再运行本脚本；" >&2
-    echo "如果确定要继续，可加 --force 参数。" >&2
-    exit 1
-fi
-
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "错误：需要 python3 来修改 Wine 注册表。" >&2
-    exit 1
-fi
-
-if [ "@@PORT@@" != "6112" ]; then
-    echo "提示：PvPGN bnetd 当前端口为 @@PORT@@；Diablo II 网关通常使用 6112 端口。" >&2
-fi
-
-STAMP="$(date +%Y%m%d-%H%M%S)"
-BACKUP="$PREFIX/user.reg.bak.pvpgn-$STAMP"
-cp -p "$PREFIX/user.reg" "$BACKUP"
-
-python3 - "$PREFIX" "@@IP@@" "@@NAME@@" "1" <<'PvPgnPyEOF'
-import os, re, sys, time
-
-prefix, host, name, tz = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-reg = os.path.join(prefix, "user.reg")
-
-def multisz_hex(lines):
-    data = bytearray()
-    for s in lines:
-        data += s.encode("utf-16-le") + b"\x00\x00"
-    data += b"\x00\x00"
-    return "hex(7):" + ",".join("%02x" % b for b in data)
-
-def find_section(text, section):
-    m = re.search(r"^\[" + re.escape(section) + r"\](?:\s+\d+)?\s*$", text, re.M)
-    if not m:
-        return None
-    start = m.end() + 1
-    m2 = re.search(r"^\[", text[start:], re.M)
-    end = start + m2.start() if m2 else len(text)
-    return m.start(), start, end
-
-def set_value(text, section, name, valueline, now=None):
-    now = int(now if now is not None else time.time())
-    found = find_section(text, section)
-    if found is None:
-        if not text.endswith("\n"):
-            text += "\n"
-        text += "\n[%s] %d\n\"%s\"=%s\n" % (section, now, name, valueline)
-        return text
-    mstart, start, end = found
-    text = text[:mstart] + "[%s] %d\n" % (section, now) + text[start:]
-    start = text.find("\n", mstart) + 1
-    m2 = re.search(r"^\[", text[start:], re.M)
-    end = start + m2.start() if m2 else len(text)
-    body = text[start:end]
-    lines = body.split("\n")
-    out, i, replaced = [], 0, False
-    pat = re.compile(r"^\"%s\"=" % re.escape(name))
-    while i < len(lines):
-        ln = lines[i]
-        if pat.match(ln):
-            out.append("\"%s\"=%s" % (name, valueline))
-            replaced = True
-            while ln.endswith("\\") and i + 1 < len(lines):
-                i += 1
-                ln = lines[i]
-            i += 1
-            continue
-        out.append(ln)
-        i += 1
-    if not replaced:
-        while out and out[-1] == "":
-            out.pop()
-        out.append("\"%s\"=%s" % (name, valueline))
-        out.append("")
-    text = text[:start] + "\n".join(out) + text[end:]
-    return text
-
-text = open(reg, encoding="utf-8", errors="surrogateescape").read()
-text = set_value(text, r"Software\\Battle.net\\Configuration",
-                 "Diablo II Battle.net gateways",
-                 multisz_hex(["1001", "01", host, tz, name]))
-text = set_value(text, r"Software\\Blizzard Entertainment\\Diablo II",
-                 "BNETIP", "\"%s\"" % host)
-tmp = reg + ".tmp"
-with open(tmp, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
-    f.write(text)
-os.replace(tmp, reg)
-PvPgnPyEOF
-
-echo "已成功设置 Diablo II 自定义服务器："
-echo "  服务器: @@IP@@:@@PORT@@"
-echo "  网关名称: @@NAME@@"
-echo "  Wine 前缀: $PREFIX"
-echo "  注册表备份: $BACKUP"
-echo "启动 Diablo II 后选择 Battle.net，即可看到并选择这个网关。"
-'''
+    tpl = os.path.join(os.path.dirname(os.path.abspath(__file__)), "d2-gateway.py")
+    try:
+        with open(tpl, "r", encoding="utf-8") as f:
+            script = f.read()
+    except OSError as e:
+        sys.stderr.write("无法读取网关脚本模板 %s: %s\n" % (tpl, e))
+        return 1
     script = (script.replace("@@IP@@", ip)
                     .replace("@@PORT@@", str(port))
                     .replace("@@NAME@@", name))
@@ -3100,6 +3047,7 @@ def _d2cs_motd_clean(text):
 def _uci_set(key, value):
     subprocess.check_call(["uci", "set", "pvpgn.main.%s=%s" % (key, value)])
     subprocess.check_call(["uci", "commit", "pvpgn"])
+    _UCI_CACHE.clear()
 
 
 def _write_d2cs_motd_conf(text):
@@ -3207,11 +3155,7 @@ def cmd_motd_set(args):
             shutil.copyfile(path, path + ".pvpgn.bak")
         except OSError:
             pass
-    tmp = path + ".tmp.%d" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
+    _atomic_write(path, text, 0o644)
     return out({"ok": True, "lang": lang, "path": path, "bytes": len(data)})
 
 
@@ -3293,12 +3237,8 @@ def _ad_write_json(ads):
             shutil.copyfile(AD_JSON, AD_JSON + ".pvpgn.bak")
         except OSError:
             pass
-    tmp = AD_JSON + ".tmp.%d" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"ads": ads}, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, AD_JSON)
+    body = json.dumps({"ads": ads}, ensure_ascii=False, indent=2) + "\n"
+    _atomic_write(AD_JSON, body, 0o644)
 
 
 def cmd_ad_set(args):
@@ -3319,9 +3259,10 @@ def cmd_ad_set(args):
         die("横幅文件太大（最大 16MB）")
     with open(src, "rb") as f:
         head = f.read(64)
-    url = (args.get("url") or "").strip()
-    if url and not re.match(r"^https?://", url, re.I):
-        die("广告链接必须以 http:// 或 https:// 开头")
+    url = str(args.get("url") or "").strip()
+    if url and (not re.match(r"^https?://", url, re.I) or len(url) > 512 or
+                any(ord(c) < 32 or ord(c) == 127 for c in url)):
+        die("广告链接必须以 http:// 或 https:// 开头，且不含控制字符（最多 512 字节）")
     client = (args.get("client") or "NULL").strip().upper()
     if client not in AD_CLIENTS:
         die("不支持的客户端类型: %s" % client)
@@ -3475,6 +3416,7 @@ def main():
         "logs-clear": cmd_logs_clear,
         "games": cmd_games,
         "d2-linux-script": cmd_d2_linux_script,
+        "d2-gateway-script": cmd_d2_linux_script,
         "server-status": cmd_server_status,
         "motd-get": cmd_motd_get,
         "motd-set": cmd_motd_set,
@@ -3487,7 +3429,23 @@ def main():
     fn = table.get(cmd)
     if not fn:
         die("unknown command: %s" % cmd)
-    return fn(args)
+    mutating = {
+        "render", "service", "account-create", "account-setpass",
+        "account-setadmin", "account-setlock", "account-delete",
+        "char-create", "char-delete", "char-update", "char-item-delete",
+        "char-item-move", "char-item-socket", "belt-edit", "runes-add",
+        "equip-add", "d2motd-set", "motd-set", "ad-set", "ad-clear",
+        "logs-clear",
+    }
+    lock_fd = _acquire_admin_lock() if cmd in mutating else None
+    try:
+        return fn(args)
+    finally:
+        if lock_fd is not None:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":
