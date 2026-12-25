@@ -5,18 +5,29 @@
 Manages the plain-file account storage, Diablo II closed-realm character
 files, and renders the PvPGN config files from /etc/config/pvpgn.
 """
+import base64
 import errno
 import glob
 import json
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+import random
+import zlib
+
+try:
+    from d2items import (ITEM_STATS, ITEM_CONSEC, ITEM_INFO, ITEM_EQUIP, ITEM_BELT_SLOTS,
+                         SET_ITEMS, UNIQUE_ITEMS, SET_BY_ID, UNIQUE_BY_ID)
+except ImportError:
+    ITEM_STATS, ITEM_CONSEC, ITEM_INFO, ITEM_EQUIP, ITEM_BELT_SLOTS = {}, {}, {}, {}, {}
+    SET_ITEMS, UNIQUE_ITEMS, SET_BY_ID, UNIQUE_BY_ID = [], [], {}, {}
 
 CONF_DIR = "/etc/pvpgn"
 DATA_DIR = "/opt/pvpgn"
@@ -919,6 +930,936 @@ def _load_char(account, name):
     return info_path, save_path, data, info
 
 
+def _d2_bits_get(buf, bitpos, nbits):
+    v = 0
+    for i in range(nbits):
+        p = bitpos + i
+        if buf[p >> 3] & (1 << (p & 7)):
+            v |= 1 << i
+    return v
+
+
+def _d2_bits_set(buf, bitpos, nbits, value):
+    for i in range(nbits):
+        p = bitpos + i
+        mask = 1 << (p & 7)
+        if (value >> i) & 1:
+            buf[p >> 3] |= mask
+        else:
+            buf[p >> 3] &= (~mask) & 0xff
+
+
+class _D2BitReader:
+    def __init__(self, buf, bitpos):
+        self.buf = buf
+        self.bitpos = bitpos
+
+    def read(self, nbits):
+        v = _d2_bits_get(self.buf, self.bitpos, nbits)
+        self.bitpos += nbits
+        return v
+
+    def read_string(self):
+        out = bytearray()
+        while True:
+            c = self.read(7)
+            if c == 0:
+                break
+            out.append(c & 0x7f)
+        return out.decode("latin1", "replace")
+
+
+def _d2_read_prop_list(buf, br):
+    while True:
+        eid = br.read(9)
+        if eid == 0x1ff:
+            break
+        consec = ITEM_CONSEC.get(eid, 1)
+        for sid in range(eid, eid + consec):
+            pbits, vbits, _add = ITEM_STATS.get(sid, [0, 0, 0])
+            br.read(pbits)
+            br.read(vbits)
+
+
+def _d2_item_parse(buf, pos):
+    if pos < 0 or pos + 14 > len(buf) or buf[pos:pos + 2] != b"JM":
+        raise ValueError("not an item at %d" % pos)
+    base = pos * 8
+
+    def gb(off, n):
+        return _d2_bits_get(buf, base + off, n)
+
+    simple = gb(37, 1)
+    loc = gb(58, 3)
+    eq = gb(61, 4)
+    col = gb(65, 4)
+    row = gb(69, 4)
+    stored = gb(73, 3)
+    code = struct.pack("<L", gb(76, 32)).decode("latin1", "replace").strip("\x00 ").strip()
+    is_sock = gb(27, 1)
+    meta = ITEM_INFO.get(code, ["misc", "", 0, 1, 1, code])
+    item = {
+        "pos": pos, "simple": bool(simple), "loc": loc, "eq": eq,
+        "col": col, "row": row, "stored": stored, "code": code,
+        "name": meta[5] or code, "base_name": meta[5] or code, "kind": meta[0], "type": meta[1],
+        "stackable": meta[2], "width": meta[3] or 1, "height": meta[4] or 1,
+        "is_socketed": bool(is_sock), "quality": 0, "nsock": 0, "socket_count": 0,
+        "ethereal": bool(gb(38, 1)),
+        "set_id": None, "unique_id": None,
+        "children": [], "len": 14,
+    }
+    if code[:1] == "r" and code[1:].isdigit():
+        item["rune_no"] = int(code[1:])
+        nm = item["name"]
+        if nm.lower().endswith(" rune"):
+            nm = nm[:-5]
+        item["name"] = "%d# %s" % (item["rune_no"], nm)
+    if simple:
+        return item
+
+    item["uid"] = gb(111, 32)
+    item["ilvl"] = gb(143, 7)
+    quality = gb(150, 4)
+    item["quality"] = quality
+    br = _D2BitReader(buf, base + 154)
+    if br.read(1):
+        br.read(3)
+    if br.read(1):
+        br.read(11)
+    if quality in (1, 3):
+        br.read(3)
+    elif quality == 4:
+        br.read(11); br.read(11)
+    elif quality == 5:
+        set_id = br.read(12)
+        item["set_id"] = set_id
+        if set_id in SET_BY_ID:
+            item["name"] = SET_BY_ID[set_id][1]
+    elif quality in (6, 8):
+        br.read(8); br.read(8)
+        for _ in range(3):
+            if br.read(1):
+                br.read(11)
+            if br.read(1):
+                br.read(11)
+    elif quality == 7:
+        unique_id = br.read(12)
+        item["unique_id"] = unique_id
+        if unique_id in UNIQUE_BY_ID:
+            item["name"] = UNIQUE_BY_ID[unique_id][1]
+    is_rw = bool(gb(42, 1))
+    if is_rw:
+        br.read(12); br.read(4)
+    if gb(40, 1):
+        br.read_string()
+    if item["type"] == "book":
+        br.read(5)
+    br.read(1)
+    if item["kind"] == "armor":
+        br.read(11)
+    if item["kind"] in ("armor", "weapons"):
+        maxdur = br.read(8)
+        if maxdur > 0:
+            br.read(8); br.read(1)
+    if item["stackable"]:
+        br.read(9)
+    item["_pre_socket_abs"] = br.bitpos
+    if is_sock:
+        item["_sock_field_abs"] = br.bitpos
+        item["socket_count"] = br.read(4)
+    set_props = 0
+    if quality == 5:
+        set_props = br.read(5)
+    _d2_read_prop_list(buf, br)
+    if quality == 5:
+        if set_props >= 1:
+            _d2_read_prop_list(buf, br)
+        if set_props >= 3:
+            _d2_read_prop_list(buf, br)
+    if is_rw:
+        _d2_read_prop_list(buf, br)
+    total_bits = br.bitpos - base
+    item["_used_bits"] = total_bits
+    length = (total_bits + 7) // 8
+    nsock = gb(108, 3)
+    item["nsock"] = nsock
+    p = pos + length
+    children = []
+    for _ in range(nsock):
+        child = _d2_item_parse(buf, p)
+        children.append(child)
+        p += child["len"]
+    item["children"] = children
+    item["len"] = p - pos
+    return item
+
+
+def _d2_find_item_list(buf):
+    if len(buf) < 0x300 or _d2_version(buf) < 0x5C:
+        return None
+    try:
+        if buf[0x2FD:0x2FF] == b"gf":
+            if _d2_version(buf) > 0x5E:
+                _ids, end = _parse_modern_stats(buf)
+            else:
+                _ids, end = _parse_flag_stats(buf, 0x2FD, False)
+        else:
+            end = 0x2FF
+    except Exception:
+        end = 0x2FF
+    limit = min(len(buf) - 4, end + 800)
+    for off in range(end, limit):
+        if buf[off:off + 2] != b"JM":
+            continue
+        cnt = struct.unpack_from("<H", buf, off + 2)[0]
+        if cnt > 4096:
+            continue
+        try:
+            p = off + 4
+            roots = []
+            for _ in range(cnt):
+                it = _d2_item_parse(buf, p)
+                roots.append(it)
+                p += it["len"]
+            if p <= len(buf) - 2 and buf[p:p + 2] == b"JM":
+                return {"offset": off, "count": cnt, "items_start": off + 4,
+                        "items_end": p, "roots": roots}
+        except Exception:
+            continue
+    return None
+
+
+def _d2_item_where(it):
+    if it["loc"] == 1:
+        return "equipment"
+    if it["loc"] == 0:
+        return {1: "inventory", 2: "inventory", 4: "cube", 5: "stash"}.get(it["stored"], "stored%d" % it["stored"])
+    if it["loc"] == 2:
+        return "belt"
+    if it["loc"] == 6:
+        return "socket"
+    return "loc%d" % it["loc"]
+
+
+def _d2_item_grid(li):
+    used = set()
+    for it in li["roots"]:
+        if it["loc"] == 0 and it["stored"] in (1, 5):
+            for dx in range(it["width"]):
+                for dy in range(it["height"]):
+                    used.add((it["stored"], it["col"] + dx, it["row"] + dy))
+    return used
+
+
+def _d2_free_cell(used, page, cols, rows, w=1, h=1):
+    for y in range(rows):
+        for x in range(cols):
+            ok = True
+            for dx in range(w):
+                for dy in range(h):
+                    if (page, x + dx, y + dy) in used:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if ok:
+                return x, y
+    return None
+
+
+def _d2_rune_item(code, page, x, y):
+    b = bytearray(14)
+    b[0:2] = b"JM"
+    _d2_bits_set(b, 20, 1, 1)       # identified
+    _d2_bits_set(b, 37, 1, 1)       # simple / compact
+    _d2_bits_set(b, 48, 8, 101)     # 1.14d item version
+    _d2_bits_set(b, 58, 3, 0)       # stored
+    _d2_bits_set(b, 61, 4, 0)
+    _d2_bits_set(b, 65, 4, x)
+    _d2_bits_set(b, 69, 4, y)
+    _d2_bits_set(b, 73, 3, page)
+    _d2_bits_set(b, 76, 32, int.from_bytes(code.encode("ascii").ljust(4, b" ")[:4], "little"))
+    _d2_bits_set(b, 108, 3, 0)
+    return bytes(b)
+
+
+def _equip_supported(code):
+    meta = ITEM_INFO.get(code)
+    if not meta:
+        return False
+    if meta[0] in ("armor", "weapons"):
+        return meta[1] != "tpot"
+    return meta[0] == "misc" and meta[1] in ("ring", "amul")
+
+
+class _D2BitWriter:
+    def __init__(self, buf, bitpos):
+        self.buf = buf
+        self.bitpos = bitpos
+
+    def put(self, value, nbits):
+        while ((self.bitpos + nbits + 7) // 8) > len(self.buf):
+            self.buf.append(0)
+        for i in range(nbits):
+            p = self.bitpos + i
+            mask = 1 << (p & 7)
+            if (value >> i) & 1:
+                self.buf[p >> 3] |= mask
+            else:
+                self.buf[p >> 3] &= (~mask) & 0xff
+        self.bitpos += nbits
+
+
+def _d2_make_equipment(code, page, x, y, quality="normal", ethereal=False, uid=None, ilvl=None,
+                       sockets=0, set_id=None, unique_id=None, magic=False):
+    meta = ITEM_INFO.get(code)
+    if not meta or not _equip_supported(code):
+        raise ValueError("unsupported equipment code: %s" % code)
+    kind, typ, stackable, width, height, name = meta
+    eq = ITEM_EQUIP.get(code, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    dur, nodur, minac, maxac, mindam, maxdam = eq[:6]
+    maxsock = eq[9] if len(eq) > 9 else 0
+    quality = (quality or "normal").lower()
+    if magic and quality == "normal":
+        quality = "magic"
+    qnum = {"normal": 2, "socketed": 2, "magic": 4, "set": 5, "unique": 7}.get(quality)
+    if not qnum:
+        raise ValueError("unsupported quality: %s" % quality)
+    if quality == "set":
+        row = SET_BY_ID.get(set_id)
+        if not row or row[3] != code:
+            raise ValueError("invalid set_id for base %s" % code)
+    elif quality == "unique":
+        row = UNIQUE_BY_ID.get(unique_id)
+        if not row or row[2] != code:
+            raise ValueError("invalid unique_id for base %s" % code)
+    try:
+        sockets = int(sockets or 0)
+    except (TypeError, ValueError):
+        sockets = 0
+    if maxsock <= 0:
+        sockets = 0
+    elif sockets > maxsock:
+        sockets = maxsock
+    b = bytearray(220)
+    b[0:2] = b"JM"
+    _d2_bits_set(b, 20, 1, 1)       # identified
+    _d2_bits_set(b, 27, 1, 1 if sockets > 0 else 0)
+    _d2_bits_set(b, 37, 1, 0)       # extended item
+    _d2_bits_set(b, 48, 8, 101)     # 1.14d item version
+    _d2_bits_set(b, 58, 3, 0)       # stored
+    _d2_bits_set(b, 61, 4, 0)
+    _d2_bits_set(b, 65, 4, x)
+    _d2_bits_set(b, 69, 4, y)
+    _d2_bits_set(b, 73, 3, page)
+    _d2_bits_set(b, 76, 32, int.from_bytes(code.encode("ascii").ljust(4, b" ")[:4], "little"))
+    _d2_bits_set(b, 108, 3, 0)
+    if ethereal:
+        _d2_bits_set(b, 38, 1, 1)
+    bw = _D2BitWriter(b, 111)
+    uid = uid if uid else random.getrandbits(32) or 1
+    bw.put(uid & 0xffffffff, 32)
+    if ilvl is None:
+        ilvl = 99 if qnum != 2 else 1
+    bw.put(max(1, min(99, ilvl)), 7)
+    bw.put(qnum, 4)
+    bw.put(0, 1)                    # icon select absent
+    bw.put(0, 1)                    # class affix absent
+    if qnum == 4:
+        bw.put(0, 11)               # magic prefix id (0 = none)
+        bw.put(0, 11)               # magic suffix id (0 = none)
+    elif qnum == 5:
+        bw.put(set_id & 0xfff, 12)
+    elif qnum == 7:
+        bw.put(unique_id & 0xfff, 12)
+    # rw / personalized / tome fields are absent for generated gear
+    bw.put(0, 1)                    # unknown bit before defense
+    if kind == "armor":
+        defv = maxac if maxac else minac
+        if defv < 0:
+            defv = 0
+        if defv > 2037:
+            defv = 2037
+        bw.put((defv + 10) & 0x7ff, 11)
+    if kind in ("armor", "weapons"):
+        md = 0 if nodur else min(255, max(0, dur))
+        bw.put(md, 8)
+        if md > 0:
+            bw.put(md, 8)
+            bw.put(0, 1)
+    if stackable:
+        bw.put(1, 9)
+    if sockets > 0:
+        bw.put(sockets, 4)
+    if qnum == 5:
+        bw.put(0, 5)                # set_properties: no extra lists
+    if qnum in (4, 5, 7):
+        mods = [(127, 2), (0, 25), (2, 25), (3, 25), (7, 100), (9, 100),
+                (39, 50), (41, 50), (43, 50), (45, 50)]
+        if kind == "armor":
+            mods.append((16, 200))
+        elif kind == "weapons":
+            mods.extend([(21, 30), (22, 60)])
+        for eid, value in mods:
+            pbits, vbits, add = ITEM_STATS.get(eid, [0, 0, 0])
+            if not vbits:
+                continue
+            bw.put(eid, 9)
+            if pbits:
+                bw.put(0, pbits)
+            bw.put((value + add) & ((1 << vbits) - 1), vbits)
+    bw.put(0x1ff, 9)                # end of property list
+    length = (bw.bitpos + 7) // 8
+    return bytes(b[:length])
+
+
+def _d2_backup_and_write(info_path, info_data, save_path, old_save, new_save):
+    now = int(time.time())
+    # Never leave D2_INIT set on a real save: it makes the game refuse the join with 0x9.
+    new_save = bytearray(new_save)
+    if len(new_save) >= 0x2FF and new_save[0x2FD:0x2FF] == b"gf":
+        st = struct.unpack_from("<H", new_save, 0x24)[0]
+        if st & D2_INIT:
+            struct.pack_into("<H", new_save, 0x24, st & ~D2_INIT)
+            _recompute_d2s_header(new_save)
+    info2 = bytearray(info_data)
+    if len(info2) >= 184:
+        ist = struct.unpack_from("<I", info2, 180)[0]
+        if ist & D2_INIT:
+            ist &= ~D2_INIT
+            struct.pack_into("<I", info2, 180, ist)
+            info2[138] = (ist | 0x80) & 0xff
+    struct.pack_into("<I", info2, 12, now)
+    _write_file_mode(info_path, bytes(info2))
+    try:
+        bdir = os.path.join(DATA_DIR, "bak", "charsave")
+        os.makedirs(bdir, exist_ok=True)
+        with open(os.path.join(bdir, os.path.basename(save_path) + ".%d.bak" % now), "wb") as f:
+            f.write(old_save)
+    except OSError:
+        pass
+    _write_file_mode(save_path, bytes(new_save))
+
+
+def cmd_char_items(args):
+    account = (args.get("account") or "").strip().lower()
+    name = (args.get("name") or "").strip()
+    _info_path, save_path, _data, _info = _load_char(account, name)
+    if not os.path.isfile(save_path):
+        die("角色存档文件不存在: %s" % save_path)
+    buf = _read_exact(save_path)
+    li = _d2_find_item_list(buf)
+    if not li:
+        return out({"ok": True, "supported": False, "items": [], "count": 0})
+    items = []
+    belt_items = []
+    equipped_belt = None
+    belt_slots = 0
+    for idx, it in enumerate(li["roots"]):
+        eq = ITEM_EQUIP.get(it["code"], [])
+        max_sockets = 0
+        if it["kind"] in ("armor", "weapons") and _equip_supported(it["code"]) and len(eq) > 9:
+            max_sockets = eq[9]
+        items.append({
+            "index": idx, "code": it["code"], "name": it["name"],
+            "base_name": it.get("base_name", it["name"]),
+            "kind": it["kind"], "type": it["type"], "simple": it["simple"],
+            "quality": it["quality"], "location": _d2_item_where(it),
+            "stored": it["stored"], "equipment_slot": it["eq"],
+            "x": it["col"], "y": it["row"], "socketed": it["nsock"],
+            "socket_count": it.get("socket_count", 0),
+            "max_sockets": max_sockets,
+            "ethereal": it.get("ethereal", False),
+            "set_id": it.get("set_id"), "unique_id": it.get("unique_id"),
+            "rune_no": it.get("rune_no", 0), "length": it["len"],
+        })
+        if it["loc"] == 1 and it["type"] == "belt":
+            equipped_belt = {"code": it["code"], "name": it["name"]}
+            belt_slots = ITEM_BELT_SLOTS.get(it["code"], 0)
+        if it["loc"] == 2:
+            belt_items.append({"index": idx, "slot": it["col"], "code": it["code"], "name": it["name"]})
+    belt_items.sort(key=lambda x: x["slot"])
+    used = _d2_item_grid(li)
+    inv_free = _d2_free_cell(used, 1, 10, 4)
+    stash_free = _d2_free_cell(used, 5, 6, 8)
+    return out({"ok": True, "supported": True, "items": items,
+                "count": len(items), "inventory_free": inv_free is not None,
+                "stash_free": stash_free is not None,
+                "inventory_cells": 10 * 4, "stash_cells": 6 * 8,
+                "belt": {"equipped": equipped_belt, "slots": belt_slots, "items": belt_items},
+                "version": _d2_version(buf), "size": len(buf)})
+
+
+def cmd_char_item_delete(args):
+    account = (args.get("account") or "").strip().lower()
+    name = (args.get("name") or "").strip()
+    info_path, save_path, info_data, _info = _load_char(account, name)
+    buf = _read_exact(save_path)
+    li = _d2_find_item_list(buf)
+    if not li:
+        die("该存档不支持物品编辑")
+    try:
+        idx = int(args.get("index", ""))
+    except ValueError:
+        die("物品序号必须是整数")
+    if idx < 0 or idx >= len(li["roots"]):
+        die("物品序号超出范围")
+    it = li["roots"][idx]
+    start, length = it["pos"], it["len"]
+    newbuf = bytearray(buf[:start] + buf[start + length:])
+    struct.pack_into("<H", newbuf, li["offset"] + 2, li["count"] - 1)
+    _recompute_d2s_header(newbuf)
+    _d2_backup_and_write(info_path, info_data, save_path, buf, newbuf)
+    return out({"ok": True, "deleted": {"index": idx, "code": it["code"], "name": it["name"],
+                                         "location": _d2_item_where(it)},
+                "count": li["count"] - 1})
+
+
+def cmd_char_item_move(args):
+    account = (args.get("account") or "").strip().lower()
+    name = (args.get("name") or "").strip()
+    dest = (args.get("dest") or "").strip().lower()
+    if dest not in ("inventory", "stash"):
+        die("目标位置只能是 inventory 或 stash")
+    info_path, save_path, info_data, info = _load_char(account, name)
+    buf = _read_exact(save_path)
+    li = _d2_find_item_list(buf)
+    if not li:
+        die("该存档不支持物品编辑")
+    try:
+        idx = int(args.get("index", ""))
+    except ValueError:
+        die("物品序号必须是整数")
+    if idx < 0 or idx >= len(li["roots"]):
+        die("物品序号超出范围")
+    it = li["roots"][idx]
+    page = 1 if dest == "inventory" else 5
+    cols, rows = (10, 4) if dest == "inventory" else (6, 8)
+    used = _d2_item_grid(li)
+    # Remove the item's own cells before searching, so it can also be moved within the same page.
+    if it["loc"] == 0 and it["stored"] in (1, 5):
+        for dx in range(it["width"]):
+            for dy in range(it["height"]):
+                used.discard((it["stored"], it["col"] + dx, it["row"] + dy))
+    pos = _d2_free_cell(used, page, cols, rows, it["width"], it["height"])
+    if pos is None:
+        die("目标%s空间不足" % ("背包" if dest == "inventory" else "仓库"))
+    x, y = pos
+    newbuf = bytearray(buf)
+    base = it["pos"] * 8
+    _d2_bits_set(newbuf, base + 58, 3, 0)
+    _d2_bits_set(newbuf, base + 61, 4, 0)
+    _d2_bits_set(newbuf, base + 65, 4, x)
+    _d2_bits_set(newbuf, base + 69, 4, y)
+    _d2_bits_set(newbuf, base + 73, 3, page)
+    _recompute_d2s_header(newbuf)
+    _d2_backup_and_write(info_path, info_data, save_path, buf, newbuf)
+    return out({"ok": True, "index": idx, "code": it["code"], "name": it["name"],
+                "dest": dest, "x": x, "y": y})
+
+
+def _parse_rune_list(spec):
+    spec = (spec or "").strip().lower()
+    if not spec or spec in ("all", "*"):
+        return list(range(1, 34))
+    nums = set()
+    for part in re.split(r"[,;\s]+", spec):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if a.isdigit() and b.isdigit():
+                lo, hi = int(a), int(b)
+                if lo > hi:
+                    lo, hi = hi, lo
+                for n in range(max(1, lo), min(33, hi) + 1):
+                    nums.add(n)
+        elif part.isdigit():
+            n = int(part)
+            if 1 <= n <= 33:
+                nums.add(n)
+    return sorted(nums)
+
+
+def cmd_runes_add(args):
+    raw_accounts = (args.get("accounts") or "").strip()
+    all_acc = args.get("all_accounts") in ("1", "true", "yes", "on") or raw_accounts in ("*", "all")
+    if all_acc:
+        accounts = [a["username"].lower() for a in all_accounts()]
+    else:
+        accounts = [x.strip().lower() for x in re.split(r"[,;\s]+", raw_accounts) if x.strip()]
+    if not accounts:
+        die("请指定账号，或选择全部账号")
+    runes = _parse_rune_list(args.get("runes", "all"))
+    if not runes:
+        die("没有有效的神符编号（1~33）")
+    try:
+        qty = int(args.get("qty", "1") or 1)
+    except ValueError:
+        qty = 1
+    qty = max(1, min(99, qty))
+    dest = (args.get("dest") or "inventory").strip().lower()
+    if dest not in ("inventory", "stash"):
+        die("目标位置只能是 inventory 或 stash")
+    page = 1 if dest == "inventory" else 5
+    want_chars = set()
+    for x in re.split(r"[,;\s]+", (args.get("characters") or "").strip().lower()):
+        if x:
+            want_chars.add(x)
+    results = []
+    total_added = 0
+    for acct in accounts:
+        if not account_path(acct):
+            results.append({"account": acct, "error": "账号不存在"})
+            continue
+        chars = list_chars(acct)
+        if want_chars:
+            chars = [c for c in chars if c["name"].lower() in want_chars]
+        if not chars:
+            results.append({"account": acct, "error": "没有可修改的角色"})
+            continue
+        for c in chars:
+            info_path, save_path = _char_paths(acct, c["name"])
+            try:
+                info_data = _read_exact(info_path)
+                info = parse_charinfo(info_data)
+                if not info or not os.path.isfile(save_path):
+                    continue
+                buf = _read_exact(save_path)
+                li = _d2_find_item_list(buf)
+                if not li:
+                    results.append({"account": acct, "name": c["name"], "added": 0,
+                                    "skipped": len(runes) * qty, "error": "存档不支持物品编辑"})
+                    continue
+                cols, rows = (10, 4) if dest == "inventory" else (6, 8)
+                used = _d2_item_grid(li)
+                new_items = bytearray()
+                added = 0
+                skipped = 0
+                for rn in runes:
+                    code = "r%02d" % rn
+                    for _ in range(qty):
+                        pos = _d2_free_cell(used, page, cols, rows, 1, 1)
+                        if pos is None:
+                            skipped += 1
+                            continue
+                        x, y = pos
+                        used.add((page, x, y))
+                        new_items += _d2_rune_item(code, page, x, y)
+                        added += 1
+                if added:
+                    newbuf = bytearray(buf)
+                    ins = li["items_end"]
+                    newbuf[ins:ins] = new_items
+                    struct.pack_into("<H", newbuf, li["offset"] + 2, li["count"] + added)
+                    _recompute_d2s_header(newbuf)
+                    _d2_backup_and_write(info_path, info_data, save_path, buf, newbuf)
+                    total_added += added
+                results.append({"account": acct, "name": c["name"], "added": added,
+                                "skipped": skipped, "dest": dest})
+            except Exception as e:
+                results.append({"account": acct, "name": c["name"], "added": 0,
+                                "skipped": len(runes) * qty, "error": str(e)})
+    return out({"ok": True, "total_added": total_added, "qty": qty,
+                "runes": runes, "dest": dest, "results": results})
+
+
+def cmd_equip_catalog(args):
+    items = []
+    for code, meta in ITEM_INFO.items():
+        if not _equip_supported(code):
+            continue
+        eq = ITEM_EQUIP.get(code, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        items.append({
+            "code": code, "name": meta[5] or code, "kind": meta[0], "type": meta[1],
+            "width": meta[3] or 1, "height": meta[4] or 1,
+            "durability": eq[0], "nodurability": eq[1],
+            "minac": eq[2], "maxac": eq[3], "mindam": eq[4], "maxdam": eq[5],
+            "levelreq": eq[6], "reqstr": eq[7], "reqdex": eq[8],
+            "gemsockets": eq[9] if len(eq) > 9 else 0,
+        })
+    items.sort(key=lambda x: (x["kind"], x["type"], x["name"].lower(), x["code"]))
+
+    def _entry(row, is_set):
+        code = row[3] if is_set else row[2]
+        meta = ITEM_INFO[code]
+        eq = ITEM_EQUIP.get(code, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        e = {"id": row[0], "name": row[1], "code": code, "base_name": meta[5] or code,
+             "kind": meta[0], "type": meta[1], "width": meta[3] or 1, "height": meta[4] or 1,
+             "levelreq": row[4], "level": row[5] if len(row) > 5 else 0,
+             "gemsockets": eq[9] if len(eq) > 9 else 0}
+        if is_set:
+            e["set"] = row[2]
+        return e
+    sets = [_entry(r, True) for r in SET_ITEMS]
+    uniques = [_entry(r, False) for r in UNIQUE_ITEMS]
+    sets.sort(key=lambda x: (x["set"].lower(), x["name"].lower(), x["id"]))
+    uniques.sort(key=lambda x: (x["name"].lower(), x["id"]))
+    return out({"ok": True, "items": items, "count": len(items),
+                "sets": sets, "set_count": len(sets),
+                "uniques": uniques, "unique_count": len(uniques)})
+
+
+def cmd_equip_add(args):
+    code = (args.get("code") or "").strip().lower()
+    if not _equip_supported(code):
+        die("不支持的装备代码: %s" % (code or "(空)"))
+    raw_accounts = (args.get("accounts") or "").strip()
+    all_acc = args.get("all_accounts") in ("1", "true", "yes", "on") or raw_accounts in ("*", "all")
+    if all_acc:
+        accounts = [a["username"].lower() for a in all_accounts()]
+    else:
+        accounts = [x.strip().lower() for x in re.split(r"[,;\s]+", raw_accounts) if x.strip()]
+    if not accounts:
+        die("请指定账号，或选择全部账号")
+    try:
+        qty = int(args.get("qty", "1") or 1)
+    except ValueError:
+        qty = 1
+    qty = max(1, min(99, qty))
+    dest = (args.get("dest") or "inventory").strip().lower()
+    if dest not in ("inventory", "stash"):
+        die("目标位置只能是 inventory 或 stash")
+    page = 1 if dest == "inventory" else 5
+    quality = (args.get("quality") or "normal").strip().lower()
+    if args.get("magic") in ("1", "true", "yes", "on") and quality == "normal":
+        quality = "magic"
+    if quality not in ("normal", "socketed", "magic", "set", "unique"):
+        die("不支持的装备类别: %s" % quality)
+    ethereal = args.get("ethereal") in ("1", "true", "yes", "on")
+    meta = ITEM_INFO[code]
+    eq = ITEM_EQUIP.get(code, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    maxsock = eq[9] if len(eq) > 9 else 0
+    try:
+        sockets = int(args.get("sockets", "0") or 0)
+    except ValueError:
+        sockets = 0
+    if maxsock <= 0:
+        sockets = 0
+    else:
+        sockets = max(0, min(maxsock, sockets))
+    set_id = unique_id = None
+    item_name = meta[5] or code
+    if quality == "set":
+        try:
+            set_id = int(args.get("set_id", ""))
+        except (TypeError, ValueError):
+            die("套装装备需要 set_id")
+        row = SET_BY_ID.get(set_id)
+        if not row or row[3] != code:
+            die("无效的套装编号")
+        item_name = row[1]
+    elif quality == "unique":
+        try:
+            unique_id = int(args.get("unique_id", ""))
+        except (TypeError, ValueError):
+            die("暗金装备需要 unique_id")
+        row = UNIQUE_BY_ID.get(unique_id)
+        if not row or row[2] != code:
+            die("无效的暗金编号")
+        item_name = row[1]
+    width, height = meta[3] or 1, meta[4] or 1
+    want_chars = set()
+    for x in re.split(r"[,;\s]+", (args.get("characters") or "").strip().lower()):
+        if x:
+            want_chars.add(x)
+    results = []
+    total_added = 0
+    for acct in accounts:
+        if not account_path(acct):
+            results.append({"account": acct, "error": "账号不存在"})
+            continue
+        chars = list_chars(acct)
+        if want_chars:
+            chars = [c for c in chars if c["name"].lower() in want_chars]
+        if not chars:
+            results.append({"account": acct, "error": "没有可修改的角色"})
+            continue
+        for c in chars:
+            info_path, save_path = _char_paths(acct, c["name"])
+            try:
+                info_data = _read_exact(info_path)
+                if not os.path.isfile(save_path):
+                    continue
+                buf = _read_exact(save_path)
+                li = _d2_find_item_list(buf)
+                if not li:
+                    results.append({"account": acct, "name": c["name"], "added": 0,
+                                    "skipped": qty, "error": "存档不支持物品编辑"})
+                    continue
+                cols, rows = (10, 4) if dest == "inventory" else (6, 8)
+                used = _d2_item_grid(li)
+                new_items = bytearray()
+                added = 0
+                skipped = 0
+                for _ in range(qty):
+                    pos = _d2_free_cell(used, page, cols, rows, width, height)
+                    if pos is None:
+                        skipped += 1
+                        continue
+                    x, y = pos
+                    for dx in range(width):
+                        for dy in range(height):
+                            used.add((page, x + dx, y + dy))
+                    new_items += _d2_make_equipment(
+                        code, page, x, y, quality=quality, ethereal=ethereal,
+                        sockets=sockets, set_id=set_id, unique_id=unique_id)
+                    added += 1
+                if added:
+                    newbuf = bytearray(buf)
+                    ins = li["items_end"]
+                    newbuf[ins:ins] = new_items
+                    struct.pack_into("<H", newbuf, li["offset"] + 2, li["count"] + added)
+                    _recompute_d2s_header(newbuf)
+                    _d2_backup_and_write(info_path, info_data, save_path, buf, newbuf)
+                    total_added += added
+                results.append({"account": acct, "name": c["name"], "added": added,
+                                "skipped": skipped, "dest": dest, "code": code,
+                                "item_name": item_name, "quality": quality,
+                                "sockets": sockets})
+            except Exception as e:
+                results.append({"account": acct, "name": c["name"], "added": 0,
+                                "skipped": qty, "error": str(e)})
+    return out({"ok": True, "total_added": total_added, "qty": qty, "code": code,
+                "item_name": item_name, "quality": quality, "sockets": sockets,
+                "ethereal": ethereal, "dest": dest, "results": results})
+
+
+def _d2_apply_sockets(buf, it, target):
+    if it["is_socketed"]:
+        newbuf = bytearray(buf)
+        _d2_bits_set(newbuf, it["_sock_field_abs"], 4, target)
+        _recompute_d2s_header(newbuf)
+        return newbuf
+    pos = it["pos"]
+    old_len = it["len"]
+    rel = it["_pre_socket_abs"] - pos * 8
+    used = it["_used_bits"]
+    old = buf[pos:pos + old_len]
+    new_len = (used + 4 + 7) // 8
+    nb = bytearray(new_len)
+    for i in range(used):
+        bit = _d2_bits_get(old, i, 1)
+        dst = i if i < rel else i + 4
+        _d2_bits_set(nb, dst, 1, bit)
+    _d2_bits_set(nb, rel, 4, target)
+    _d2_bits_set(nb, 27, 1, 1)
+    newbuf = bytearray(buf[:pos] + bytes(nb) + buf[pos + old_len:])
+    _recompute_d2s_header(newbuf)
+    return newbuf
+
+
+def cmd_char_item_socket(args):
+    account = (args.get("account") or "").strip().lower()
+    name = (args.get("name") or "").strip()
+    info_path, save_path, info_data, _info = _load_char(account, name)
+    buf = _read_exact(save_path)
+    li = _d2_find_item_list(buf)
+    if not li:
+        die("该存档不支持物品编辑")
+    try:
+        idx = int(args.get("index", ""))
+    except ValueError:
+        die("物品序号必须是整数")
+    if idx < 0 or idx >= len(li["roots"]):
+        die("物品序号超出范围")
+    it = li["roots"][idx]
+    if it["kind"] not in ("armor", "weapons"):
+        die("只有头盔/护甲/盾牌/武器等装备可以打孔")
+    eq = ITEM_EQUIP.get(it["code"], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    maxsock = eq[9] if len(eq) > 9 else 0
+    if maxsock <= 0:
+        die("该装备基础类型不支持打孔")
+    try:
+        target = int(args.get("sockets", "1") or 1)
+    except ValueError:
+        die("孔数必须是整数")
+    target = max(1, min(maxsock, target))
+    if it.get("nsock", 0) > 0:
+        die("该装备已镶嵌物品，无法修改孔数")
+    newbuf = bytearray(buf)
+    changed = False
+    if it["is_socketed"]:
+        if it.get("socket_count", 0) != target:
+            newbuf = _d2_apply_sockets(buf, it, target)
+            changed = True
+    else:
+        newbuf = _d2_apply_sockets(buf, it, target)
+        changed = True
+    if changed:
+        _d2_backup_and_write(info_path, info_data, save_path, buf, newbuf)
+    return out({"ok": True, "index": idx, "code": it["code"], "name": it["name"],
+                "sockets": target, "max_sockets": maxsock, "dest": _d2_item_where(it)})
+
+
+def _potion_supported(code):
+    meta = ITEM_INFO.get(code)
+    return bool(meta and meta[0] == "misc" and meta[1] in ("hpot", "mpot", "rpot", "spot", "apot", "wpot")
+                and (meta[3] or 1) == 1 and (meta[4] or 1) == 1)
+
+
+def _d2_make_belt_potion(code, slot):
+    b = bytearray(14)
+    b[0:2] = b"JM"
+    _d2_bits_set(b, 20, 1, 1)       # identified
+    _d2_bits_set(b, 37, 1, 1)       # simple / compact
+    _d2_bits_set(b, 39, 1, 1)       # simple-item flag present on real potions
+    _d2_bits_set(b, 48, 8, 101)     # 1.14d item version
+    _d2_bits_set(b, 58, 3, 2)       # loc = TUCKED (belt)
+    _d2_bits_set(b, 61, 4, 0)
+    _d2_bits_set(b, 65, 4, slot & 0xf)
+    _d2_bits_set(b, 69, 4, 0)
+    _d2_bits_set(b, 73, 3, 0)
+    _d2_bits_set(b, 76, 32, int.from_bytes(code.encode("ascii").ljust(4, b" ")[:4], "little"))
+    _d2_bits_set(b, 108, 3, 0)
+    return bytes(b)
+
+
+def cmd_belt_edit(args):
+    account = (args.get("account") or "").strip().lower()
+    name = (args.get("name") or "").strip()
+    mode = (args.get("mode") or "fill").strip().lower()
+    code = (args.get("code") or "rvl").strip().lower()
+    if mode not in ("fill", "clear"):
+        die("模式只能是 fill 或 clear")
+    if mode == "fill" and not _potion_supported(code):
+        die("不支持的药水代码: %s" % code)
+    info_path, save_path, info_data, _info = _load_char(account, name)
+    buf = _read_exact(save_path)
+    li = _d2_find_item_list(buf)
+    if not li:
+        die("该存档不支持物品编辑")
+    belt_slots = 0
+    for it in li["roots"]:
+        if it["loc"] == 1 and it["type"] == "belt":
+            belt_slots = ITEM_BELT_SLOTS.get(it["code"], 0)
+            break
+    if belt_slots <= 0:
+        die("角色没有装备可用的腰带")
+    old_belt = [it for it in li["roots"] if it["loc"] == 2]
+    newbuf = bytearray(buf)
+    if old_belt:
+        for it in sorted(old_belt, key=lambda x: x["pos"], reverse=True):
+            del newbuf[it["pos"]:it["pos"] + it["len"]]
+    count = li["count"] - len(old_belt)
+    struct.pack_into("<H", newbuf, li["offset"] + 2, count)
+    added = 0
+    if mode == "fill":
+        li2 = _d2_find_item_list(newbuf)
+        if not li2:
+            die("移除旧腰带物品后无法定位物品列表")
+        new_items = b"".join(_d2_make_belt_potion(code, slot) for slot in range(belt_slots))
+        ins = li2["items_end"]
+        newbuf[ins:ins] = new_items
+        struct.pack_into("<H", newbuf, li2["offset"] + 2, count + belt_slots)
+        added = belt_slots
+    _recompute_d2s_header(newbuf)
+    _d2_backup_and_write(info_path, info_data, save_path, buf, newbuf)
+    return out({"ok": True, "mode": mode, "code": code, "belt_slots": belt_slots,
+                "cleared": len(old_belt), "added": added,
+                "potion_name": (ITEM_INFO.get(code) or ["", "", "", 1, 1, code])[5]})
+
+
 def cmd_char_delete(args):
     account = (args.get("account") or "").strip().lower()
     name = (args.get("name") or "").strip()
@@ -1010,6 +1951,16 @@ def cmd_char_update(args):
     modern_stub = (ver >= 0x5C and not
                    (len(save_orig) >= 0x2FF and save_orig[0x2FD:0x2FF] == b"gf"))
     want_convert = legacy_stub and (level_arg is not None or bool(updates))
+    # D2_INIT (bit 0) means "character has never been played". The engine clears it on
+    # first entry and refuses a join with 0x9 if it is set on a real (non-stub) save.
+    # charinfo often keeps the old bit, so never copy it back from charinfo.
+    if not (legacy_stub or modern_stub):
+        status &= ~D2_INIT
+    else:
+        off_st = 0x24 if ver >= 0x5C else 0x18
+        if len(save_orig) >= off_st + 2:
+            old_st = struct.unpack_from("<H", save_orig, off_st)[0]
+            status = (status & ~D2_INIT) | (old_st & D2_INIT)
     if want_convert:
         # Provide a real stats section and let the game load the character
         # instead of treating it as a freshly-created ignore-me stub.
@@ -1253,6 +2204,7 @@ def cmd_render(_args):
     _conf_set(bnetd, "track", str(track))
     _conf_set(bnetd, "loglevels", loglevel)
     _conf_set(bnetd, "d2_chat_encoding", d2_chat_encoding)
+    _conf_set(bnetd, "hide_pass_games", "false")
     _conf_set(bnetd, "shutdown_delay", "0")
     _conf_set(bnetd, "output_update_secs", "5")
     # D2 clients report their own gamelang (zhTW/zhCN/...); never override it
@@ -1299,6 +2251,9 @@ def cmd_render(_args):
         _conf_set(d2cs, "maxchar", str(maxchar))
         _conf_set(d2cs, "allow_newchar", "1" if allow_newchar else "0")
         _conf_set(d2cs, "lod_realm", lod)
+        _conf_set(d2cs, "hide_pass_games", "false")
+        _conf_set(d2cs, "gamelist_showall", "1")
+        _conf_set(d2cs, "motd", q(_d2cs_motd_clean(uci("d2cs_motd", D2CS_MOTD_DEFAULT))))
         _conf_set(d2cs, "logfile", q(DATA_DIR + "/d2cs.log"))
         _conf_set(d2cs, "shutdown_delay", "0")
         _conf_set(d2cs, "shutdown_decr", "1")
@@ -1346,7 +2301,7 @@ def cmd_render(_args):
                 "d2_chat_encoding": d2_chat_encoding,
                 "d2gs_native_enabled": uci_bool("d2gs_native_enabled", True),
                 "d2gs_native_port": int(uci("d2gs_native_port", "4000") or 4000),
-                "d2gs_native_max_games": int(uci("d2gs_native_max_games", "1") or 1),
+                "d2gs_native_max_games": int(uci("d2gs_native_max_games", "7") or 7),
                 "d2gs_native_log_level": int(uci("d2gs_native_log_level", "2") or 2),
                 "d2gs_mpq_dir": uci("d2gs_mpq_dir", os.path.join(DATA_DIR, "d2data")) or os.path.join(DATA_DIR, "d2data")})
 
@@ -1374,7 +2329,7 @@ def d2gs_native_info():
             return default
 
     port = _int("d2gs_native_port", 4000)
-    max_games = max(1, min(7, _int("d2gs_native_max_games", 1)))
+    max_games = max(1, min(7, _int("d2gs_native_max_games", 7)))
     mpq_dir = uci("d2gs_mpq_dir", os.path.join(DATA_DIR, "d2data")) or os.path.join(DATA_DIR, "d2data")
     log = uci("d2gs_native_log", os.path.join(DATA_DIR, "d2gs.log")) or os.path.join(DATA_DIR, "d2gs.log")
     pids = _pidof("d2gs-pvpgn")
@@ -2120,6 +3075,82 @@ MOTD_LANGS = {
     "default": "/etc/pvpgn/i18n/bnmotd.txt",
 }
 
+D2CS_MOTD_DEFAULT = "歡迎來到暗黑破壞神2戰網！祝大家遊戲愉快！"
+D2CS_MOTD_MAX = 511
+S2T_B85 = "c-kFWXR@<Av)sCK&N=4<w!y~O#(?o+zB8f!-6dQ-Z`CPE9?f+3jD#3foxh-{t;=7~&{FX)XrnOu3%YbG{RI==U;lzBH8+33jOX{iU@lMZFEBrsf5DFO)?cuviT@WIX<+{aHl?b6!A<Y2zrfex=`RQ+6aEEXgu}le(Ng*EQ$iU3eaezpf1jFUn}44cpE7@+9t|#kpOySNf1fpS#`D0_;O}!&@BR0=|Am>quq>tPU)bP5{1-NLeEbXBn0kNV=r0`qg_FN<@fRMYxA_Y#>CgW{PY?EA_|#qW7X~yjo<GXv{-Qi(^M6r+vi-lPLCNATYX2pJzo<*8@?T_AF7+2(DAoRp-jx0P#Y34TfANTN_Fp`v-Tp70@GScmPbuU7#S6-e{^BL2%YX5TGLOG_{r59I+rMA$FWyn+{TJ^kmHLYhlsf;#N6HNTVw=+6zxe$3E&hGGIQRa(W9&wM-z{aXf8RZ2%YVu0@3;C(wtva%FEN(=Uvi-I^DjA4+W$*Vlr^#~%9Z{Sqq+Z=Tqu|MORkg~{rwDk`tNt3T<`C9qFns<vnW;g`x(#o-|tMR(%;W`mMIld=1Hl9G6|(GlyNB?Q8q*Agt8|}n~E(dv!h&tGJDEJlsQtaMHz$XQO2-`lwFuyDEFg$hw^R8*C;=r{E+e!L?_DMbabWs1H&2ReJzzJ|IwO9`3SoT<-bx7sF0><o(g%&AE{6xZ%u_76)IF1lY6GZRHHf-W}0|ZaB*;`;OTl!g$Lh5Dm?j-rb0x;Iu%p=K2b5pnJ*O!91f^h=2uL`CYx<sZ1bl=MKhRDaYdhmiaR_WR6OHxq~eteZ7RA{yi@T-`63k~?i&9e+CM7QwGvUOLzOI*MpP+NX-wrJl_pf4QfW%%CzV!IvZ-{Y(w<5eDi5i2rE-o+A1XJf^rcFLO3DAaCo27@QloN;%087dRB2PWMP-M|ZK~9%yr=S<%15dcsWPW(K$V4>rLU~1I;P5os&}fKsM@E>ovKf&cvMYO<w4a2Ren@84ppj}pA)KDR7+7cqS}FKSE@NwyHhQsdWvch3TLV}wCPg4N%bDp`!sN<KG4UO>Z`x6v20{|r23A{i%>smaZmNLuBTM@sUA^1r1ys!8H!fa$W!#7MuD$yYLuzrQKL%RE;VY@xKg7|jWIP^NE+1WQ<SF02*nmPHWX#3v89GjjRQp`YMdyVP{X1qM-7LfIW>L~Y^j;1W{#Q}YG$cfz`RV&BIX5Z)-WAYvn}J8nj>{8)EskvM9q~9%=o6okeV-T8~?YCm(={w$V7c<bfZ>U?jE(w2~eX}mnKDO^{Jhq){uq`YHg`Eq1K7U0ktk_c6iIB{*qcgwI0-NQR_wR4vhk8cWGLpcArK)Y7b~~p!Se@IckrnyQcP-Ix)4UG%QeiM#Bkpnrf}6Gp5OjI#ZgYs57VWoH{#db*OXFvqPN#pAU8GSpKNnrv8Gu9U8Bw+ojQyx;+}csN1LUfx1Jzrl~uou}9q*O={FNXnX1|Y2Z<BN~0O|<}|EOZ$%@AdTZ)$sJEe^MZFyjCe-i#%d3B+(SZ6F8WyR4rD=-#4!%d~yEHNmH=35I@6+f@{eVU;4Kmn0X>g`imIiMc`!q0Bt<xZ($%BSxnx<*^ps@)b(b&k|(d0#=J5Ad(Hahz>+0rya(+$l=G`-TSLsK(r)6}O~ou*Hk6>0jVS(T;<%?30p(5y?dt)|WRL)$UULR$GWZ_;)_^C7J(G@sBaPxC2li!`6nc0=<yZ7rHFXl=$z+B|5!qRosJIod91k*Dp776sZ)XwjkVh!zLhB($(-RiVY1Hs*Py<(d{QZC<pv)3!<rkJe3E__P|(azyJ6EyuKN(9*EaY1O9nhgN;sIJ7p%Hf_dIHUo#YE^Tj`_GtTHC#LO-wjpf;+QziY>9|k3B4x}crcUNy-z{mkqMeV`m3D#JMcRF6m(VVxy-oWx?Je48Xy2lJmG%zp2U2g)eoy-&9SU@q)1gS#fet0IzjUzZ{G@|T=OG==WV>`6(y>m*5A9<*<;Y6YDNojwP6fJ@=v1UjjZP)Hn&+KPQ#yHMAL-=NIU?&p=O0-<U2bGO=~5-@MVEkVo9vkED_yd5?$BjT=N?@Q>76cPI*0#aFR6d*mp5H@bRE<6OxFWl1G?ID{gIO<_ejp1+!r|uau4LJ$bFKtCf6dz=7LAgnH-0lFS!?T5`A>ZHU1lNKXj{;8_}&wZcMiZxj))|=~kdyk#0RHC3G|E^`zUJMnk$CY30(*r`wxu0p06#`^t1p_YB>4bkEYgOZPI}XLPU7y+HQ`-7j=E4jZ~3=zgO6kIeVQOY_wuFQa$!@fy&pNZyeAA$cQu_~cFK*&=UBj~96sy$9r7=@pXqpx2kYFZmbpe)O)=BTKInJ#zFq(qm1JFPWqGwV}t3UMqU+$v5Kzy*u=9>2V`JLoY*=CBII-iE_v{$T@nB=oQd&La!b@=k!X`J5TQ(y)7)7^mgfeqaaP6Ed_ZpEnHBd;7mc2K3NJ{6g(&x$t|H^MxP}G2MS(fdc04H0*5}v^G=@&1rdEl6vXry(kDX&n?4?yQ|t5kGa;YQG<)><QM9Enr;Q4Q1<t=HY>{cM!Zt-~3cD1ZDeQ5vOyQWKC4~zlEee+uZ77V%v}dLti!6#$7*r|Fh&hPjEN^oZw<+$B>A2!2nf~fqBhypG4~kv-HYonkw?uJB@teLKHoNQFmHvyqebjRFUD9_&-vgOO>wBWFN8gB&4<%_zo|NP$X;adtWJSLM7hd#hviXkuj$FvlFX3FmsT3FAoJw=P%Bc+J&z#C~!QoVn^ERjQoOyDpz&W2&GcL3^6-n^rRLsRCr+!?lak|Q-6sJ3!E^zw6#UiI)oLzG|;QW%)A1<Ca9dho?>4>utr(@3EIsN6V$C(3X48@sqC(c~B7;xsw`3Gkl&MY|Na^cL`3akldk6bi?C(e&JYjM%z?3oJ{&R#e-<E)7?J`NYm)8+h@b1Tl*Ik)4&j&lbtbU63Jdc^rQ7Zc8#9%;a)k1B4t*x}-fi)QWWTq<y>$R(3ek4sH1d0ZND>ByxKmu_6TaLMA5%cVP)-duWdxy>Dq%OgDv+4MQfH<vB$`dqfTe&+I-8(A)2xH;kSjk^g~Cfqr5Wy;kmSC-s<ab?Br2UphI$Z=)EEo0f~_05$%t?pdSbGOIUC3i1e-EgnT)h#zuT-|dw&D8_<%<Pf7H?E$zv*)T|FLEuzjVaeA+;+J(<=&QSGj0sIHs?;lwFP$~t}VG{#w+f0xwhtRm1`UB7~_^3W3KJEyW-lOn-13w+-Y)s&NYkcCbq=&CAaEaUvuZj^$j<tT;FnQ$aROi6K*`Xo8yMh?KU^w-1WE-aL2%g+>W>rb9=_kFZWDY5^g=Y`Qy%mTPg01xs~Sbom&}h8;Tq^U2f&MXLBp$-i+Hh?#;PvEIDo$xN885+!}DZ#9f!$74Gf0V|)hOG3(Oe&Xaou?idYk?gZS8xnppq+@1Z;dUAKcUDFt^xpLuNhkG0D*SP=W{)GEo?oWA;;l9O#0{3s+4|q_;x5|Sq5BfY9;<D#~nZ5Af%7Zr#SCU)v@TjE<4_`da@bJyk6%PZRjCeHWX^}@yp4@p9^LWmqFHcWAO0af$T;*|@#~q$tc--Zw8TWXa<8hxSB_0oWQszm9Cug4I|8Hxy-Q>vA0nc1rcX{UXDd1Vi){^Hbc0!(KFg3T_EMF=-U-7Za^EGegJU92Q0?$vpH+G8;HqURAY4ak@`zJ4Qe5~?f!KXYgHhfy}V$0hhFZO)4d2!^;h!-c`4tQbnvCfM#@4LLX@@C14JKHWVXME1`a>aJQ%P-qyUZr@`<5ixQPhJ)IH0D)_w?|%;`8?%Sh0hOORe8JQRgKRlUN!h^#!bHDc-7|9hgSpMdb}EP-dNsz+VU#lONZAh-Zgo>W~;>O4ew99-m=}}^^OleUhmne^7_E1kk?1HXS_b~@xg10PibD;e0uQaK)VfZVzwRLB)om`=Euh!Z&Pe<c$?;p$J-2F7QDU7X~w%WA5XlS^D*Y#lFxJAnc5!NfE-`E+wrBzyEC7Dyt}fs;hn=rhxaj`x_rp-Wx$6#A3Q!3`F!C+iO&;0m^uV}nDgn##|hg@K2F(=__$>I!N(P!k9@M(GO#Y&TRz?S9I<6q<jj^Cn>0Us?y?p0dBJu|Zf~|Nw$pss@O90X9bcDxIr6o|*O(oT9rJ<zu~TGc$4-@<5j!1r7VLD{aoCx#b7p7Fj?0eEZh_r2yD4@v`pvN0m;Q#`F%PoruK8AC_sQ;$-PiwZ-51}Ae5>)T$G0utHheqt&EngIZyw*w1-D2wm+xhcH+*07ea!bAe~jhB{)@dOhjaGU>~+}NN;=Elj^hb?dr2Alf!{WJM~-srojBOAXK`3!&*tdDj~x3JKNkEO@x$i#gdZ<XjO8t<BR>L38GFdTm>-d(%KV7=+vdlYlN~=2eihkI^S8%-N78NfW3g?1X8HNyXP)07KMNfH_*rE0@;poYS@5&Wp~KG#|I+-da&X~iofBhe@Ndb_rlgwuY;hFvv&})m&kjccKfC-hus!~|{Ot2@#;**mhy1GX=g6-Kzsz{bza78koD})B;P;DPOOChvTJiVCuQdk;er-5>@N3J#m|x~bTjSS(zb5L)i9tAV?D5OuB*pI(CwC4i{C;v!<M*C}I>#3d8e%@_L5t&ngEl8C4tgA?IT%RFq%-8m<G@t-%t3&3g+Ga;xBU5W7;~8B--N>~e{US-`4_V3hT<oOMUE>R4f*@#Xu?s#(SjqFqot%Rj#iS+akS>>$I(ViTM_NpG$7HQe`k&kk~WE)_;=^XlJtlpo09{_J4u_w3z9O=qNJAmtxC${Z=HWP{*M3cf$xmJQ~sX#o8qr8sRJidF^x<zlT^aLwxkSfM^b%BHzhrn^p&H$q+KbNB>lwPJWY0AN&lpHkW5PQ7s-^R)RN3Vie<^nB;S$DTna<Ud=M=p6HDIMzfwpfo0d{tvKc8&C7YG3FWIRSuaaF#ek|F8<Soe_rPz_|Ns4L7T2eGVXDOQ5ixgwYUZrrCTwn5g$r;9(<VI3VB=1WhFNLNQBQfnpZYm{DGNF{-QVOM<qOc<6x|By!K1gLM<)@UtQVykZluAV^8>zgcnv%*}>Tjt8Qcp|eBQ;|zN%bq$xzru0E~I{w>P6}&sa~b}k*Xv0yi{GO+fuzrZ7kKh)N@kxq!vjnEA_L~8d85stuOUhYHMkvq-N{=BDJ%6U8!AkzLc85iKKp&dMJ&ybhgqMOXn$#iL^V?m`dB0h9m8&G+gQ2q;ZpGB8|JWJ!yo}`AV}Ttx%e6={BW#lg?S1p0s|_YDi}-t)_I!(rQV2E3H_%6=}buy_5D^ItOV7(lLJx>Gq`Ck?usgj`aG{b){F6-V@VEdXe<c($Di`BYj^6MHviaypzFD#u*tbWptFmO2#7@tYuV}!9~W#a+Q%M14l+{8Mrd4%HS@On+$vzCNeC^_$I@$497C;$ao{efs8UTJju8qLt92&8J=Zal;J~$o(w-S3}uv;aal$M85!82j21E)$taSMEn_3Y_}^ue$k@#OWPFwJLdKSi*D~~Fyp^#LW_&!Eq-BzkNn0ipnHW`}OpGy*X;Y>PnYQpTm%_G8w=x}Qw<^=2OlLA3$#f^Px-3RAJIHJ=vx_XdGEZrHDD$+;XEJZed?E9;EMl1_GPh+>ki|<D9a$`7VaakL%d;$9S-xazo{8)X$WL|$S*2uil~r0cv8)ENoyck^>yxY|vUX)PlT9G2P<FPgBH7(#Wn#~=PRXtz>$I$Avd+u$E9<^&ELjg^y_5A&w#G7+ZCln8+2v&I$R?EaQ?@HvzhzgDO<i_l*-T}7l+8@GTiM+4iDehd!I6Dd4r|#r<j|LWUydW$Z{%>3y(@=??B8;@%RZ1pT@EQZE#;7t{Z9^gIoNWDFx|+}ApGQ5kW)#HbvZe5bj7O6@g}Fc9KT{2pG2&coC;!H<<yW<UQS!FYI1srWr@`mYc1B|->mf(+Yvh}=Ze^MIp@W0i2W41Ew(H6OwKv6=VDu8@5K(qKFGN!_EqecoXsI-o&&u%<h+pcOD<V)cXFx9wJw*QTnlpP%k?OiP@Jk<V!5y6lE~eXYg^p1Tqoi_<T@4CSY~qj$aOAGQ?4Jm*W?<DYe0<uPOd+3SK_4Pwic%=_pvw!xuwK8idz-uB=?y(mfRh2Y`HDOIm_)VZd-0!al3M>i|feU$aCdx=<Z_9joU!(w%pTlU&`H=hcEXC>xJB7IhMqm$>Sy7TppfyJMo_4+45M3=g8wIkF-3@R1s$9Jj&vI<x$73B>qv}6?wiTc*#4Kpf5o|-nM)kEYo6c>gMnam-6^XxROUA;adEHgd6em5^lxMNVt=5AmLv8qJ#(Wa}plKpGbHTza*h0<^&FH@lz6>#V<>Ek+&=1Rs5NRj`$-9UGaMo-o)=qco%;tp(n4qgb(ozyD$D+!lwkr@{(5|;amKvgn{^D2|wajB@D%1OBjj&lrR?G==qA@k}wg!E8$Px6NysdhZ3d5_aw@Qf0rmLZ(pLEJab|`cK$=6g7`Oyit_16RFY>#qOt@niA;$K5>>^tJyA`bDT(Uhe<W(i$2^<z>PplS|0hvfUTKLs@;ph@m8XgA$#X7IUp@<o2J$rcLwPnN8p+3&Xe`fzL=$;#B$~?8Xqd@!Ezw+_eKDWWr-@q1)2Lm^%V=23D=VfqcpBcVe2nK#UNwpK@@k6d5S~+sj$+>5=p?U_m_8v$B(mk*k?1ThGdA@%YOfNSC`VqVCa%1z65ZtWmFSLzQR~Uu)Z`%_OCn!hSBakTGTE8>UnF|V$7l%TWi)@}<w_LF%jk*ZwUsEA*G!_XydsGbd6|5F@>)rpl9w-WTHZy8Gx8owZ0bLhI4AFs#CdsNBsN=XCUH^TABjuy_9QOLdoFS1-_DGy^4UmSllMX5y1W(=H{@-eO?kg0Zv9*3xGnFy#2pE$5_jcoN!*jSVK*E5E%89!Cy9shUQ0ZZ_g3Pu1Z9aQ5=<qYO0bl8CV^p`OK_HWA%Ri2l)$j8By38&mf$M!MuLjOTM61?x-av+i1!j0%?Amd5+5Zn%1;t@B{ubUBsMQpLE^J~@)BPpEJ=Kok5TK$$K>V8rz7$0-y0X-#k7&JC!d?drv9$PzI+}Mn~gn^Z$`c~`I<fE$#*D8UcM9g-sHQH?^{e?mlPyPOHz_#Dal@vwInA=wvz1RH<I5+eq;H4<u{SvMN=D1Ihs0Z%8Ua|KQt9_davn>reB(_YC6$$P1A2p*ERjobWhW+rY%iBHEnD9rkSi}@|sy`KG4ig3lq&auwBjg*qL#n`G#hGnm=ncrMZu0)0)d`wxETtW@l8LYxc;qqh?Q<A86Lr;zYA&%}q7?(!xq}WzCf|SJy(KxhBpX&9$^x*IZlk2hDZ0@Y7sRi^g-J`G@AV)GKQ4t~mqp()?O;ffmb}uV`_k`5FpY&5yLu*ZdXhhUOzJSelP9KWP4||7H`MZdzz-v8jbfl9v`|THI)<pz%*jTP^Rjbkp)dOLr}gwG?UjtYu>{KOcJUX*ty4Tq_xIQ(7?#QPs*&2Q{tCv~O$Wpre9T)7o{lTGaMIt0f)2v|821QL8m=6}4K|POR024t%XPb!05Z|HdC3Rn_#CZcb|rZ49(#W;a@EYww`79<9x+>5z@ZoB&s?7qni{dP@fft&epu()vUj8?8^ZZ^kq2eziW=map}N_8VGX>Y$|cl@3C!ueEP!eai<&>pN|~wZ7-b_?Rwwp!K5^I$A$zKdp63hsJJeH>LHn_6+Yu`)2m4ZS!=rz0<m@!@V~0+F5AhuC0nTJncH#cxb1m4PRSNZM<}_)Q0K9J#7Tq?`z{DZA%*=UamG`?Had<j#Ap1>*%Mgoh~-o+Dmb%E%V-$v~|?}Ra++=SlYg8Z?Bz{cKX^WYQLbJvi3LHscLVlotpL*+G(P&)b3n|b?utmE81P@DAev&`)}>;(b#JD04t@vjE)Q18&NZ>y|)f}+B0jh(4JZAP<ycsKid0gr>^~*4pQ3pbd=M+ucL|%939#^?CNNu!~ZO!0iW+WZt8fZ<2L6V9Zz&T)$v)Eo{ld%c6IFNa;xLJ&QCi2!Zf1eM9nT8|8!N*NlNE^ouqXc=_I3zg-)`%O6#PrtCvpZy6WlVqO*cdE4sStw4tl5PMf-X>D19xq|=)&b2>Fsp-w$rx;lO6!dQG=wRG0kX{58E&I6sTb+y!aQCE4LmvmXud0Cg{@?tRSI*)Y`={(U@TNf!^{B&{BWkZ)uU7d8DM=`DIg3J<K_h4Ru^<KB;dC|SAYezQ=-Q;vX&`qAsRoxVHH`2{a_qJ}Xy7zSB>b|Mlyl&^ZE$Duw+mh~Tx;4hNZa2Dn=yt1nGrQBBr`x^m%etHDF3_E?`<?Fly7%=^;#Hu>v>vK@%;+(t$E+S2dd%sesmHt?x_T_=VW7vN9!7dB>EWx#vK~S`R`hVuV^t4pJ=XN_(_>u^dp$PvaL{8@53U|tdhqnv*27zm3qAUJG*gDrOuh6pQ9Ds<sZLexvR=PxSM-uoXQijKI%_?Z)Y<4Mqs~@OS#@@5*VWnUwW-cQPc3zhda9{&(o;hnOP#Jdwx0Uxob@zN=c1>fI#)dzyQ9~eI<B57>fH1+Qs=Ixjyj%Rrs_P@>^;ZV%R`-~S_aL?o2&EI(_WoGPiFR`C*v8aX_cKwPlhhmlM(;b^IM%nPgiw*da~6Vai^`iX}y-!&8U@DH>;<Ynghz}tD9GAs%}BABXx^v4b?5F)l#>tCtux)o<eo2Y8BM2=_RjjU9E+>4YiDaQ>~u5Ewu*fw)N_&+fl2dZdYyN-%~rMZeOi~x&yU->JHVi)E%jHQ+KRZtgfl~O5Lg226?8|Q{A~*cXbzP8*NLqF6yq-a@1X`byatx)<)f}S|+2Np6lxF)$-ImsP$0ysMcBClb(%_rPf+qTd#q-XSL1vqPB^;s%`W;YERU4)!wOlQ+u!OU2T(*r}jzRhuUp*eYH*Xo@yKYFSSixZ#Dbh4fJd<KYDJeYwDk<8>y30H`cR>GTY{(ZlbnP_0w}%Zz(-b^_EuqrniiqhkDDZ{nJ}c&l$bt)qF8;1wH5VR#f|?x00TVdMm4w*IPyHSZ`Imr1VzPvze{yd8W69UMhNP>iMj<mY$D#YwM+_w~k)Ydh6=NAoujV(_3H9SG^7NY;er>Gh8D*J9-=I`JuOoo<qG&^?cCVOfL<+&Go#{+d|KCy)E@}(%VWM!?@PVKyMqp82eT)E4}UXVshE*d9AmDUdDPm>ZPT(lU_c0v-Fba&DM)ic-E^KU-WX(+f}a<y_x-Q&|JNmDDxup^>){*Ve#~8G?;B~H28Y;_4d@OL3pWSu7r->U+T}*o2$Q2Z=wEDy_Nba^_J?d)!V4QQE#pOR=tb*JAD|-p8G@f4-`DqKdN_9|D+FFeM>z{eOo;<KC5?B|DvA3zv?4a-%-z1-&OCd{!Kj-d)LQKeNP{0^&jfp)c4gho=^3B^<V0R>c7<s)DP7AssB+gQa{v3O8rQ^ullh*D(ag-PW?n5CG~&$$muhso~O^WKC=4E=p&=gtomJj=JZk2XI>w9eHPSj>9eShzCKI(XzR1AkBL4j`snDhs*i&{Yx=nAvyN{=pAGc~`fTcBq0g2+X8LTa-_vJDA7g!X^|97xPai9N_Vsbp=RhC6K8N~v>T{&NVI1ot(&t1Up+2Yj`08_}k3^rQ_(Oe~;#c%(%5D^zB`E3Bl)bJ`Q}Cufx9U&zY3uW%&!@f&<4a$CeO2{!($`&Ip1uMN%lgi0Sl4$>KQ(<1^t00ULc@-}pBl9E{n9X_@3($JeFysK>-(eOMBkByRShZ{_!`tSGy_{dI}I)xb~SJ{Z0o13;aWc({cQDf)3C3fpN4x4n;P00&NMt|=xUVGIM#1UzXy#f`aNn?)$d88ntm;fI{LLWYU}r`QBS`Y{g(B6)o7|;M`K&R24Sh+n|{snu92r-Poqe`5B=`+>uVI~_o>lGzb}mp(OV;94>UUK*BCeY4K)h&8)@9vZ>&+G->=4oCDGXE`KejW#E2|ulGeDWNk-$mCRvTMn&dR@Xp+~sr-|u)r<xQsK4?<X*wUn|@m!ON#(Om_ZoJT>rtw9Sy2eXQ8XC_uX=?n?q@{7BNn2xAlg__tBwdXIO-#ybO^h(ZIM8oSlcC0mCL{e8G#Tr+uE|8dhTVW)HCbY~(Zo<2oU<m5CLd%fntYLtHA!HuC%-hzZRJ-)x}m=kGHLy_U@kJh5i&XbjgcDbZ;F(szZudi{mqf?>u-V7R)0&Rjom_~sJ{nN#{SXw8mSD@7E)!T1EeZQ&yeaMZ9)#nw2+FBX(ByDIz)Pp^ca~gaz|w5$c4yUkn6$RiLy^*KFD>D36b-WiIBS?o5tmiY!lffvMuCZ$hMKYB5M!|$R3a{A$vq_fNX%AhkOS4BJy(-7RVn^xFdf<!A1U#!Ug#+ig}p(OEHW555*J;gMXgIA~)73R#2>>Xd0(AN)42ED4VPF7iAyqHYyI<32F(NC)8sU=jfQut%FVh#V$HU6np5D{<D`+9HC>-hUgf;F*-FA`{>kBe52DqF@))>i$`=?DDKc{qhxS8C|c-rQQV@_L%o1bAH@$k1Jozz3{iZdGeRkg&KM=*GePN#&J?8sIy02>=*&^7qq9KCC|RPOptC}$jLsU>B03vXV|2DCwb9w3)Iw*E_6?l_UkuI>r3E@CG&bm1|8noxC>e!k)D7|lr9C=Vlyc}eD4ASblv3#2P%^pPQ8Q5<%0|fpWs|j!lF9V>uX>#qN)L42D4VF@Kg}PM0(3%@4P%71vBW4}&@rXHqLZL(kbfxs&`qI~pqobPiEakvHo94qd~|bYuh7k-JVm#F@&w%?%2jkrDBaL4qg+O}f^rGnD#~?qYbZJB)=~PP+dwNow~6u#-4-erbj{)#v<}K4x?NN)bbF{Z(e0yRqdP#=#12t4mJzC3bjN6A(Vd`Tkf&&ws2M7Gbmyq1(OsZ&M|X+J0o@fEM|9VykI>zqGC+5WipgS!Y7OT0R54r!R7@5}G);~tRJ!O|Xc)VVvZ=rs6_ecs<p|v?Dh9_v%~)Ji&gkAyHo4qU*`w>BxkUGYiqYnyWvcN+<%I4Fl@z*fRE+Wf?Hsxvv^wa9sG95|RLAJXs2Q9usz$ll;ihgsG>7P=P<f-5Mq_|p2GtvSSycDv<xt(Bmq)#dUIA4Xy&|e7^h#)c(JP}8qgO$7j$Rej4th0I^XS!4eW7RGEDyaVT1WIu{U7L=`bX$>P|c!e>c2#<hw1^nK58a*fLZ~)A?hJ|Bh)SQ#;6&_32KIMirN&t8ER|v=4cqk1!`&ZmZ<g7TcKwB*QlM*+o0y4w?*4%+o3i>Z;x6Fy#s27>xj1TH?OvdwNNXeXQOWPoKZFkFQ^$+SJYPMIjBF;b5RY@yP;-g&Hf*w=b>&Y^FZCi`luJtd!lJrUZ|U_->CP{3s5(8`=EY7FZ}n0_9E1c{um7#y)WtpKSABp`G<B2{S@kT^iBOU=x5N}p`V30sroszPUz=RHTD9UHS~*UIOvzqn4(`sV}yPM?Kk>Wbc|08tuy*{G#=<TP>a!TqH#dKg~kQ_HX0T5J80a{@1pTUzlXNL?4!{`e}Lu&{UMq&^hapU(I2B}R87z{{!=s;=+DqJs^)06(O;mMMSqEA5&adKE%euD860y&q|x7^Wh^^1jW%=s?9o4<)kWXb|BC(ztrhwf+8^|7G|lsj))@T@+D73OEu-H->xI6HmWTcgEtB;ftsnXx+J@zU_7;6}VjERYwD0J@&^DgN;f>)5gA|4q1{n-(46+!WF(_bo!JvfU6@xN{4w>Q%T?_{p-Y_uZJBDV~!=QuV1A_*JJ_cP3pBVHod|^<-@XeVQh5-g63_rLWF$^&{VHm0T4h~}s_ZWULurN$8xMKLju!~U&gFQxR47M0$Fj!-h#o&xl4i^WbJO+1+3K(24Dq>j2sDwd+Q5k~|MimTR7*%nxFsfnj!>EqI7o!FS5k^f6VvJfC8q79^HH?h-EJjB53L_)Cf>9sCDn=&F9!5h9TNoMf9gM~p_A#1ZxWH(N;SQrECdU7PvBCE-zG3vl*l2!X(!e;6$rR%P#sS7fOpHSbW8+-Lc!Y5u<2l9$Ok9kQm>A;;6JxY6u`y|4Vt%$Txnp9`0!+S`RxwF1-C|m#>>bl4rc+GKJ*a`{1ONUfDZ%WBSsJr1W@SV^W^2qgm|Zc?Vcx}jf_V?~Ip$-`XPECXKVi|vGK)nAi!T-~mSrqFEazAru&iQv#IlCv3ClW`7M5KsZ7j!Fp0QkDdBJjq<rB*Y>nB!etY27Vuzq8e#X7*Mi1i1nJk}vr1*{{iN?6BORj~eI)y6u(`iS)pt1dPvtQy#)vFc!x!K#K$7ON&UIjmaP7?3+Q1*}Hc6tNm&Q^G31ri|4Zn+jGpY^qp!*wnC^VN>UC8k>d`jHQXy0h<<9J8armMc8z(a<J)Q^}(ix)f<~WRz5ZZv5bZx)&*=vSQ`yvtc{)t*2X@?+UT5NZB)&%u4A*n`hm?7>kT$5tf$zlu^wZy!FrF)R>C4SJFL&x?6JOJbHLi@G%5So8o(2_1}enXBzVQPjg5n?p>we{L@#W6*aX=2v5B!AU=v|G#5RTP2-_UCV{8l9POvRuyTEpe?FsuKc6ID$*l)32VZXz6i~Szk4fY3Y_t+n?dth&<E$l7qV(e{fZS2q3p0U4Rd&S;}aj`dIJnUWU7TDjgO|ZXX`^DbF)<iw9{b6qs@v(nmSHu2=eFytDc4h1X>~h$Duxnr+Vwc4}!mf#Zj9ni4FLrJ06YK`q|FG-gkiu?+LmImd4jJtFIApP#;gG{_ibEc|H4X*rPB;{?d*e{TzKTN`yB7`>?0z^@v0va|WTbI070BYyz%In0iCuz23;PldhO~@>5t+xKi+u%$9`-dH`q*z^U2wR-y5ew!<=}9K<>KJOy5aDEWq#&ic{qGvJ#b9JGE*k%iDM7e3&$y}H;zkK0ghu>9~?WdLY!W(A{<+=VjSnNzBsmFB{=qB{a{UDr*Is>Hh^{58Tme8XK}p2&cW)#Hl!8U1sw0Ni#T3kmvG#`F2g#*uE4TkS8+<iuE83@uH%$}-M}$`-Nf++yM<E|b{nS#><&(brHfM@b`Pf-Y$L-w2e3@k5T`Nh5l)6>jMEPG1gAIbDNX~}GgyXYj*|m>fs<ih;$&D>u(Gh%I3=)6L2|ISungl4))Mv})*ki&)&cer)(+=9&P|-FI1g~H;oQfii^~R=7cL)Mi@1((E#umNIo#YE?lG<t+`qU^aZhmF;Qqt)4KIc330@jk7hVQeA71wFmcYy58p6xNNy96^$-*oC!|_VE2k^>ps_-gsy6~!SI`C?6D)8!X+VC2<FX1)e)Zw+@wBWVjT;X-#OyG6lJmB@<*zo#r7Vrje4)BJ!W#EnA%;1f2U%@kiP1F?58Qu(z18)w;s9L}s!dv1#g13Te6s~bM_6=@#cw5{)@OE&^@b<WE;T>=@nI7S$;GN(aofh08JR8mn-Wl!}-UY77;tF>F&w*>Sxp4dNZg36z9qt;Q2X_bW0rv>chdYP&gu8+F`mZu?xKnrmTvN{vZbnZC*VHqD+k+S5Zv4NvmEa|~HR1hmKjD#r`^F=Un}bINw=5o6+`4$=a5wfmZgo5gxOMO-;#S6^gj*VqGVU2XDsX>zRB>D3QNzu{qmJ7Zj|OfAxry5zj}~qg9&Ox~cyw@^;nBtIfkzK!l^=cFOLz=$H^`>`5gsGlo_Lu0=kb{QnT_$7;uhmE!+n6q9QPg`3*3iznED%4E8JZ?O#OFwm`!!WV~hJ1kKLbH%D|BB5g2(Ef;FZK1RFeF2#kY|z=U`R_IM8w9N?D`9Pzp!IKeL>u;3RE*zmUq&UhJ%nd&3B!apH!;2Sg-{sF-aeh0xF{t|%)e~#b*e~Q4z`-|WS-$cFeHcH-jj}Zj$T?8NaHv}P`83Yl0qbJ5Qi{K0Yhaf><@PF_ld{TI}@JZv@#m6|$@yX)Z#wUm83ZFcl#!|qugHI9f2R<b{XZV!yT;o&0)5E8Vmx-<6Y2#DJGr^~Ur;AS$&kH^+JRN-6c$M+#;8nq=i{~4k9^Pks`go1-8Q^8mhImcz8R2DAjqw`bGr>EB&lImcJ~O;5eCBu?gazIie3p0__7z?qeAak{_-yb_<Fmyp#%G6@kB_Op!7*ht$Va@5&J*5dY~gJb+IS!EIpb|`E_es{T=6zI&YxMYk11mjpBvr=|Bj%Bk6F+rJ`V&_d`wA=a+7R`@PKfS&_?(~7$CF|eh~Ty!~ZN_gfXHVqAViQchwNB5xo#uh~9{7L>{69(HC(Q(GPJAaRzZ6aT)OtixlDyVjtfYz7>4i_%`u<{p&ZrKYTk#Quy|er19+|$>2LglErt4B!}-BNgm%Zk^;UfBt?8@NJ{t~kd*PgATfY8k}AF)k{Z5mB*wXpWP-$CPLUW)12x01@t1Y*YyR!q_;v8>;@3mth2ItB)Bgim3bLI"
+_S2T_MAP = None
+
+
+def _s2t(text):
+    """Convert common Simplified Chinese characters to Traditional Chinese (zhTW client font)."""
+    global _S2T_MAP
+    if _S2T_MAP is None:
+        raw = zlib.decompress(base64.b85decode(S2T_B85.encode("ascii"))).decode("utf-8")
+        _S2T_MAP = {raw[i]: raw[i + 1] for i in range(0, len(raw), 2)}
+    return "".join(_S2T_MAP.get(ch, ch) for ch in str(text or ""))
+
+
+def _d2cs_motd_clean(text):
+    text = str(text or "").replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    text = "".join(ch for ch in text if ch >= " " and ord(ch) != 127)
+    return text.strip()
+
+
+def _uci_set(key, value):
+    subprocess.check_call(["uci", "set", "pvpgn.main.%s=%s" % (key, value)])
+    subprocess.check_call(["uci", "commit", "pvpgn"])
+
+
+def _write_d2cs_motd_conf(text):
+    path = os.path.join(CONF_DIR, "d2cs.conf")
+    if os.path.isfile(path):
+        _conf_set(path, "motd", q(text))
+    try:
+        pids = subprocess.check_output(["pidof", "d2cs"]).decode().split()
+        for pid in pids:
+            os.kill(int(pid), signal.SIGHUP)
+        return len(pids) > 0
+    except Exception:
+        return False
+
+
+def cmd_d2motd_get(_args):
+    text = _d2cs_motd_clean(uci("d2cs_motd", D2CS_MOTD_DEFAULT))
+    return out({"ok": True, "text": text, "bytes": len(text.encode("utf-8")),
+                "max_bytes": D2CS_MOTD_MAX})
+
+
+def cmd_d2motd_set(args):
+    src = args.get("file") or ""
+    if not src or not os.path.isfile(src):
+        die("缺少临时内容文件")
+    try:
+        with open(src, "rb") as f:
+            data = f.read(65537)
+    except OSError as e:
+        die("读取临时文件失败: %s" % e)
+    if b"\x00" in data:
+        die("内容包含非法空字节")
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError:
+        die("内容不是有效的 UTF-8 文本")
+    text = _d2cs_motd_clean(raw)
+    conv = (args.get("convert") or "1").strip().lower() not in ("0", "false", "no", "off")
+    if conv:
+        text = _s2t(text)
+    if not text:
+        die("每日消息不能为空")
+    if len(text.encode("utf-8")) > D2CS_MOTD_MAX:
+        die("每日消息太长（最多 %d 字节 UTF-8，当前 %d 字节）" % (D2CS_MOTD_MAX, len(text.encode("utf-8"))))
+    try:
+        _uci_set("d2cs_motd", text)
+    except Exception as e:
+        die("保存配置失败: %s" % e)
+    reloaded = _write_d2cs_motd_conf(text)
+    return out({"ok": True, "text": text, "bytes": len(text.encode("utf-8")),
+                "max_bytes": D2CS_MOTD_MAX, "reloaded": reloaded, "converted": conv})
+
 
 def _motd_path(lang):
     lang = (lang or "zhTW").strip()
@@ -2431,6 +3462,14 @@ def main():
         "char-create": cmd_char_create,
         "char-delete": cmd_char_delete,
         "char-update": cmd_char_update,
+        "char-items": cmd_char_items,
+        "char-item-delete": cmd_char_item_delete,
+        "char-item-move": cmd_char_item_move,
+        "char-item-socket": cmd_char_item_socket,
+        "belt-edit": cmd_belt_edit,
+        "runes-add": cmd_runes_add,
+        "equip-catalog": cmd_equip_catalog,
+        "equip-add": cmd_equip_add,
         "logs": cmd_logs,
         "logs-clear": cmd_logs_clear,
         "games": cmd_games,
@@ -2438,6 +3477,8 @@ def main():
         "server-status": cmd_server_status,
         "motd-get": cmd_motd_get,
         "motd-set": cmd_motd_set,
+        "d2motd-get": cmd_d2motd_get,
+        "d2motd-set": cmd_d2motd_set,
         "ad-get": cmd_ad_get,
         "ad-set": cmd_ad_set,
         "ad-clear": cmd_ad_clear,

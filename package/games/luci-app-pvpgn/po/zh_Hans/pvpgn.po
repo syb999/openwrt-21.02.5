@@ -1467,3 +1467,475 @@ msgstr "<span class=\"pvgn-pill off\">原生 D2GS 已禁用</span>"
 msgid "gameservlist: "
 msgstr "gameservlist："
 
+
+msgid "Equipment / inventory / stash"
+msgstr "装备 / 背包 / 仓库"
+
+msgid "Loading items..."
+msgstr "正在读取物品..."
+
+msgid "Rune destination"
+msgstr "神符目标位置"
+
+msgid "Inventory"
+msgstr "背包"
+
+msgid "Stash"
+msgstr "仓库"
+
+msgid "Copies of each rune"
+msgstr "每种神符数量"
+
+msgid "Select all 1#-33#"
+msgstr "全选 1#-33#"
+
+msgid "Clear selection"
+msgstr "清空选择"
+
+msgid "Add runes to this character"
+msgstr "为当前角色添加神符"
+
+msgid "Index"
+msgstr "序号"
+
+msgid "Item"
+msgstr "物品"
+
+msgid "Position"
+msgstr "坐标/槽位"
+
+msgid "Item edits are written to charsave and checksum is recalculated. Exit to the channel/character select first so the game does not overwrite the file."
+msgstr "物品修改会写入 charsave 并重算校验和。请先退出到频道/角色选择界面，避免游戏内保存覆盖修改。"
+
+msgid "Batch add runes (single / multiple accounts)"
+msgstr "神符批量添加（单账号 / 多账号）"
+
+msgid "Account list (comma separated)"
+msgstr "账号列表（逗号分隔）"
+
+msgid "All accounts"
+msgstr "所有账号"
+
+msgid "Character filter (optional, comma separated; blank = all characters)"
+msgstr "角色过滤（可选，逗号分隔；留空=所有角色）"
+
+msgid "Batch add runes to accounts"
+msgstr "批量添加神符到账号"
+
+msgid "Select 1#-33# runes, choose inventory or stash, and add them to every character of the listed accounts (or every character of all accounts). Single character use the editor above."
+msgstr "选择 1#-33# 神符，选择背包或仓库，添加到所填账号的每个角色（或所有账号的每个角色）。单个角色可用上方编辑器添加。"
+
+msgid "Equipment"
+msgstr "装备"
+
+msgid "Horadric Cube"
+msgstr "赫拉迪克方块"
+
+msgid "Belt"
+msgstr "腰带"
+
+msgid "Socket"
+msgstr "镶嵌"
+
+msgid "Failed to read items"
+msgstr "读取物品失败"
+
+msgid "This save format does not support item editing yet (only 1.10+ saves)."
+msgstr "该存档格式暂不支持物品编辑（仅支持 1.10+ 存档）。"
+
+msgid "Total items: "
+msgstr "物品总数："
+
+msgid "inventory free: "
+msgstr "背包有空位："
+
+msgid "yes"
+msgstr "是"
+
+msgid "full"
+msgstr "已满"
+
+msgid "stash free: "
+msgstr "仓库有空位："
+
+msgid "Move to inventory"
+msgstr "移到背包"
+
+msgid "Move to stash"
+msgstr "移到仓库"
+
+msgid "Delete item"
+msgstr "删除物品"
+
+msgid "No items"
+msgstr "没有物品"
+
+msgid "Move failed"
+msgstr "移动失败"
+
+msgid "Moved item to "
+msgstr "已移动物品到 "
+
+msgid "Delete item #"
+msgstr "删除物品 #"
+
+msgid "Deleted item "
+msgstr "已删除物品 "
+
+msgid "Please select at least one rune"
+msgstr "请至少选择一个神符"
+
+msgid "Add failed"
+msgstr "添加失败"
+
+msgid "Added runes: "
+msgstr "已添加神符："
+
+msgid "　skipped (no space): "
+msgstr "　空间不足跳过："
+
+msgid "Please enter accounts or check all accounts"
+msgstr "请输入账号或勾选所有账号"
+
+msgid "Total added: "
+msgstr "总计添加："
+
+msgid "Batch rune add finished"
+msgstr "批量添加神符完成"
+
+
+msgid "Add equipment"
+msgstr "添加装备"
+
+msgid "Search equipment"
+msgstr "搜索装备"
+
+msgid "Quantity"
+msgstr "数量"
+
+msgid "Magic stats (powerful enchant)"
+msgstr "魔法属性（强力附魔）"
+
+msgid "Ethereal"
+msgstr "无形"
+
+msgid "Add equipment to this character"
+msgstr "添加装备到当前角色"
+
+msgid "Loading equipment catalog..."
+msgstr "正在加载装备列表..."
+
+msgid "name or code"
+msgstr "名称或代码"
+
+msgid "No matching equipment"
+msgstr "没有匹配的装备"
+
+msgid "Failed to load equipment catalog"
+msgstr "加载装备列表失败"
+
+msgid "Equipment catalog loaded: "
+msgstr "装备列表已加载："
+
+msgid " base items. Add to backpack or stash, then equip in game."
+msgstr " 件基础装备。添加到背包或仓库后进游戏装备。"
+
+msgid "Please select equipment"
+msgstr "请选择装备"
+
+msgid "Added equipment: "
+msgstr "已添加装备："
+
+msgid "Helm"
+msgstr "头盔"
+
+msgid "Body Armor"
+msgstr "护甲"
+
+msgid "Shield"
+msgstr "盾牌"
+
+msgid "Circlet"
+msgstr "头环"
+
+msgid "Gloves"
+msgstr "手套"
+
+msgid "Boots"
+msgstr "靴子"
+
+msgid "Ring"
+msgstr "戒指"
+
+msgid "Amulet"
+msgstr "项链"
+
+msgid "Sword"
+msgstr "剑"
+
+msgid "Axe"
+msgstr "斧"
+
+msgid "Mace"
+msgstr "锤"
+
+msgid "Hammer"
+msgstr "战锤"
+
+msgid "Club"
+msgstr "棍棒"
+
+msgid "Scepter"
+msgstr "权杖"
+
+msgid "Wand"
+msgstr "法杖"
+
+msgid "Staff"
+msgstr "长棍"
+
+msgid "Bow"
+msgstr "弓"
+
+msgid "Crossbow"
+msgstr "弩"
+
+msgid "Polearm"
+msgstr "长柄武器"
+
+msgid "Spear"
+msgstr "长矛"
+
+msgid "Javelin"
+msgstr "标枪"
+
+msgid "Orb"
+msgstr "法珠"
+
+msgid "Dagger"
+msgstr "匕首"
+
+msgid "Claw"
+msgstr "爪"
+
+msgid "Pelt"
+msgstr "皮甲"
+
+msgid "Primal Helm"
+msgstr "原始头盔"
+
+msgid "Necromancer Head"
+msgstr "死灵法师头颅"
+
+msgid "Paladin Shield"
+msgstr "圣骑士盾牌"
+
+msgid "Amazon Bow"
+msgstr "亚马逊弓"
+
+msgid "Amazon Spear"
+msgstr "亚马逊矛"
+
+msgid "Amazon Javelin"
+msgstr "亚马逊标枪"
+
+msgid "Throwing Knife"
+msgstr "飞刀"
+
+msgid "Throwing Axe"
+msgstr "飞斧"
+
+
+msgid "Category"
+msgstr "类别"
+
+msgid "Normal (white)"
+msgstr "普通（白色）"
+
+msgid "Blue magic"
+msgstr "蓝色魔法"
+
+msgid "Green set"
+msgstr "绿色套装"
+
+msgid "Gold unique"
+msgstr "暗金装备"
+
+msgid "Gray socketed"
+msgstr "灰色带孔"
+
+msgid "Sockets"
+msgstr "孔数"
+
+msgid " (base / set / unique). Add to backpack or stash, then equip in game."
+msgstr "（基础 / 套装 / 暗金）。添加到背包或仓库后进游戏装备。"
+
+msgid "Socket item"
+msgstr "打孔"
+
+msgid "Filled"
+msgstr "已镶"
+
+msgid "Enter socket count (1-6):"
+msgstr "输入孔数 (1-6)："
+
+msgid "Sockets failed"
+msgstr "打孔失败"
+
+msgid "Sockets set: "
+msgstr "已设置孔数："
+
+
+msgid "Basic stats"
+msgstr "基础属性"
+
+msgid "Add runes"
+msgstr "添加神符"
+
+msgid "Belt management"
+msgstr "腰带管理"
+
+msgid "Character info"
+msgstr "基本信息"
+
+msgid "Add runes (1#-33#)"
+msgstr "添加神符（1#～33#）"
+
+msgid "Base types that cannot roll sockets have no socket option; the gray category lists socketable bases only."
+msgstr "本身不能打孔的装备不会显示打孔选项；灰色类别只列出可打孔基础装备。"
+
+msgid "Potion"
+msgstr "药水"
+
+msgid "Full Rejuvenation Potion (big purple)"
+msgstr "大紫药水（完全回复活力）"
+
+msgid "Rejuvenation Potion (purple)"
+msgstr "紫药水（回复活力）"
+
+msgid "Full Healing Potion (big red)"
+msgstr "大血瓶（完全治疗）"
+
+msgid "Greater Healing Potion"
+msgstr "强效治疗药水"
+
+msgid "Full Mana Potion (big blue)"
+msgstr "大蓝瓶（完全法力）"
+
+msgid "Greater Mana Potion"
+msgstr "强效法力药水"
+
+msgid "Minor Healing Potion"
+msgstr "初级治疗药水"
+
+msgid "Minor Mana Potion"
+msgstr "初级法力药水"
+
+msgid "Fill belt with selected potion"
+msgstr "用所选药水填满腰带"
+
+msgid "Clear belt"
+msgstr "清空腰带"
+
+msgid "Filling replaces all potions currently in the belt."
+msgstr "填充会替换腰带中现有全部药水。"
+
+msgid "No belt equipped (or base type has no belt slots)."
+msgstr "未装备腰带（或该腰带类型没有腰带格）。"
+
+msgid "Equipped belt: "
+msgstr "当前腰带："
+
+msgid "slots: "
+msgstr "容量："
+
+msgid "occupied: "
+msgstr "已放："
+
+msgid "Empty"
+msgstr "空"
+
+msgid "Replace all potions currently in the belt?"
+msgstr "替换腰带中现有全部药水？"
+
+msgid "Fill belt failed"
+msgstr "填充腰带失败"
+
+msgid "Belt filled: "
+msgstr "腰带已填满："
+
+msgid "Clear all potions from the belt?"
+msgstr "清空腰带中的所有药水？"
+
+msgid "Clear belt failed"
+msgstr "清空腰带失败"
+
+msgid "Belt cleared: "
+msgstr "已清空腰带物品数："
+
+msgid "Change sockets"
+msgstr "改孔"
+
+
+msgid "Concurrent game rooms (1-7). 7 is the Redivivus engine maximum (Fog has 8 memory pools: 1 global + 7 games)."
+msgstr "并发房间数（1-7）。7 是 Redivivus 引擎的硬上限（Fog 只有 8 个内存池：1 个全局 + 7 个游戏）。"
+
+
+msgid "Base stats, level and name are saved with this button. Equipment, inventory, stash, rune and belt edits are written to the save file immediately."
+msgstr "基础属性、等级和名字需点击此按钮保存；装备、背包、仓库、神符和腰带修改会立即写入存档。"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Saving..."
+msgstr "正在保存..."
+
+msgid "Saved base character data. Item edits are already written to the save file."
+msgstr "已保存角色基础数据；物品修改已实时写入存档。"
+
+msgid " (written to the save file)"
+msgstr "（已写入存档）"
+
+
+msgid "Required level range"
+msgstr "前置等级范围"
+
+msgid "All levels"
+msgstr "全部等级"
+
+msgid "Equipment list is filtered by required level in 10-level bands."
+msgstr "装备列表按需求等级每 10 级一个范围筛选。"
+
+msgid "Diablo II channel Message of the Day (right side)"
+msgstr "暗黑破坏神2 频道右侧每日消息（MOTD）"
+
+msgid "Channel MOTD text (single line, max 511 bytes UTF-8)"
+msgstr "频道每日消息文本（单行，最多 511 字节 UTF-8）"
+
+msgid "Save channel MOTD"
+msgstr "保存频道每日消息"
+
+msgid "Reload"
+msgstr "重新加载"
+
+msgid "Shown on the right side of the Diablo II channel window (\"Message of the Day\"). Saving updates /etc/pvpgn/d2cs.conf and sends SIGHUP to d2cs; re-enter the channel or reconnect to see it. No % placeholders, max 511 bytes UTF-8."
+msgstr "显示在暗黑破坏神2 频道窗口右侧的“每日消息（Message of the Day）”。保存后会更新 /etc/pvpgn/d2cs.conf 并向 d2cs 发送 SIGHUP 重载配置；重新进入频道或重连后可见。不要使用 % 占位符，最多 511 字节 UTF-8。"
+
+msgid " bytes"
+msgstr " 字节"
+
+msgid "Channel MOTD saved: "
+msgstr "频道每日消息已保存："
+
+msgid ", d2cs reloaded (re-enter the channel or reconnect to see it)"
+msgstr "，已重载 d2cs（重新进入频道或重连后可见）"
+
+msgid ", reload d2cs to apply"
+msgstr "，请重载 d2cs 后生效"
+
+msgid "This text is PvPGN's login/server welcome description (bnmotd.txt); the Diablo II channel right-side \"Message of the Day\" is configured separately below."
+msgstr "此文本是 PvPGN 登录/服务器欢迎说明（bnmotd.txt）；暗黑破坏神2 频道右侧的“每日消息（Message of the Day）”请在下方单独设置。"
+
+msgid "Convert Simplified to Traditional Chinese (zhTW client font, avoids ?)"
+msgstr "自动将简体转为繁体中文（适用于 zhTW 客户端字体，避免显示 ?）"
+

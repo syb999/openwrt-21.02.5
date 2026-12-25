@@ -133,6 +133,22 @@ function api()
 		f:close()
 		tmp_files[#tmp_files + 1] = tmp
 		args = { "motd-set", "--lang", shquote(lang), "--file", shquote(tmp) }
+	elseif action == "d2motd-get" then
+		args = { "d2motd-get" }
+	elseif action == "d2motd-set" then
+		local text = fv("text") or ""
+		if type(text) == "table" then text = text[#text] or "" end
+		local tmp = "/tmp/pvpgn-d2motd-" .. tostring(os.time()) .. "-" .. tostring(math.random(100000)) .. ".txt"
+		local f = io.open(tmp, "wb")
+		if not f then
+			http.prepare_content("application/json")
+			http.write('{"ok":false,"error":"cannot write temp file"}')
+			return
+		end
+		f:write(text)
+		f:close()
+		tmp_files[#tmp_files + 1] = tmp
+		args = { "d2motd-set", "--file", shquote(tmp), "--convert", shquote(fv("convert") or "1") }
 	elseif action == "ad-get" then
 		args = { "ad-get" }
 	elseif action == "ad-upload" then
@@ -220,6 +236,57 @@ function api()
 		for _, k in ipairs(stat_keys) do
 			addopt(args, k, fv(k))
 		end
+	elseif action == "char-items" then
+		args = { "char-items" }
+		addopt(args, "account", fv("account"))
+		addopt(args, "name", fv("name"))
+	elseif action == "char-item-delete" then
+		args = { "char-item-delete" }
+		addopt(args, "account", fv("account"))
+		addopt(args, "name", fv("name"))
+		addopt(args, "index", fv("index"))
+	elseif action == "char-item-move" then
+		args = { "char-item-move" }
+		addopt(args, "account", fv("account"))
+		addopt(args, "name", fv("name"))
+		addopt(args, "index", fv("index"))
+		addopt(args, "dest", fv("dest"))
+	elseif action == "runes-add" then
+		args = { "runes-add" }
+		addopt(args, "accounts", fv("accounts"))
+		addopt(args, "all_accounts", fv("all_accounts"))
+		addopt(args, "characters", fv("characters"))
+		addopt(args, "runes", fv("runes"))
+		addopt(args, "qty", fv("qty"))
+		addopt(args, "dest", fv("dest"))
+	elseif action == "equip-catalog" then
+		args = { "equip-catalog" }
+	elseif action == "equip-add" then
+		args = { "equip-add" }
+		addopt(args, "accounts", fv("accounts"))
+		addopt(args, "all_accounts", fv("all_accounts"))
+		addopt(args, "characters", fv("characters"))
+		addopt(args, "code", fv("code"))
+		addopt(args, "qty", fv("qty"))
+		addopt(args, "dest", fv("dest"))
+		addopt(args, "magic", fv("magic"))
+		addopt(args, "ethereal", fv("ethereal"))
+		addopt(args, "quality", fv("quality"))
+		addopt(args, "set_id", fv("set_id"))
+		addopt(args, "unique_id", fv("unique_id"))
+		addopt(args, "sockets", fv("sockets"))
+	elseif action == "char-item-socket" then
+		args = { "char-item-socket" }
+		addopt(args, "account", fv("account"))
+		addopt(args, "name", fv("name"))
+		addopt(args, "index", fv("index"))
+		addopt(args, "sockets", fv("sockets"))
+	elseif action == "belt-edit" then
+		args = { "belt-edit" }
+		addopt(args, "account", fv("account"))
+		addopt(args, "name", fv("name"))
+		addopt(args, "mode", fv("mode"))
+		addopt(args, "code", fv("code"))
 	elseif action == "logs" then
 		args = { "logs" }
 		addopt(args, "file", fv("file"))

@@ -4,14 +4,54 @@
 .pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
 .pvgn-msg.err { color:#c0392b; }
 .pvgn-form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:6px 0; }
-.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:150px; }
+.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:120px; }
 .pvgn-field input, .pvgn-field select { width:100%; box-sizing:border-box; }
 .pvgn-field input[type=checkbox] { width:auto; }
-.pvgn-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px 14px; margin-top:8px; }
+.pvgn-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px 14px; margin-top:8px; }
 .pvgn-note { opacity:.75; font-size:12px; margin:6px 0; line-height:1.55; }
 .pvgn-check { display:inline-flex; gap:4px; align-items:center; margin-right:12px; font-size:13px; }
 .pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; }
 .pvgn-pill.bad { color:#c0392b; }
+.pvgn-runes { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:4px 8px; margin:10px 0; padding:10px; max-height:220px; overflow:auto; font-size:12px; border:1px solid rgba(128,128,128,.25); border-radius:6px; background:rgba(128,128,128,.04); }
+.pvgn-runes label { display:flex; align-items:center; gap:4px; }
+.pvgn-runes input { width:auto; }
+.pvgn-edit-head { position:sticky; top:0; z-index:30; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 14px; padding:10px 12px; margin:0 0 12px; border-bottom:2px solid rgba(45,108,223,.55); border-radius:6px 6px 0 0; background:var(--background-color-medium,#f4f4f4); box-shadow:0 3px 10px rgba(0,0,0,.18); }
+.pvgn-edit-tabs { display:flex; flex-wrap:wrap; gap:6px; }
+.pvgn-tab-btn { padding:5px 12px; border:1px solid rgba(128,128,128,.45); border-radius:5px; background:transparent; color:inherit; cursor:pointer; font-size:13px; line-height:1.4; }
+.pvgn-tab-btn:hover { background:rgba(128,128,128,.12); }
+.pvgn-tab-btn.active { background:#2d6cdf; border-color:#2d6cdf; color:#fff; font-weight:bold; }
+.pvgn-tab-panel { display:none; }
+.pvgn-tab-panel.active { display:block; }
+.pvgn-card { border:1px solid rgba(128,128,128,.25); border-radius:6px; padding:14px; margin:10px 0; background:rgba(128,128,128,.035); }
+.pvgn-card h4 { margin:0 0 10px; font-size:14px; font-weight:bold; }
+.pvgn-equip-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px 14px; align-items:end; }
+.pvgn-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.pvgn-table-wrap { overflow-x:auto; border:1px solid rgba(128,128,128,.2); border-radius:5px; margin:8px 0; }
+#ed-items-table { margin:0; }
+#ed-items-table th, #ed-items-table td { padding:6px 8px; vertical-align:middle; }
+#ed-items-table .cbi-button { margin:1px 2px 1px 0; padding:2px 8px; font-size:12px; }
+#ed-items-table td:first-child { width:38px; text-align:center; }
+.pvgn-belt-wrap { display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start; margin-top:10px; }
+.pvgn-belt-grid { display:grid; grid-template-columns:repeat(4,66px); gap:8px; padding:12px; border:1px solid rgba(128,128,128,.35); border-radius:8px; background:rgba(0,0,0,.10); }
+.pvgn-belt-slot { height:60px; border-radius:6px; border:1px solid rgba(128,128,128,.35); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; font-size:11px; line-height:1.2; text-align:center; padding:2px; overflow:hidden; }
+.pvgn-belt-slot b { font-size:10px; opacity:.6; font-weight:normal; }
+.pvgn-belt-slot.empty { opacity:.45; border-style:dashed; }
+.pvgn-belt-slot.rpot { background:rgba(140,60,200,.30); border-color:#9b59b6; color:#efe0ff; }
+.pvgn-belt-slot.hpot { background:rgba(200,40,40,.28); border-color:#c0392b; color:#ffe2e2; }
+.pvgn-belt-slot.mpot { background:rgba(40,100,210,.28); border-color:#2980b9; color:#dcebff; }
+.pvgn-belt-slot.other { background:rgba(128,128,128,.18); }
+.pvgn-belt-controls { flex:1; min-width:260px; max-width:430px; }
+.pvgn-belt-controls .pvgn-field { max-width:100%; }
+.pvgn-subtabs-note { font-size:12px; opacity:.75; margin-bottom:6px; }
+.pvgn-save-bar { position:sticky; bottom:0; z-index:35; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; margin:16px -14px -14px; padding:12px 16px; border-top:2px solid #2d6cdf; border-radius:0 0 6px 6px; background:var(--background-color-medium,#f4f4f4); box-shadow:0 -6px 18px rgba(0,0,0,.28); }
+.pvgn-save-info { flex:1; min-width:230px; display:flex; flex-direction:column; gap:4px; }
+.pvgn-save-hint { font-size:12px; line-height:1.45; opacity:.85; }
+.pvgn-save-status { font-size:13px; line-height:1.45; min-height:18px; }
+.pvgn-save-status.ok { color:#1e8449; font-weight:bold; }
+.pvgn-save-status.err { color:#c0392b; font-weight:bold; }
+.pvgn-save-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.pvgn-save-main { font-size:15px !important; font-weight:bold !important; padding:8px 26px !important; min-width:150px; color:#fff !important; background:#2d6cdf !important; border-color:#2d6cdf !important; box-shadow:0 2px 8px rgba(45,108,223,.45); }
+.pvgn-save-main:hover { background:#1f59c4 !important; }
 </style>
 
 <div class="cbi-map">
@@ -81,54 +121,236 @@
   </table>
 </fieldset>
 
-<fieldset class="cbi-section" id="ch-edit-card" style="display:none;">
+<fieldset class="cbi-section pvgn-edit-card" id="ch-edit-card" style="display:none;">
   <legend id="ch-edit-title"><%=translate([[Edit character]])%></legend>
-  <div class="pvgn-form">
-    <label class="pvgn-field"><%=translate([[Character name]])%>
-      <input type="text" class="cbi-input-text" id="ed-newname" maxlength="15">
-    </label>
-    <label class="pvgn-field"><%=translate([[Class]])%>
-      <select class="cbi-input-select" id="ed-class">
-        <option value="0"><%=translate([[Amazon]])%></option>
-        <option value="1"><%=translate([[Sorceress]])%></option>
-        <option value="2"><%=translate([[Necromancer]])%></option>
-        <option value="3"><%=translate([[Paladin]])%></option>
-        <option value="4"><%=translate([[Barbarian]])%></option>
-        <option value="5"><%=translate([[Druid]])%></option>
-        <option value="6"><%=translate([[Assassin]])%></option>
-      </select>
-    </label>
-    <label class="pvgn-field"><%=translate([[Level (1~99)]])%>
-      <input type="number" class="cbi-input-text" id="ed-level" min="1" max="99">
-    </label>
-    <label class="pvgn-check"><input type="checkbox" id="ed-exp"> <%=translate([[Expansion]])%></label>
-    <label class="pvgn-check"><input type="checkbox" id="ed-hc"> <%=translate([[Hardcore]])%></label>
-    <label class="pvgn-check"><input type="checkbox" id="ed-ladder"> <%=translate([[Ladder]])%></label>
+  <div class="pvgn-edit-head">
+    <div class="pvgn-edit-tabs">
+      <button type="button" class="pvgn-tab-btn active" id="ed-tabbtn-attr" onclick="showEditTab('attr')"><%=translate([[Basic stats]])%></button>
+      <button type="button" class="pvgn-tab-btn" id="ed-tabbtn-items" onclick="showEditTab('items')"><%=translate([[Equipment / inventory / stash]])%></button>
+      <button type="button" class="pvgn-tab-btn" id="ed-tabbtn-equip" onclick="showEditTab('equip')"><%=translate([[Add equipment]])%></button>
+      <button type="button" class="pvgn-tab-btn" id="ed-tabbtn-runes" onclick="showEditTab('runes')"><%=translate([[Add runes]])%></button>
+      <button type="button" class="pvgn-tab-btn" id="ed-tabbtn-belt" onclick="showEditTab('belt')"><%=translate([[Belt management]])%></button>
+    </div>
   </div>
-  <h4 style="margin:12px 0 4px;font-size:13px;"><%=translate([[Character stats (written to charsave)]])%></h4>
-  <div class="pvgn-grid">
-    <label class="pvgn-field"><%=translate([[Strength]])%><input type="number" class="ed-stat cbi-input-text" id="ed-strength" min="0" max="1023"></label>
-    <label class="pvgn-field"><%=translate([[Dexterity]])%><input type="number" class="ed-stat cbi-input-text" id="ed-dexterity" min="0" max="1023"></label>
-    <label class="pvgn-field"><%=translate([[Vitality]])%><input type="number" class="ed-stat cbi-input-text" id="ed-vitality" min="0" max="1023"></label>
-    <label class="pvgn-field"><%=translate([[Energy]])%><input type="number" class="ed-stat cbi-input-text" id="ed-energy" min="0" max="1023"></label>
-    <label class="pvgn-field"><%=translate([[Stat points]])%><input type="number" class="ed-stat cbi-input-text" id="ed-statpoints" min="0" max="1023"></label>
-    <label class="pvgn-field"><%=translate([[Skill points]])%><input type="number" class="ed-stat cbi-input-text" id="ed-skillpoints" min="0" max="255"></label>
-    <label class="pvgn-field"><%=translate([[Life]])%><input type="number" class="ed-stat cbi-input-text" id="ed-life" min="0" max="8191"></label>
-    <label class="pvgn-field"><%=translate([[Max life]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxlife" min="0" max="8191"></label>
-    <label class="pvgn-field"><%=translate([[Mana]])%><input type="number" class="ed-stat cbi-input-text" id="ed-mana" min="0" max="8191"></label>
-    <label class="pvgn-field"><%=translate([[Max mana]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxmana" min="0" max="8191"></label>
-    <label class="pvgn-field"><%=translate([[Stamina]])%><input type="number" class="ed-stat cbi-input-text" id="ed-stamina" min="0" max="8191"></label>
-    <label class="pvgn-field"><%=translate([[Max stamina]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxstamina" min="0" max="8191"></label>
-    <label class="pvgn-field"><%=translate([[Experience]])%><input type="number" class="ed-stat cbi-input-text" id="ed-experience" min="0"></label>
-    <label class="pvgn-field"><%=translate([[Gold]])%><input type="number" class="ed-stat cbi-input-text" id="ed-gold" min="0" max="33554431"></label>
-    <label class="pvgn-field"><%=translate([[Stash gold]])%><input type="number" class="ed-stat cbi-input-text" id="ed-stashgold" min="0" max="33554431"></label>
+
+  <div class="pvgn-tab-panel active" id="ed-tab-attr">
+    <div class="pvgn-card">
+      <h4><%=translate([[Character info]])%></h4>
+      <div class="pvgn-form">
+        <label class="pvgn-field"><%=translate([[Character name]])%>
+          <input type="text" class="cbi-input-text" id="ed-newname" maxlength="15">
+        </label>
+        <label class="pvgn-field"><%=translate([[Class]])%>
+          <select class="cbi-input-select" id="ed-class">
+            <option value="0"><%=translate([[Amazon]])%></option>
+            <option value="1"><%=translate([[Sorceress]])%></option>
+            <option value="2"><%=translate([[Necromancer]])%></option>
+            <option value="3"><%=translate([[Paladin]])%></option>
+            <option value="4"><%=translate([[Barbarian]])%></option>
+            <option value="5"><%=translate([[Druid]])%></option>
+            <option value="6"><%=translate([[Assassin]])%></option>
+          </select>
+        </label>
+        <label class="pvgn-field"><%=translate([[Level (1~99)]])%>
+          <input type="number" class="cbi-input-text" id="ed-level" min="1" max="99">
+        </label>
+        <div class="pvgn-field" style="justify-content:flex-end;">
+          <div class="pvgn-form" style="margin:0;">
+            <label class="pvgn-check"><input type="checkbox" id="ed-exp"> <%=translate([[Expansion]])%></label>
+            <label class="pvgn-check"><input type="checkbox" id="ed-hc"> <%=translate([[Hardcore]])%></label>
+            <label class="pvgn-check"><input type="checkbox" id="ed-ladder"> <%=translate([[Ladder]])%></label>
+          </div>
+        </div>
+      </div>
+      <div id="ed-note" class="pvgn-note"></div>
+    </div>
+    <div class="pvgn-card">
+      <h4><%=translate([[Character stats (written to charsave)]])%></h4>
+      <div class="pvgn-grid">
+        <label class="pvgn-field"><%=translate([[Strength]])%><input type="number" class="ed-stat cbi-input-text" id="ed-strength" min="0" max="1023"></label>
+        <label class="pvgn-field"><%=translate([[Dexterity]])%><input type="number" class="ed-stat cbi-input-text" id="ed-dexterity" min="0" max="1023"></label>
+        <label class="pvgn-field"><%=translate([[Vitality]])%><input type="number" class="ed-stat cbi-input-text" id="ed-vitality" min="0" max="1023"></label>
+        <label class="pvgn-field"><%=translate([[Energy]])%><input type="number" class="ed-stat cbi-input-text" id="ed-energy" min="0" max="1023"></label>
+        <label class="pvgn-field"><%=translate([[Stat points]])%><input type="number" class="ed-stat cbi-input-text" id="ed-statpoints" min="0" max="1023"></label>
+        <label class="pvgn-field"><%=translate([[Skill points]])%><input type="number" class="ed-stat cbi-input-text" id="ed-skillpoints" min="0" max="255"></label>
+        <label class="pvgn-field"><%=translate([[Life]])%><input type="number" class="ed-stat cbi-input-text" id="ed-life" min="0" max="8191"></label>
+        <label class="pvgn-field"><%=translate([[Max life]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxlife" min="0" max="8191"></label>
+        <label class="pvgn-field"><%=translate([[Mana]])%><input type="number" class="ed-stat cbi-input-text" id="ed-mana" min="0" max="8191"></label>
+        <label class="pvgn-field"><%=translate([[Max mana]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxmana" min="0" max="8191"></label>
+        <label class="pvgn-field"><%=translate([[Stamina]])%><input type="number" class="ed-stat cbi-input-text" id="ed-stamina" min="0" max="8191"></label>
+        <label class="pvgn-field"><%=translate([[Max stamina]])%><input type="number" class="ed-stat cbi-input-text" id="ed-maxstamina" min="0" max="8191"></label>
+        <label class="pvgn-field"><%=translate([[Experience]])%><input type="number" class="ed-stat cbi-input-text" id="ed-experience" min="0"></label>
+        <label class="pvgn-field"><%=translate([[Gold]])%><input type="number" class="ed-stat cbi-input-text" id="ed-gold" min="0" max="33554431"></label>
+        <label class="pvgn-field"><%=translate([[Stash gold]])%><input type="number" class="ed-stat cbi-input-text" id="ed-stashgold" min="0" max="33554431"></label>
+      </div>
+    </div>
   </div>
-  <div id="ed-note" class="pvgn-note"></div>
-  <div style="margin-top:10px;">
-    <button type="button" class="cbi-button cbi-button-save" onclick="saveEdit()"><%=translate([[Save changes]])%></button>
-    <button type="button" class="cbi-button cbi-button-reset" onclick="closeEdit()"><%=translate([[Cancel]])%></button>
+
+  <div class="pvgn-tab-panel" id="ed-tab-items">
+    <div class="pvgn-card">
+      <h4><%=translate([[Equipment / inventory / stash]])%></h4>
+      <div id="ed-items-note" class="pvgn-note"><%=translate([[Loading items...]])%></div>
+      <div class="pvgn-table-wrap">
+        <table class="table cbi-section-table" id="ed-items-table">
+          <thead><tr class="tr"><th class="th"><%=translate([[Index]])%></th><th class="th"><%=translate([[Item]])%></th><th class="th"><%=translate([[Location]])%></th><th class="th"><%=translate([[Position]])%></th><th class="th"><%=translate([[Actions]])%></th></tr></thead>
+          <tbody id="ed-items-body"><tr class="tr"><td class="td" colspan="5"><%=translate([[Loading...]])%></td></tr></tbody>
+        </table>
+      </div>
+      <div class="pvgn-note"><%=translate([[Item edits are written to charsave and checksum is recalculated. Exit to the channel/character select first so the game does not overwrite the file.]])%></div>
+    </div>
+  </div>
+
+  <div class="pvgn-tab-panel" id="ed-tab-equip">
+    <div class="pvgn-card">
+      <h4><%=translate([[Add equipment]])%></h4>
+      <div class="pvgn-form pvgn-equip-form">
+        <label class="pvgn-field"><%=translate([[Category]])%>
+          <select class="cbi-input-select" id="ed-equip-cat" onchange="renderEquipOptions()">
+            <option value="normal"><%=translate([[Normal (white)]])%></option>
+            <option value="magic"><%=translate([[Blue magic]])%></option>
+            <option value="set"><%=translate([[Green set]])%></option>
+            <option value="unique"><%=translate([[Gold unique]])%></option>
+            <option value="socketed"><%=translate([[Gray socketed]])%></option>
+          </select>
+        </label>
+        <label class="pvgn-field"><%=translate([[Required level range]])%>
+          <select class="cbi-input-select" id="ed-equip-lvl" onchange="renderEquipOptions()">
+            <option value="0-9">0-9</option>
+            <option value="10-19">10-19</option>
+            <option value="20-29">20-29</option>
+            <option value="30-39">30-39</option>
+            <option value="40-49">40-49</option>
+            <option value="50-59">50-59</option>
+            <option value="60-69">60-69</option>
+            <option value="70-79">70-79</option>
+            <option value="80-89">80-89</option>
+            <option value="90-99">90-99</option>
+            <option value="all"><%=translate([[All levels]])%></option>
+          </select>
+        </label>
+        <label class="pvgn-field"><%=translate([[Search equipment]])%>
+          <input type="text" class="cbi-input-text" id="ed-equip-search" oninput="filterEquipCatalog()" placeholder="<%=translate([[name or code]])%>">
+        </label>
+        <label class="pvgn-field" style="grid-column:span 2;"><%=translate([[Equipment]])%>
+          <select class="cbi-input-select" id="ed-equip-code"></select>
+        </label>
+        <label class="pvgn-field"><%=translate([[Quantity]])%>
+          <input type="number" class="cbi-input-text" id="ed-equip-qty" min="1" max="20" value="1">
+        </label>
+        <label class="pvgn-field"><%=translate([[Sockets]])%>
+          <input type="number" class="cbi-input-text" id="ed-equip-sockets" min="0" max="6" value="0">
+        </label>
+        <label class="pvgn-field"><%=translate([[Rune destination]])%>
+          <select class="cbi-input-select" id="ed-equip-dest">
+            <option value="inventory"><%=translate([[Inventory]])%></option>
+            <option value="stash"><%=translate([[Stash]])%></option>
+          </select>
+        </label>
+        <label class="pvgn-check" style="margin-bottom:4px;"><input type="checkbox" id="ed-equip-eth"> <%=translate([[Ethereal]])%></label>
+      </div>
+      <div class="pvgn-actions">
+        <button type="button" class="cbi-button cbi-button-add" onclick="addEquipToCurrent()"><%=translate([[Add equipment to this character]])%></button>
+      </div>
+      <div id="ed-equip-note" class="pvgn-note"><%=translate([[Loading equipment catalog...]])%></div>
+      <div class="pvgn-note"><%=translate([[Equipment list is filtered by required level in 10-level bands.]])%></div>
+      <div class="pvgn-note"><%=translate([[Base types that cannot roll sockets have no socket option; the gray category lists socketable bases only.]])%></div>
+    </div>
+  </div>
+
+  <div class="pvgn-tab-panel" id="ed-tab-runes">
+    <div class="pvgn-card">
+      <h4><%=translate([[Add runes (1#-33#)]])%></h4>
+      <div class="pvgn-form">
+        <label class="pvgn-field"><%=translate([[Rune destination]])%>
+          <select class="cbi-input-select" id="ed-rune-dest">
+            <option value="inventory"><%=translate([[Inventory]])%></option>
+            <option value="stash"><%=translate([[Stash]])%></option>
+          </select>
+        </label>
+        <label class="pvgn-field"><%=translate([[Copies of each rune]])%>
+          <input type="number" class="cbi-input-text" id="ed-rune-qty" min="1" max="99" value="1">
+        </label>
+        <button type="button" class="cbi-button cbi-button-reset" onclick="selectAllRunes('ed-runes',true)"><%=translate([[Select all 1#-33#]])%></button>
+        <button type="button" class="cbi-button cbi-button-reset" onclick="selectAllRunes('ed-runes',false)"><%=translate([[Clear selection]])%></button>
+      </div>
+      <div class="pvgn-runes" id="ed-runes"></div>
+      <div class="pvgn-actions">
+        <button type="button" class="cbi-button cbi-button-add" onclick="addRunesToCurrent()"><%=translate([[Add runes to this character]])%></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pvgn-tab-panel" id="ed-tab-belt">
+    <div class="pvgn-card">
+      <h4><%=translate([[Belt management]])%></h4>
+      <div id="ed-belt-info" class="pvgn-note"><%=translate([[Loading items...]])%></div>
+      <div class="pvgn-belt-wrap">
+        <div class="pvgn-belt-grid" id="ed-belt-grid"></div>
+        <div class="pvgn-belt-controls">
+          <label class="pvgn-field"><%=translate([[Potion]])%>
+            <select class="cbi-input-select" id="ed-belt-potion">
+              <option value="rvl"><%=translate([[Full Rejuvenation Potion (big purple)]])%></option>
+              <option value="rvs"><%=translate([[Rejuvenation Potion (purple)]])%></option>
+              <option value="hpf"><%=translate([[Full Healing Potion (big red)]])%></option>
+              <option value="hp5"><%=translate([[Greater Healing Potion]])%></option>
+              <option value="mpf"><%=translate([[Full Mana Potion (big blue)]])%></option>
+              <option value="mp5"><%=translate([[Greater Mana Potion]])%></option>
+              <option value="hp1"><%=translate([[Minor Healing Potion]])%></option>
+              <option value="mp1"><%=translate([[Minor Mana Potion]])%></option>
+            </select>
+          </label>
+          <div class="pvgn-actions">
+            <button type="button" class="cbi-button cbi-button-add" onclick="fillBelt()"><%=translate([[Fill belt with selected potion]])%></button>
+            <button type="button" class="cbi-button cbi-button-reset" onclick="clearBelt()"><%=translate([[Clear belt]])%></button>
+          </div>
+          <div id="ed-belt-note" class="pvgn-note"><%=translate([[Filling replaces all potions currently in the belt.]])%></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="pvgn-save-bar" id="ed-save-bar">
+    <div class="pvgn-save-info">
+      <div class="pvgn-save-hint"><%=translate([[Base stats, level and name are saved with this button. Equipment, inventory, stash, rune and belt edits are written to the save file immediately.]])%></div>
+      <div class="pvgn-save-status" id="ed-save-result"></div>
+    </div>
+    <div class="pvgn-save-buttons">
+      <button type="button" class="cbi-button cbi-button-save pvgn-save-main" onclick="saveEdit()"><%=translate([[Save changes]])%></button>
+      <button type="button" class="cbi-button cbi-button-reset" onclick="closeEdit()"><%=translate([[Close]])%></button>
+    </div>
   </div>
 </fieldset>
+
+<fieldset class="cbi-section" id="batch-runes-card">
+  <legend><%=translate([[Batch add runes (single / multiple accounts)]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[Account list (comma separated)]])%>
+      <input type="text" class="cbi-input-text" id="rn-accounts" placeholder="account1,account2">
+    </label>
+    <label class="pvgn-check"><input type="checkbox" id="rn-allaccounts"> <%=translate([[All accounts]])%></label>
+    <label class="pvgn-field"><%=translate([[Character filter (optional, comma separated; blank = all characters)]])%>
+      <input type="text" class="cbi-input-text" id="rn-chars" placeholder="HeroName">
+    </label>
+    <label class="pvgn-field"><%=translate([[Rune destination]])%>
+      <select class="cbi-input-select" id="rn-dest">
+        <option value="inventory"><%=translate([[Inventory]])%></option>
+        <option value="stash"><%=translate([[Stash]])%></option>
+      </select>
+    </label>
+    <label class="pvgn-field"><%=translate([[Copies of each rune]])%>
+      <input type="number" class="cbi-input-text" id="rn-qty" min="1" max="99" value="1">
+    </label>
+  </div>
+  <div class="pvgn-form">
+    <button type="button" class="cbi-button cbi-button-reset" onclick="selectAllRunes('rn-runes',true)"><%=translate([[Select all 1#-33#]])%></button>
+    <button type="button" class="cbi-button cbi-button-reset" onclick="selectAllRunes('rn-runes',false)"><%=translate([[Clear selection]])%></button>
+    <button type="button" class="cbi-button cbi-button-add" onclick="batchAddRunes()"><%=translate([[Batch add runes to accounts]])%></button>
+  </div>
+  <div class="pvgn-runes" id="rn-runes"></div>
+  <div id="rn-result" class="pvgn-note"></div>
+  <div class="pvgn-note"><%=translate([[Select 1#-33# runes, choose inventory or stash, and add them to every character of the listed accounts (or every character of all accounts). Single character use the editor above.]])%></div>
+</fieldset>
+
 </div>
 
 <script type="text/javascript">
@@ -143,6 +365,14 @@ function pvgnMsg(text, bad) {
   var el = document.getElementById('pv-msg');
   el.textContent = text || '';
   el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function pvgnSaveMsg(text, bad) {
+  var el = document.getElementById('ed-save-result');
+  if (el) {
+    el.textContent = text || '';
+    el.className = 'pvgn-save-status' + (bad ? ' err' : (text ? ' ok' : ''));
+  }
+  pvgnMsg(text, bad);
 }
 function pvgnApi(action, params) {
   var body = new URLSearchParams();
@@ -272,6 +502,347 @@ function toggleFlag(key, flag) {
 var EDIT_KEY = null;
 var EDIT_STATS = ['strength','dexterity','vitality','energy','statpoints','skillpoints',
   'life','maxlife','mana','maxmana','stamina','maxstamina','experience','gold','stashgold'];
+var RUNE_NAMES = ['El','Eld','Tir','Nef','Eth','Ith','Tal','Ral','Ort','Thul','Amn','Sol','Shael','Dol','Hel','Io','Lum','Ko','Fal','Lem','Pul','Um','Mal','Ist','Gul','Vex','Ohm','Lo','Sur','Ber','Jah','Cham','Zod'];
+function fillRunes(id) {
+  var box = document.getElementById(id);
+  if (!box) return;
+  var h = '';
+  for (var i = 0; i < 33; i++) {
+    h += '<label><input type="checkbox" value="' + (i + 1) + '" checked> ' + (i + 1) + '# ' + RUNE_NAMES[i] + '</label>';
+  }
+  box.innerHTML = h;
+}
+function selectAllRunes(id, on) {
+  var box = document.getElementById(id);
+  if (!box) return;
+  var cbs = box.querySelectorAll('input[type=checkbox]');
+  for (var i = 0; i < cbs.length; i++) cbs[i].checked = !!on;
+}
+function selectedRunes(id) {
+  var box = document.getElementById(id);
+  if (!box) return '';
+  var out = [];
+  var cbs = box.querySelectorAll('input[type=checkbox]');
+  for (var i = 0; i < cbs.length; i++) if (cbs[i].checked) out.push(cbs[i].value);
+  return out.join(',');
+}
+function itemLocLabel(loc) {
+  return { equipment: <%=luci.jsonc.stringify(translate([[Equipment]]))%>,
+           inventory: <%=luci.jsonc.stringify(translate([[Inventory]]))%>,
+           stash: <%=luci.jsonc.stringify(translate([[Stash]]))%>,
+           cube: <%=luci.jsonc.stringify(translate([[Horadric Cube]]))%>,
+           belt: <%=luci.jsonc.stringify(translate([[Belt]]))%>,
+           socket: <%=luci.jsonc.stringify(translate([[Socket]]))%> }[loc] || loc;
+}
+function itemNameColor(it) {
+  if (it.quality === 4) return '#3b82f6';
+  if (it.quality === 5) return '#22c55e';
+  if (it.quality === 7) return '#d4af37';
+  if (it.quality === 1) return '#9ca3af';
+  if (it.quality === 2 && ((it.socket_count || 0) > 0 || it.ethereal)) return '#9ca3af';
+  return '';
+}
+var CURRENT_CHAR_ITEMS = null;
+function potionType(code) {
+  if (code === 'rvl' || code === 'rvs' || code === 'rpl' || code === 'rps') return 'rpot';
+  if (code === 'mpf' || code === 'mp5' || code === 'mp4' || code === 'mp3' || code === 'mp2' || code === 'mp1' || code === 'mpo' || code === 'mpl' || code === 'mps') return 'mpot';
+  if (code === 'hpf' || code === 'hp5' || code === 'hp4' || code === 'hp3' || code === 'hp2' || code === 'hp1' || code === 'hpo' || code === 'hpl' || code === 'hps') return 'hpot';
+  return 'other';
+}
+function potionShort(code) {
+  var m = { rvl:'大紫', rvs:'紫药', rpl:'大红(旧)', rps:'小红(旧)', hpf:'大血', hp5:'强效红', hp4:'强效红', hp3:'中红', hp2:'中红', hp1:'小红',
+    mpf:'大蓝', mp5:'强效蓝', mp4:'强效蓝', mp3:'中蓝', mp2:'中蓝', mp1:'小蓝', vps:'体力', yps:'解毒', wms:'解冻' };
+  return m[code] || code;
+}
+function renderBelt(belt) {
+  var info = document.getElementById('ed-belt-info');
+  var grid = document.getElementById('ed-belt-grid');
+  if (!info || !grid) return;
+  if (!belt || !belt.equipped || !belt.slots) {
+    info.textContent = <%=luci.jsonc.stringify(translate([[No belt equipped (or base type has no belt slots).]]))%>;
+    grid.innerHTML = '';
+    return;
+  }
+  var map = {};
+  (belt.items || []).forEach(function(it) { map[it.slot] = it; });
+  info.textContent = <%=luci.jsonc.stringify(translate([[Equipped belt: ]]))%> + belt.equipped.name + ' (' + belt.equipped.code + ')  ·  ' +
+    <%=luci.jsonc.stringify(translate([[slots: ]]))%> + belt.slots + '  ·  ' + <%=luci.jsonc.stringify(translate([[occupied: ]]))%> + (belt.items || []).length;
+  var h = '';
+  for (var s = 0; s < belt.slots; s++) {
+    var it = map[s];
+    var cls = 'pvgn-belt-slot';
+    if (!it) { cls += ' empty'; h += '<div class="' + cls + '"><b>' + (s + 1) + '</b><span>' + <%=luci.jsonc.stringify(translate([[Empty]]))%> + '</span></div>'; }
+    else {
+      cls += ' ' + potionType(it.code);
+      h += '<div class="' + cls + '" title="' + pvgnEsc(it.name) + '"><b>' + (s + 1) + '</b><span>' + pvgnEsc(potionShort(it.code)) + '</span></div>';
+    }
+  }
+  grid.innerHTML = h;
+}
+function fillBelt() {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  if (!CURRENT_CHAR_ITEMS || !CURRENT_CHAR_ITEMS.belt || !CURRENT_CHAR_ITEMS.belt.slots) { pvgnMsg(<%=luci.jsonc.stringify(translate([[No belt equipped (or base type has no belt slots).]]))%>, true); return; }
+  var code = document.getElementById('ed-belt-potion').value || 'rvl';
+  var existing = (CURRENT_CHAR_ITEMS.belt.items || []).length;
+  if (existing > 0 && !confirm(<%=luci.jsonc.stringify(translate([[Replace all potions currently in the belt?]]))%>)) return;
+  pvgnApi('belt-edit', { account: c.account, name: c.name, mode: 'fill', code: code }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Fill belt failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Belt filled: ]]))%> + j.added + ' × ' + j.potion_name);
+    loadCharItems(c);
+  });
+}
+function clearBelt() {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  if (!confirm(<%=luci.jsonc.stringify(translate([[Clear all potions from the belt?]]))%>)) return;
+  pvgnApi('belt-edit', { account: c.account, name: c.name, mode: 'clear', code: '' }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Clear belt failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Belt cleared: ]]))%> + j.cleared);
+    loadCharItems(c);
+  });
+}
+function showEditTab(tab) {
+  var tabs = ['attr', 'items', 'equip', 'runes', 'belt'];
+  tabs.forEach(function(t) {
+    var btn = document.getElementById('ed-tabbtn-' + t);
+    var panel = document.getElementById('ed-tab-' + t);
+    if (btn) btn.classList.toggle('active', t === tab);
+    if (panel) panel.classList.toggle('active', t === tab);
+  });
+}
+function loadCharItems(c) {
+  var note = document.getElementById('ed-items-note');
+  var body = document.getElementById('ed-items-body');
+  note.textContent = <%=luci.jsonc.stringify(translate([[Loading items...]]))%>;
+  body.innerHTML = '<tr class="tr"><td class="td" colspan="5">' + <%=luci.jsonc.stringify(translate([[Loading...]]))%> + '</td></tr>';
+  pvgnApi('char-items', { account: c.account, name: c.name }).then(function(j) {
+    if (!j || !j.ok) {
+      note.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Failed to read items]]))%>;
+      body.innerHTML = ''; renderBelt(null); return;
+    }
+    if (!j.supported) {
+      note.textContent = <%=luci.jsonc.stringify(translate([[This save format does not support item editing yet (only 1.10+ saves).]]))%>;
+      body.innerHTML = ''; CURRENT_CHAR_ITEMS = null; renderBelt(null); return;
+    }
+    CURRENT_CHAR_ITEMS = j;
+    note.textContent = <%=luci.jsonc.stringify(translate([[Total items: ]]))%> + j.count +
+      '　' + <%=luci.jsonc.stringify(translate([[inventory free: ]]))%> + (j.inventory_free ? <%=luci.jsonc.stringify(translate([[yes]]))%> : <%=luci.jsonc.stringify(translate([[full]]))%>) +
+      '　' + <%=luci.jsonc.stringify(translate([[stash free: ]]))%> + (j.stash_free ? <%=luci.jsonc.stringify(translate([[yes]]))%> : <%=luci.jsonc.stringify(translate([[full]]))%>);
+    renderBelt(j.belt);
+    var h = '';
+    (j.items || []).forEach(function(it) {
+      if (it.location === 'belt') return;
+      var pos = (it.location === 'equipment') ? ('#' + it.equipment_slot) : (it.x + ',' + it.y);
+      var acts = '';
+      if (it.location !== 'inventory') acts += '<button type="button" class="cbi-button cbi-button-action" onclick="moveItem(' + it.index + ',\'inventory\')">' + <%=luci.jsonc.stringify(translate([[Move to inventory]]))%> + '</button> ';
+      if (it.location !== 'stash') acts += '<button type="button" class="cbi-button cbi-button-action" onclick="moveItem(' + it.index + ',\'stash\')">' + <%=luci.jsonc.stringify(translate([[Move to stash]]))%> + '</button> ';
+      if ((it.max_sockets || 0) > 0 && !it.socketed) {
+        var slabel = (it.socket_count || 0) > 0 ? <%=luci.jsonc.stringify(translate([[Change sockets]]))%> : <%=luci.jsonc.stringify(translate([[Socket item]]))%>;
+        acts += '<button type="button" class="cbi-button cbi-button-action" onclick="socketItem(' + it.index + ')">' + slabel + ' [' + (it.max_sockets || 0) + ']</button> ';
+      }
+      acts += '<button type="button" class="cbi-button cbi-button-remove" onclick="deleteItem(' + it.index + ')">' + <%=luci.jsonc.stringify(translate([[Delete item]]))%> + '</button>';
+      var nm = pvgnEsc(it.name);
+      if (it.ethereal) nm += ' <span class="pvgn-note">[' + <%=luci.jsonc.stringify(translate([[Ethereal]]))%> + ']</span>';
+      if ((it.socket_count || 0) > 0) nm += ' <span class="pvgn-note">[' + <%=luci.jsonc.stringify(translate([[Sockets]]))%> + ' ' + it.socket_count + '/' + (it.max_sockets || 0) + ']</span>';
+      if (it.socketed) nm += ' <span class="pvgn-note">[' + <%=luci.jsonc.stringify(translate([[Filled]]))%> + ' ' + it.socketed + ']</span>';
+      var col = itemNameColor(it);
+      var nameHtml = col ? '<span style="color:' + col + ';font-weight:bold;">' + nm + '</span>' : '<b>' + nm + '</b>';
+      h += '<tr class="tr"><td class="td">' + it.index + '</td><td class="td">' + nameHtml + ' <span class="pvgn-note">(' + pvgnEsc(it.code) + ')</span></td>' +
+        '<td class="td">' + pvgnEsc(itemLocLabel(it.location)) + '</td><td class="td">' + pvgnEsc(pos) + '</td><td class="td">' + acts + '</td></tr>';
+    });
+    body.innerHTML = h || '<tr class="tr"><td class="td" colspan="5">' + <%=luci.jsonc.stringify(translate([[No items]]))%> + '</td></tr>';
+  }).catch(function(e) { note.textContent = e.message; });
+}
+function moveItem(index, dest) {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  pvgnApi('char-item-move', { account: c.account, name: c.name, index: index, dest: dest }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Move failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Moved item to ]]))%> + itemLocLabel(j.dest) + ' (' + j.x + ',' + j.y + ')');
+    loadCharItems(c);
+  });
+}
+function deleteItem(index) {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  if (!confirm(<%=luci.jsonc.stringify(translate([[Delete item #]]))%> + index + ' ?')) return;
+  pvgnApi('char-item-delete', { account: c.account, name: c.name, index: index }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Delete failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Deleted item ]]))%> + j.deleted.name);
+    loadCharItems(c);
+  });
+}
+function addRunesToCurrent() {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  var runes = selectedRunes('ed-runes');
+  if (!runes) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please select at least one rune]]))%>, true); return; }
+  var qty = document.getElementById('ed-rune-qty').value || '1';
+  var dest = document.getElementById('ed-rune-dest').value;
+  pvgnApi('runes-add', { accounts: c.account, characters: c.name, runes: runes, qty: qty, dest: dest }).then(function(j) {
+    if (!j || !j.ok) { pvgnSaveMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Add failed]]))%>, true); return; }
+    var r = (j.results || [])[0] || {};
+    var msg = <%=luci.jsonc.stringify(translate([[Added runes: ]]))%> + (j.total_added || 0) +
+      ((r.skipped ? <%=luci.jsonc.stringify(translate([[　skipped (no space): ]]))%> + r.skipped : '')) +
+      <%=luci.jsonc.stringify(translate([[ (written to the save file)]]))%>;
+    pvgnSaveMsg(msg, false);
+    loadCharItems(c);
+  });
+}
+function batchAddRunes() {
+  var all = document.getElementById('rn-allaccounts').checked ? '1' : '0';
+  var accounts = document.getElementById('rn-accounts').value.trim();
+  if (!all && !accounts) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please enter accounts or check all accounts]]))%>, true); return; }
+  var runes = selectedRunes('rn-runes');
+  if (!runes) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please select at least one rune]]))%>, true); return; }
+  var params = { all_accounts: all, accounts: accounts,
+    characters: document.getElementById('rn-chars').value.trim(),
+    runes: runes, qty: document.getElementById('rn-qty').value || '1',
+    dest: document.getElementById('rn-dest').value };
+  pvgnApi('runes-add', params).then(function(j) {
+    var out = document.getElementById('rn-result');
+    if (!j || !j.ok) { out.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Add failed]]))%>; pvgnMsg(out.textContent, true); return; }
+    var lines = [<%=luci.jsonc.stringify(translate([[Total added: ]]))%> + (j.total_added || 0)];
+    (j.results || []).forEach(function(r) {
+      lines.push((r.account || '?') + '/' + (r.name || '*') + ': +' + (r.added || 0) + (r.skipped ? ' skip ' + r.skipped : '') + (r.error ? ' [' + r.error + ']' : ''));
+    });
+    out.textContent = lines.join(' | ');
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Batch rune add finished]]))%>);
+    if (EDIT_KEY && CHARS[EDIT_KEY]) loadCharItems(CHARS[EDIT_KEY]);
+  });
+}
+var EQUIP_CATALOG = [];
+var EQUIP_SETS = [];
+var EQUIP_UNIQUES = [];
+var EQUIP_TYPE_NAMES = { helm: <%=luci.jsonc.stringify(translate([[Helm]]))%>, tors: <%=luci.jsonc.stringify(translate([[Body Armor]]))%>, shie: <%=luci.jsonc.stringify(translate([[Shield]]))%>, circ: <%=luci.jsonc.stringify(translate([[Circlet]]))%>, glov: <%=luci.jsonc.stringify(translate([[Gloves]]))%>, boot: <%=luci.jsonc.stringify(translate([[Boots]]))%>, belt: <%=luci.jsonc.stringify(translate([[Belt]]))%>, ring: <%=luci.jsonc.stringify(translate([[Ring]]))%>, amul: <%=luci.jsonc.stringify(translate([[Amulet]]))%>, swor: <%=luci.jsonc.stringify(translate([[Sword]]))%>, axe: <%=luci.jsonc.stringify(translate([[Axe]]))%>, mace: <%=luci.jsonc.stringify(translate([[Mace]]))%>, hamm: <%=luci.jsonc.stringify(translate([[Hammer]]))%>, club: <%=luci.jsonc.stringify(translate([[Club]]))%>, scep: <%=luci.jsonc.stringify(translate([[Scepter]]))%>, wand: <%=luci.jsonc.stringify(translate([[Wand]]))%>, staf: <%=luci.jsonc.stringify(translate([[Staff]]))%>, bow: <%=luci.jsonc.stringify(translate([[Bow]]))%>, xbow: <%=luci.jsonc.stringify(translate([[Crossbow]]))%>, pole: <%=luci.jsonc.stringify(translate([[Polearm]]))%>, spea: <%=luci.jsonc.stringify(translate([[Spear]]))%>, jave: <%=luci.jsonc.stringify(translate([[Javelin]]))%>, orb: <%=luci.jsonc.stringify(translate([[Orb]]))%>, knif: <%=luci.jsonc.stringify(translate([[Dagger]]))%>, h2h: <%=luci.jsonc.stringify(translate([[Claw]]))%>, h2h2: <%=luci.jsonc.stringify(translate([[Claw]]))%>, pelt: <%=luci.jsonc.stringify(translate([[Pelt]]))%>, phlm: <%=luci.jsonc.stringify(translate([[Primal Helm]]))%>, head: <%=luci.jsonc.stringify(translate([[Necromancer Head]]))%>, ashd: <%=luci.jsonc.stringify(translate([[Paladin Shield]]))%>, abow: <%=luci.jsonc.stringify(translate([[Amazon Bow]]))%>, aspe: <%=luci.jsonc.stringify(translate([[Amazon Spear]]))%>, ajav: <%=luci.jsonc.stringify(translate([[Amazon Javelin]]))%>, tkni: <%=luci.jsonc.stringify(translate([[Throwing Knife]]))%>, taxe: <%=luci.jsonc.stringify(translate([[Throwing Axe]]))%> };
+function renderEquipOptions(filter) {
+  var sel = document.getElementById('ed-equip-code');
+  if (!sel) return;
+  var catEl = document.getElementById('ed-equip-cat');
+  var cat = catEl ? catEl.value : 'normal';
+  var lvlEl = document.getElementById('ed-equip-lvl');
+  var rng = lvlEl ? lvlEl.value : 'all';
+  var lvlMin = 0, lvlMax = 999;
+  if (rng && rng !== 'all') {
+    var rp = rng.split('-');
+    lvlMin = parseInt(rp[0], 10); lvlMax = parseInt(rp[1], 10);
+    if (isNaN(lvlMin)) lvlMin = 0;
+    if (isNaN(lvlMax)) lvlMax = 999;
+  }
+  function lvlOk(it) {
+    var lv = parseInt(it.levelreq || 0, 10) || 0;
+    return lv >= lvlMin && lv <= lvlMax;
+  }
+  var q = (filter || '').trim().toLowerCase();
+  var cur = sel.value;
+  var h = '', lastType = '';
+  if (cat === 'set' || cat === 'unique') {
+    var arr = cat === 'set' ? EQUIP_SETS : EQUIP_UNIQUES;
+    arr.forEach(function(it) {
+      if (!lvlOk(it)) return;
+      var hay = (it.name + ' ' + it.base_name + ' ' + (it.set || '') + ' ' + it.code + ' ' + (it.type || '')).toLowerCase();
+      if (q && hay.indexOf(q) < 0) return;
+      if (cat === 'set') {
+        var grp = it.set || '';
+        if (grp !== lastType) {
+          if (lastType) h += '</optgroup>';
+          h += '<optgroup label="' + pvgnEsc(grp) + '">';
+          lastType = grp;
+        }
+      }
+      var val = cat + ':' + it.id + ':' + it.code;
+      var txt = it.name + ' [' + it.base_name + '] 需' + (it.levelreq || 0) + '级' + ((it.gemsockets || 0) ? ' 孔' + it.gemsockets : '');
+      h += '<option value="' + pvgnEsc(val) + '"' + (val === cur ? ' selected' : '') + '>' + pvgnEsc(txt) + '</option>';
+    });
+  } else {
+    EQUIP_CATALOG.forEach(function(it) {
+      if (cat === 'socketed' && !(it.gemsockets > 0)) return;
+      if (!lvlOk(it)) return;
+      if (q && it.name.toLowerCase().indexOf(q) < 0 && it.code.toLowerCase().indexOf(q) < 0 && (it.type || '').toLowerCase().indexOf(q) < 0) return;
+      if (it.type !== lastType) {
+        if (lastType) h += '</optgroup>';
+        h += '<optgroup label="' + pvgnEsc(EQUIP_TYPE_NAMES[it.type] || it.type) + '">';
+        lastType = it.type;
+      }
+      var extra = '';
+      if (it.kind === 'armor' && (it.maxac || it.minac)) extra = ' 防' + it.maxac + ' 力' + it.reqstr + ' 敏' + it.reqdex;
+      else if (it.kind === 'weapons') extra = ' 伤' + it.mindam + '-' + it.maxdam + ' 力' + it.reqstr + ' 敏' + it.reqdex;
+      h += '<option value="' + pvgnEsc(it.code) + '"' + (it.code === cur ? ' selected' : '') + '>' + pvgnEsc(it.name) + ' (' + pvgnEsc(it.code) + ') 需' + (it.levelreq || 0) + '级' + extra + ((it.gemsockets || 0) ? ' 孔' + it.gemsockets : '') + '</option>';
+    });
+  }
+  if (lastType) h += '</optgroup>';
+  if (!h) h = '<option value="">' + <%=luci.jsonc.stringify(translate([[No matching equipment]]))%> + '</option>';
+  sel.innerHTML = h;
+}
+function filterEquipCatalog() {
+  renderEquipOptions(document.getElementById('ed-equip-search').value);
+}
+function loadEquipCatalog() {
+  pvgnApi('equip-catalog', {}).then(function(j) {
+    var note = document.getElementById('ed-equip-note');
+    if (!j || !j.ok) { note.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Failed to load equipment catalog]]))%>; return; }
+    EQUIP_CATALOG = j.items || [];
+    EQUIP_SETS = j.sets || [];
+    EQUIP_UNIQUES = j.uniques || [];
+    renderEquipOptions('');
+    note.textContent = <%=luci.jsonc.stringify(translate([[Equipment catalog loaded: ]]))%> + EQUIP_CATALOG.length + ' / ' + EQUIP_SETS.length + ' / ' + EQUIP_UNIQUES.length + <%=luci.jsonc.stringify(translate([[ (base / set / unique). Add to backpack or stash, then equip in game.]]))%>;
+  }).catch(function(e) {
+    var note = document.getElementById('ed-equip-note'); if (note) note.textContent = e.message;
+  });
+}
+function addEquipToCurrent() {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  var cat = document.getElementById('ed-equip-cat').value;
+  var sel = document.getElementById('ed-equip-code');
+  var val = sel ? sel.value : '';
+  if (!val) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Please select equipment]]))%>, true); return; }
+  var code = val, quality = cat, set_id = '', unique_id = '';
+  if (cat === 'set' || cat === 'unique') {
+    var parts = val.split(':');
+    code = parts[2] || '';
+    if (cat === 'set') set_id = parts[1] || ''; else unique_id = parts[1] || '';
+    quality = cat;
+  } else if (cat === 'magic') {
+    quality = 'magic';
+  } else if (cat === 'socketed') {
+    quality = 'normal';
+  } else {
+    quality = 'normal';
+  }
+  var sock = parseInt(document.getElementById('ed-equip-sockets').value || '0', 10);
+  if (isNaN(sock)) sock = 0;
+  if (cat === 'socketed' && sock <= 0) sock = 1;
+  var params = {
+    accounts: c.account, characters: c.name, code: code, quality: quality,
+    set_id: set_id, unique_id: unique_id, sockets: String(sock),
+    qty: document.getElementById('ed-equip-qty').value || '1',
+    dest: document.getElementById('ed-equip-dest').value,
+    ethereal: document.getElementById('ed-equip-eth').checked ? '1' : '0'
+  };
+  pvgnApi('equip-add', params).then(function(j) {
+    if (!j || !j.ok) { pvgnSaveMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Add failed]]))%>, true); return; }
+    var r = (j.results || [])[0] || {};
+    var msg = <%=luci.jsonc.stringify(translate([[Added equipment: ]]))%> + (r.added || 0) + ' × ' + (j.item_name || code);
+    if (j.sockets) msg += ' [孔' + j.sockets + ']';
+    if (r.skipped) msg += <%=luci.jsonc.stringify(translate([[　skipped (no space): ]]))%> + r.skipped;
+    if (r.error) msg += ' [' + r.error + ']';
+    if (!r.error) msg += <%=luci.jsonc.stringify(translate([[ (written to the save file)]]))%>;
+    pvgnSaveMsg(msg, !!r.error);
+    loadCharItems(c);
+  });
+}
+function socketItem(index) {
+  var c = CHARS[EDIT_KEY]; if (!c) return;
+  var it = null;
+  if (CURRENT_CHAR_ITEMS && CURRENT_CHAR_ITEMS.items) {
+    CURRENT_CHAR_ITEMS.items.forEach(function(x) { if (x.index === index) it = x; });
+  }
+  var maxsock = it && it.max_sockets ? it.max_sockets : 1;
+  var def = it && it.socket_count ? it.socket_count : maxsock;
+  var n = prompt(<%=luci.jsonc.stringify(translate([[Enter socket count (1-6):]]))%> + ' 1-' + maxsock, String(def));
+  if (n === null) return;
+  pvgnApi('char-item-socket', { account: c.account, name: c.name, index: index, sockets: n }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Sockets failed]]))%>, true); return; }
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Sockets set: ]]))%> + j.sockets + ' / ' + j.max_sockets);
+    loadCharItems(c);
+  });
+}
 function openEdit(key) {
   var c = CHARS[key]; if (!c) return;
   EDIT_KEY = key;
@@ -300,6 +871,7 @@ function openEdit(key) {
   document.getElementById('ed-note').textContent = note;
   var card = document.getElementById('ch-edit-card');
   card.style.display = 'block';
+  loadCharItems(c);
   card.scrollIntoView({behavior: 'smooth', block: 'start'});
 }
 function closeEdit() {
@@ -309,7 +881,7 @@ function closeEdit() {
 function saveEdit() {
   var c = CHARS[EDIT_KEY]; if (!c) return;
   var newname = document.getElementById('ed-newname').value.trim();
-  if (!newname) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Character name cannot be empty]]))%>, true); return; }
+  if (!newname) { pvgnSaveMsg(<%=luci.jsonc.stringify(translate([[Character name cannot be empty]]))%>, true); return; }
   var params = {
     account: c.account, name: c.name, newname: newname,
     class: document.getElementById('ed-class').value,
@@ -325,12 +897,23 @@ function saveEdit() {
       if (!el.disabled && el.value !== '') params[k] = el.value.trim();
     });
   }
+  pvgnSaveMsg(<%=luci.jsonc.stringify(translate([[Saving...]]))%>, false);
   pvgnApi('char-update', params).then(function(j) {
-    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Save failed]]))%>, true); return; }
-    pvgnMsg(<%=luci.jsonc.stringify(translate([[Saved character ]]))%> + newname + <%=luci.jsonc.stringify(translate([[ level/attribute]]))%>);
-    closeEdit();
+    if (!j || !j.ok) { pvgnSaveMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Save failed]]))%>, true); return; }
+    var oldKey = EDIT_KEY;
+    c.name = newname;
+    c.class = parseInt(params.class, 10) || 0;
+    c.expansion = params.expansion === '1';
+    c.hardcore = params.hardcore === '1';
+    c.ladder = params.ladder === '1';
+    if (params.level) c.level = parseInt(params.level, 10) || c.level;
+    var newKey = c.account + '/' + newname;
+    if (newKey !== oldKey) { delete CHARS[oldKey]; CHARS[newKey] = c; EDIT_KEY = newKey; }
+    document.getElementById('ch-edit-title').textContent = <%=luci.jsonc.stringify(translate([[Edit character: ]]))%> + newname + ' (' + c.account + ')';
+    pvgnSaveMsg(<%=luci.jsonc.stringify(translate([[Saved base character data. Item edits are already written to the save file.]]))%>, false);
+    loadCharItems(c);
     loadChars();
-  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+  }).catch(function(e) { pvgnSaveMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
 }
 function delChar(key) {
   var c = CHARS[key]; if (!c) return;
@@ -341,7 +924,7 @@ function delChar(key) {
     loadChars();
   });
 }
-document.addEventListener('DOMContentLoaded', function() { loadChars(); });
+document.addEventListener('DOMContentLoaded', function() { fillRunes('ed-runes'); fillRunes('rn-runes'); loadEquipCatalog(); loadChars(); });
 </script>
 
 <%+pvpgn/menu_refresh%>

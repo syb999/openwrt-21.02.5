@@ -12,6 +12,7 @@
 .pvgn-pill.ok { color:#2e8b57; }
 .pvgn-pill.bad { color:#c0392b; }
 textarea.pvgn-motd { width:100%; box-sizing:border-box; min-height:260px; font-family:monospace; font-size:13px; line-height:1.5; }
+textarea.pvgn-d2motd { width:100%; box-sizing:border-box; min-height:58px; font-family:monospace; font-size:13px; line-height:1.5; }
 </style>
 
 <div class="cbi-map">
@@ -34,11 +35,30 @@ textarea.pvgn-motd { width:100%; box-sizing:border-box; min-height:260px; font-f
   </div>
   <div id="motd-info" class="pvgn-note"><%=translate([[Loading...]])%></div>
   <textarea class="pvgn-motd cbi-input-text" id="motd-text" spellcheck="false"></textarea>
+  <div class="pvgn-note"><%=translate([[This text is PvPGN's login/server welcome description (bnmotd.txt); the Diablo II channel right-side "Message of the Day" is configured separately below.]])%></div>
   <div class="pvgn-note">
     <%=translate([[The welcome instructions that players see when logging in/entering the channel will take effect on the next connection after saving (no need to restart the service). Support for PvPGN placeholders:]])%>
     <code>%l</code> <%=translate([[player name, ]])%><code>%s</code> <%=translate([[server name, ]])%><code>%H</code> <%=translate([[host, ]])%><code>%h</code> <%=translate([[location, ]])%><code>%v</code> <%=translate([[version, ]])%>
     <code>%a</code> <%=translate([[accounts, ]])%><code>%U</code> <%=translate([[online players, ]])%><code>%N</code> <%=translate([[game type, ]])%><code>%G</code> <%=translate([[games, ]])%><code>%g</code> <%=translate([[player game, ]])%>
     <code>%c</code> <%=translate([[channels, ]])%><code>%M%m</code> <%=translate([[End tag. Note that zhTW client uses traditional fonts, and simplified special characters may appear as]])%> <code>?</code>。
+  </div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Diablo II channel Message of the Day (right side)]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field" style="flex:1; min-width:300px;"><%=translate([[Channel MOTD text (single line, max 511 bytes UTF-8)]])%>
+      <textarea class="pvgn-d2motd cbi-input-text" id="d2motd-text" rows="2" spellcheck="false"></textarea>
+    </label>
+  </div>
+  <div class="pvgn-form">
+    <button type="button" class="cbi-button cbi-button-save" onclick="saveD2Motd()"><%=translate([[Save channel MOTD]])%></button>
+    <button type="button" class="cbi-button cbi-button-reload" onclick="loadD2Motd()"><%=translate([[Reload]])%></button>
+    <label class="pvgn-check"><input type="checkbox" id="d2motd-convert" checked> <%=translate([[Convert Simplified to Traditional Chinese (zhTW client font, avoids ?)]])%></label>
+    <span id="d2motd-info" class="pvgn-note" style="margin:0;"></span>
+  </div>
+  <div class="pvgn-note">
+    <%=translate([[Shown on the right side of the Diablo II channel window ("Message of the Day"). Saving updates /etc/pvpgn/d2cs.conf and sends SIGHUP to d2cs; re-enter the channel or reconnect to see it. No % placeholders, max 511 bytes UTF-8.]])%>
   </div>
 </fieldset>
 
@@ -133,6 +153,27 @@ function saveMotd() {
     loadMotd();
   }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
 }
+function loadD2Motd() {
+  var info = document.getElementById('d2motd-info');
+  pvgnApi('d2motd-get').then(function(j) {
+    if (!j || !j.ok) { info.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Read failed]]))%>; return; }
+    document.getElementById('d2motd-text').value = j.text || '';
+    info.textContent = (j.bytes || 0) + ' / ' + (j.max_bytes || 511) + <%=luci.jsonc.stringify(translate([[ bytes]]))%>;
+  }).catch(function(e) { info.textContent = <%=luci.jsonc.stringify(translate([[Read failed: ]]))%> + e.message; });
+}
+function saveD2Motd() {
+  var text = document.getElementById('d2motd-text').value;
+  var conv = document.getElementById('d2motd-convert').checked ? '1' : '0';
+  pvgnApi('d2motd-set', { text: text, convert: conv }).then(function(j) {
+    if (!j || !j.ok) { pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Save failed]]))%>, true); return; }
+    document.getElementById('d2motd-text').value = j.text || text;
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Channel MOTD saved: ]]))%> + j.bytes + ' / ' + j.max_bytes +
+      <%=luci.jsonc.stringify(translate([[ bytes]]))%> +
+      (j.reloaded ? <%=luci.jsonc.stringify(translate([[, d2cs reloaded (re-enter the channel or reconnect to see it)]]))%>
+                  : <%=luci.jsonc.stringify(translate([[, reload d2cs to apply]]))%>));
+    loadD2Motd();
+  }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
+}
 function loadAd() {
   pvgnApi('ad-get').then(function(j) {
     if (!j || !j.ok) { document.getElementById('ad-list').innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="7"> read failed</td></tr>]]))%>; return; }
@@ -185,7 +226,7 @@ function clearAd() {
     loadAd();
   }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
 }
-document.addEventListener('DOMContentLoaded', function() { loadMotd(); loadAd(); });
+document.addEventListener('DOMContentLoaded', function() { loadMotd(); loadD2Motd(); loadAd(); });
 </script>
 
 <%+pvpgn/menu_refresh%>

@@ -230,6 +230,9 @@ static struct {
     uint32_t game_id;
     char name[RD_GAME_NAME_MAX];
     int used;
+    int active;
+    int had_player;
+    time_t empty_since;
 } g_games[MAX_GAMES];
 
 static pthread_mutex_t g_joins_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -252,6 +255,9 @@ static void games_add(uint32_t id, const char *name) {
         if (!g_games[i].used) {
             g_games[i].used = 1;
             g_games[i].game_id = id;
+            g_games[i].active = 0;
+            g_games[i].had_player = 0;
+            g_games[i].empty_since = 0;
             snprintf(g_games[i].name, sizeof(g_games[i].name), "%s", name ? name : "");
             break;
         }
@@ -262,6 +268,29 @@ static void games_remove(uint32_t id) {
     pthread_mutex_lock(&g_games_mu);
     for (int i = 0; i < MAX_GAMES; i++)
         if (g_games[i].used && g_games[i].game_id == id) g_games[i].used = 0;
+    pthread_mutex_unlock(&g_games_mu);
+}
+static void games_player_enter(uint32_t id) {
+    pthread_mutex_lock(&g_games_mu);
+    for (int i = 0; i < MAX_GAMES; i++) {
+        if (g_games[i].used && g_games[i].game_id == id) {
+            g_games[i].active++;
+            g_games[i].had_player = 1;
+            g_games[i].empty_since = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_games_mu);
+}
+static void games_player_leave(uint32_t id) {
+    pthread_mutex_lock(&g_games_mu);
+    for (int i = 0; i < MAX_GAMES; i++) {
+        if (g_games[i].used && g_games[i].game_id == id) {
+            if (g_games[i].active > 0) g_games[i].active--;
+            if (g_games[i].active == 0) g_games[i].empty_since = time(NULL);
+            break;
+        }
+    }
     pthread_mutex_unlock(&g_games_mu);
 }
 
@@ -1074,6 +1103,7 @@ static void d2cs_send_gameinfo(uint32_t flag, rd_game_id gid, uint32_t level, ui
 static void RD_CALL cb_on_player_enter(void *user, const rd_player_info *p) {
     (void)user;
     if (!p) return;
+    games_player_enter(p->game_id);
     blog("player enter game=%u %s/%s level=%u class=%u", p->game_id,
          p->account_name ? p->account_name : "", p->char_name ? p->char_name : "", p->char_level, p->char_class);
     d2cs_send_gameinfo(1, p->game_id, p->char_level, p->char_class, p->char_name);
@@ -1082,9 +1112,17 @@ static void RD_CALL cb_on_player_enter(void *user, const rd_player_info *p) {
 static void RD_CALL cb_on_player_leave(void *user, const rd_player_info *p) {
     (void)user;
     if (!p) return;
-    blog("player leave game=%u %s/%s level=%u class=%u", p->game_id,
-         p->account_name ? p->account_name : "", p->char_name ? p->char_name : "", p->char_level, p->char_class);
-    d2cs_send_gameinfo(2, p->game_id, p->char_level, p->char_class, p->char_name);
+    /* A refused join also reports a leave with level 0/class 0 for a player that never
+     * entered; do not count it against the game's active players or the room is closed. */
+    if (p->char_level > 0) {
+        games_player_leave(p->game_id);
+        blog("player leave game=%u %s/%s level=%u class=%u", p->game_id,
+             p->account_name ? p->account_name : "", p->char_name ? p->char_name : "", p->char_level, p->char_class);
+        d2cs_send_gameinfo(2, p->game_id, p->char_level, p->char_class, p->char_name);
+    } else {
+        blog("leave before entering game=%u %s/%s (refused join, room stays open)", p->game_id,
+             p->account_name ? p->account_name : "", p->char_name ? p->char_name : "");
+    }
     Job j;
     memset(&j, 0, sizeof(j));
     j.kind = JOB_UNLOCK;
@@ -1131,6 +1169,28 @@ static int32_t RD_CALL cb_on_tick(void *user) {
     if (!g_crash_installed) {
         install_crash_handlers();
         g_crash_installed = 1;
+    }
+    if (g_server) {
+        uint32_t close_ids[MAX_GAMES];
+        int n = 0;
+        time_t now = time(NULL);
+        pthread_mutex_lock(&g_games_mu);
+        for (int i = 0; i < MAX_GAMES; i++) {
+            if (g_games[i].used && g_games[i].had_player && g_games[i].active <= 0 &&
+                g_games[i].empty_since && (now - g_games[i].empty_since) >= 2) {
+                close_ids[n++] = g_games[i].game_id;
+                g_games[i].empty_since = 0;
+            }
+        }
+        pthread_mutex_unlock(&g_games_mu);
+        for (int i = 0; i < n; i++) {
+            blog("closing empty game %u after all players left", close_ids[i]);
+            rd_result rc = rd_game_close(g_server, close_ids[i]);
+            if (rc != RD_OK) {
+                blog("rd_game_close(%u) -> %s", close_ids[i], rd_result_string(rc));
+                games_remove(close_ids[i]);
+            }
+        }
     }
     return g_stop ? 1 : 0;
 }

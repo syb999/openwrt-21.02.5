@@ -190,9 +190,9 @@ o.description = translate("Game clients connect to this port; keep it open in th
 
 o = s:option(Value, "d2gs_native_max_games", translate("Native D2GS maximum games"))
 o.datatype = "range(1,7)"
-o.default = "1"
+o.default = "7"
 o.rmempty = false
-o.description = translate("Concurrent game rooms (1-7). The device has limited memory; 1-2 is recommended.")
+o.description = translate("Concurrent game rooms (1-7). 7 is the Redivivus engine maximum (Fog has 8 memory pools: 1 global + 7 games).")
 
 o = s:option(ListValue, "d2gs_native_log_level", translate("Native D2GS log level"))
 o:value("0", translate("Error"))
