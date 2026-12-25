@@ -8,11 +8,13 @@
 - 发送中文时 GBK→Unicode→简体转繁体→UTF-8
 - 去掉客户端本地回显行（由服务端统一回传，避免 ???? 行）
 - 支持角色名显示（账号不泄露）
+- 全局界面字符串简转繁：修复 zhTW 客户端里使用简体译文的界面文本
+  （例如阿卡拉任务奖励的“重置属性/技能点数”、赦免徽章说明）中个别字显示为 ?
 
 用法：
   python3 pvpgn-d2-chat-patch.py [--gameexe 路径] [--restore]
 默认自动查找 /opt/diablo2/Game.exe、Wine 前缀中的 Diablo II/Game.exe 等。
-首次打补丁会自动备份原文件为 Game.exe.pvpgn.bak。
+首次打补丁会自动备份原文件为 Game.exe.pvpgn.bak；旧版补丁会基于该备份自动升级。
 """
 import argparse
 import base64
@@ -32,19 +34,19 @@ AL+YCgAAhf90Fg+3HjnDdAh3DYPGBE/r7Q+3RgJmiQGDwQJK68tYicaLTQxqAGoAaP8AAABRav+L
 TQhRagBo6f0AAP8VlMFsAInwX15bXcIMAJCQkJCQkJCQkJCQkJCQkJCQkJCQkFWJ5YPsDFNWV4nW
 ic+JTfQPtwaFwA+EgwAAAD2BAAAAcm49/gAAAHdnD7deAoXbdF+D+0ByWoH7/gAAAHdSiEX8iF39
 jU34agFRagKNTfxRagBoqAMAAOhedM//hcB+MA+3Rfi6AKSbALmYCgAAhcl0Ew+3GjnDdAh3CoPC
-BEnr7Q+3QgJmiQeDxwKDxgTrgGaJB4PHAoPGAuly////ZscHAACLRfRfXluJ7F3DkJCQkJCQkJCQ
-kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
-kJCQkJCQkJCQkJCQkJCQkJBVieWD7AxTVleJ1onPiU34i0UIhcAPjrsAAACJRfwPtwaFwA+ElgAA
-AIN9/AAPjowAAAA9gQAAAHJ0Pf4AAAB3bQ+3XgKF23Rlg/tAcmCB+/4AAAB3WIhF9Ihd9Y1N9moB
+BEnr7Q+3QgJmiQeDxwKDxgTrgGaJB4PHAoPGAuly////ZscHAACLRfRfXluJ7F3DkJCQVYnlU1ZX
+g+wYic6Jz4tFCIlF8IXAdHAPtwqDbfABhcl0aYH5AE4AAHJIgfn/nwAAd0DHRewAAAAAx0XomAoA
+AItF7DtF6HMqA0Xo0egPtxyFAKSbADnLchF3Cg+3DIUCpJsA6w2JRejr1o1YAYld7OvOZokPg8cC
+g8ICg33wAHWWg23wAesEg23wAYN98P90EYtN8IPBATHA0enzqxHJZvOrifCDxBhfXltdwgQA9moB
 UWoCjU30UWoAaKgDAADoRnPP/4XAfjYPt0X2ugCkmwC5mAoAAIXJdBMPtxo5w3QIdwqDwgRJ6+0P
 t0ICZokHg8cCg8YE/0386XD///9miQeDxwKDxgL/TfzpX////4tFCItN+I0MQTnPcwpmxwcAAIPH
 Auvyi0X4X15biexdwgQAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
+kJCQkJCQkJCQkJCQkJCQkJCQkJBTVldVieWD7BCJTfyJzr8ApJsAD7cKhcl0VYH5AE4AAHJCgfn/
+nwAAdzrHRfgAAAAAx0X0mAoAAItF+Itd9DnYcyIB2NHoD7cchznLcg53Bw+3TIcC6w2JRfTr3I1Y
+AYld+OvUZokOg8YCg8IC66RmxwYAAItF/IPEEF1fXlvDkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
 kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
 kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
-kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
-kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
-kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ
-kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkDc0
+kJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQUFZHM5CQkJCQkJCQkJCQkDc0
 jFA5NHY0PTRRUEc0czRINDJQVDRvNGk0OFHlNI9S8DSDUgk1mlKKNVpWnjWOVQ42GjavNgQ3wDaw
 WuM2DzfkNktbxjcPOOU3fl1OOFNeGDluOT055GFqOXphzzmGY9A5czrROZ1k3znTZPA5/WQrOlw6
 TjvhaE87MmlkOyJqdDsramk8sGtuPKhrvzwHcNQ852/VPGFw4Dy+b+E8xG/9PDBwCz1ab4k9Ap62
@@ -235,7 +237,8 @@ YJ65nWGeup1insGdY568nWSetJ1lntadZp4anmee051ontqdaZ7vnWqe5p1rnvKdbJ74nW2e+p1u
 nglNb54HnnCe+Z1xngyecp4PnnOeG550nhiefp56nqaepZ64nqmeuZ60nrqeqp69nryexJ7Dnsme
 zJ7hnvae6Z73nuqe8p7+nv2eC5//ngyfAp8NnwmfOZ80n1CfSp9Rn0+ff59Sn4CfVJ+Bn1Wfgp9X
 n4OfX5+En2GfhZ9Zn4afYJ+Hn1yfiJ9mn4mfbJ+Kn2qfi59yn4yfd5+Zn42fmp+Un5uflZ+fn5yf
-zp/uQM+fUUnSn9Of1J+2kw==""")
+zp/uQM+fUUnSn9Of1J+2kw==
+""")
 
 # (call site VA, expected bytes, target stub VA)
 CALL_PATCHES = [
@@ -246,6 +249,14 @@ CALL_PATCHES = [
     (0x4fff5e, "e82d680200", 0x9ba1a0),
 ]
 NOP_AT = (0x442864, "e887590000")
+# wide_copy (FUN_005267e0, ECX dst, EDX src) is used by list/label/button controls
+# across the whole UI, including the NPC menu that shows Akara's respec option.
+# Redirect it to the S2T-aware copy stub in the added section (9ba2c0).
+WIDE_COPY_PATCH = (0x5267e0, "8bc1568bf0", 0x9ba2c0)
+# Bounded wide copy (FUN_00526790, ECX dst, EDX src, stack max units, ret 4)
+# builds the NPC dialog box lines, including Akara's respec confirmation heading.
+BOUNDED_COPY_PATCH = (0x526790, "558bec8b45", 0x9ba150)
+PATCH_MARKER = b"PVG3"
 CANDIDATES = [
     "/opt/diablo2/Game.exe",
     os.path.expanduser("~/.wine-d2/drive_c/Program Files/Diablo II/Game.exe"),
@@ -274,7 +285,7 @@ def find_gameexe(arg):
     return None
 
 
-def already_patched(d):
+def patched_version(d):
     try:
         e = struct.unpack_from("<I", d, 0x3c)[0]
         n = struct.unpack_from("<H", d, e + 6)[0]
@@ -284,29 +295,53 @@ def already_patched(d):
         for i in range(n):
             o = st + i * 40
             if bytes(d[o:o + 8]).rstrip(b"\0") == b".pfix":
-                return True
+                raw = struct.unpack_from("<I", d, o + 20)[0]
+                if raw + 0x3f4 <= len(d):
+                    marker = bytes(d[raw + 0x3f0:raw + 0x3f4])
+                    if marker == b"PVG3":
+                        return 3
+                    if marker == b"PVG2":
+                        return 2
+                return 1
     except Exception:
         pass
-    return False
+    return 0
+
+
+def already_patched(d):
+    return patched_version(d) != 0
 
 
 def patch(path):
-    data = bytearray(open(path, "rb").read())
-    if already_patched(data):
-        print("Game.exe 已经是打过 PvPGN 聊天补丁的版本，跳过。")
-        return 0
-    digest = hashlib.sha256(data).hexdigest()
-    if len(data) != ORIG_SIZE or digest != ORIG_SHA256:
-        print("错误：Game.exe 不是受支持的 Diablo II 1.14d 原版文件。")
-        print("  文件大小: %d (期望 %d)" % (len(data), ORIG_SIZE))
-        print("  SHA-256 : %s" % digest)
-        print("  期望值  : %s" % ORIG_SHA256)
-        print("未修改任何文件。")
-        return 1
     backup = path + ".pvpgn.bak"
-    if not os.path.exists(backup):
-        shutil.copy2(path, backup)
-        print("已备份原文件：%s" % backup)
+    cur = open(path, "rb").read()
+    ver = patched_version(cur)
+    if ver == 3:
+        print("Game.exe 已经是最新版 PvPGN 聊天补丁，跳过。")
+        return 0
+    if ver in (1, 2):
+        if not os.path.isfile(backup):
+            print("错误：Game.exe 已打过旧版聊天补丁，但找不到备份文件 %s，无法升级。" % backup)
+            print("请先恢复原版 Game.exe 再运行本脚本。")
+            return 1
+        data = bytearray(open(backup, "rb").read())
+        if len(data) != ORIG_SIZE or hashlib.sha256(data).hexdigest() != ORIG_SHA256:
+            print("错误：备份文件不是受支持的 Diablo II 1.14d 原版文件，拒绝升级。")
+            return 1
+        print("检测到旧版 PvPGN 聊天补丁，使用原版备份升级到新版（继续修复 NPC 对话框简体字显示 ?）...")
+    else:
+        data = bytearray(cur)
+        digest = hashlib.sha256(data).hexdigest()
+        if len(data) != ORIG_SIZE or digest != ORIG_SHA256:
+            print("错误：Game.exe 不是受支持的 Diablo II 1.14d 原版文件。")
+            print("  文件大小: %d (期望 %d)" % (len(data), ORIG_SIZE))
+            print("  SHA-256 : %s" % digest)
+            print("  期望值  : %s" % ORIG_SHA256)
+            print("未修改任何文件。")
+            return 1
+        if not os.path.exists(backup):
+            shutil.copy2(path, backup)
+            print("已备份原文件：%s" % backup)
     e = struct.unpack_from("<I", data, 0x3c)[0]
     nsec = struct.unpack_from("<H", data, e + 6)[0]
     opt = e + 24
@@ -338,6 +373,13 @@ def patch(path):
         print("错误：本地回显补丁点 0x%x 字节不匹配。" % NOP_AT[0])
         return 1
     data[off:off + 5] = b"\x90" * 5
+    for func_va, expect, target in (WIDE_COPY_PATCH, BOUNDED_COPY_PATCH):
+        off = text_off + (func_va - (base + text_va))
+        if bytes(data[off:off + 5]) != bytes.fromhex(expect):
+            print("错误：文本复制补丁点 0x%x 字节不匹配（可能不是原版文件）。" % func_va)
+            return 1
+        rel = (target - (func_va + 5)) & 0xffffffff
+        data[off:off + 5] = b"\xe9" + struct.pack("<I", rel)
     new_rva = (sizeimg + secalign - 1) & ~(secalign - 1)
     if new_rva != NEW_RVA:
         print("错误：新节地址不符（得到 0x%x）。" % new_rva)

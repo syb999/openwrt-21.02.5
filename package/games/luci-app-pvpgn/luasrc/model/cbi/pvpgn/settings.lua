@@ -199,6 +199,16 @@ o.default = "1"
 o.rmempty = false
 o.description = translate("Enables the Redivivus Pandemonium Event: in Hell difficulty, combine Terror/Hate/Destruction keys in the Horadric Cube to open the three Uber levels and then Uber Tristram (Uber Mephisto, Diablo, Baal) for Torch/Standard rewards.")
 
+o = s:option(Flag, "d2gs_native_event_enabled", translate("Enable enhanced event rooms"))
+o.default = "1"
+o.rmempty = false
+o.description = translate("A game whose name starts with the event prefix below is an enhanced event room: random monster density x2, dead normal monsters respawn immediately on area re-entry, normal hostile monsters get a random strength profile, and all players get +500% magic find for item quality rolls. Works for normal online and ladder games.")
+
+o = s:option(Value, "d2gs_native_event_prefix", translate("Enhanced event room name prefix"))
+o.default = "EVENT"
+o.rmempty = false
+o.description = translate("Case-insensitive game name prefix that marks an enhanced room, e.g. EVENT or EVENT-01. Keep it short (Diablo II game names are at most 15 characters). Clear or disable above to turn the feature off.")
+
 o = s:option(ListValue, "d2gs_native_log_level", translate("Native D2GS log level"))
 o:value("0", translate("Error"))
 o:value("1", translate("Warning"))

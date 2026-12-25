@@ -1948,3 +1948,21 @@ msgstr "启用魔殿事件（Uber Tristram）"
 msgid "Enables the Redivivus Pandemonium Event: in Hell difficulty, combine Terror/Hate/Destruction keys in the Horadric Cube to open the three Uber levels and then Uber Tristram (Uber Mephisto, Diablo, Baal) for Torch/Standard rewards."
 msgstr "启用 Redivivus 魔殿事件：在地狱难度中，用恐怖/憎恨/毁灭三把钥匙在赫拉迪克方块中合成，开启三个 Uber 关卡，最后进入 Uber Tristram 挑战强化的墨菲斯托、暗黑、巴尔，获得火炬/标准奖励。"
 
+msgid "Enable enhanced event rooms"
+msgstr "启用强化活动房"
+
+msgid "A game whose name starts with the event prefix below is an enhanced event room: random monster density x2, dead normal monsters respawn immediately on area re-entry, normal hostile monsters get a random strength profile, and all players get +500% magic find for item quality rolls. Works for normal online and ladder games."
+msgstr "游戏名以“强化活动房名称前缀”开头的房间会自动成为强化活动房：随机怪物密度翻倍、普通怪物死亡后在离开并重新进入区域时立即刷新、普通敌对怪物随机获得一种强化属性、所有玩家获得 +500% 魔法装备寻宝（MF）加成。普通在线房间和天梯房间均可使用。"
+
+msgid "Enhanced event room name prefix"
+msgstr "强化活动房名称前缀"
+
+msgid "Case-insensitive game name prefix that marks an enhanced room, e.g. EVENT or EVENT-01. Keep it short (Diablo II game names are at most 15 characters). Clear or disable above to turn the feature off."
+msgstr "用于识别强化活动房的游戏名前缀（不区分大小写），例如 EVENT 或 EVENT-01。不要太长（暗黑破坏神2 房间名最多 15 个字符）。关闭上方开关可禁用该功能。"
+
+msgid "Convert Simplified Chinese characters in all UI text copied to controls to Traditional Chinese, fixing missing glyphs shown as ? in zhTW clients (for example Akara's respec reward option and Token of Absolution descriptions)."
+msgstr "把所有复制到界面控件上的文本中的简体字转换为繁体字，修复 zhTW 客户端中缺少字形而显示为 ? 的问题（例如阿卡拉任务奖励的“重置属性/技能点数”显示成“重置?性/技能”、赦免徽章说明缺字等）。"
+
+msgid ", and subsequent runs detect an already patched file and skip it. If an older version of the patch is installed, running the new script automatically upgrades from the backup."
+msgstr "，后续运行会检测到已打补丁并跳过。如果客户端已安装旧版补丁，运行新版脚本会自动使用备份升级到新版。"
+

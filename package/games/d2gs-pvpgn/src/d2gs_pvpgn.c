@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -205,6 +206,7 @@ static struct {
     uint16_t listen_port;
     uint32_t max_games;
     int pandemonium_event;
+    const char *event_prefix;
     int log_level;
     const char *conf_out;
 } cfg = {
@@ -217,6 +219,7 @@ static struct {
     .listen_port = 4000,
     .max_games = 16,
     .pandemonium_event = 1,
+    .event_prefix = "EVENT",
     .log_level = 2,
     .conf_out = NULL,
 };
@@ -331,6 +334,12 @@ typedef struct {
     rd_game_id gid;
 } CreateReq;
 
+static int is_event_room(const char *name) {
+    if (!name || !cfg.event_prefix || !*cfg.event_prefix) return 0;
+    size_t n = strlen(cfg.event_prefix);
+    return strncasecmp(name, cfg.event_prefix, n) == 0;
+}
+
 static void RD_CALL create_on_server(void *user) {
     CreateReq *r = user;
     rd_game_params p;
@@ -344,6 +353,7 @@ static void RD_CALL create_on_server(void *user) {
     p.ladder = r->ladder;
     p.max_players = 8;
     p.seed = 0;
+    p.enhanced_room = is_event_room(r->name) ? 1 : 0;
     rd_game_id gid = 0;
     rd_result rc = rd_game_create_ex(g_server, &p, (uint32_t)sizeof(p), &gid);
     if (rc == RD_OK) games_add(gid, r->name);
@@ -353,7 +363,7 @@ static void RD_CALL create_on_server(void *user) {
     r->done = 1;
     pthread_cond_signal(&r->cv);
     pthread_mutex_unlock(&r->mu);
-    blog("rd_game_create(\"%s\") -> %s id=%u", r->name, rd_result_string(rc), (unsigned)gid);
+    blog("rd_game_create(\"%s\") enhanced=%u -> %s id=%u", r->name, p.enhanced_room, rd_result_string(rc), (unsigned)gid);
 }
 
 static void d2cs_handle_creategame(uint32_t seq, const uint8_t *body, size_t blen) {
@@ -1309,6 +1319,7 @@ static void usage(void) {
             "  --listen-port PORT   game server listen port (default 4000)\n"
             "  --max-games N        concurrent games (1..32, default 16)\n"
             "  --pandemonium-event N  1: enable Pandemonium Event / Uber Tristram (default 1), 0: off\n"
+            "  --event-prefix STR  enhanced event room name prefix (default EVENT; empty disables)\n"
             "  --log-level N        0 error .. 3 debug (default 2)\n");
 }
 
@@ -1332,6 +1343,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--listen-port") && i + 1 < argc) cfg.listen_port = (uint16_t)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--max-games") && i + 1 < argc) cfg.max_games = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--pandemonium-event") && i + 1 < argc) cfg.pandemonium_event = atoi(argv[++i]) ? 1 : 0;
+        else if (!strcmp(argv[i], "--event-prefix") && i + 1 < argc) cfg.event_prefix = argv[++i];
         else if (!strcmp(argv[i], "--log-level") && i + 1 < argc) cfg.log_level = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--conf-out") && i + 1 < argc) cfg.conf_out = argv[++i];
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { usage(); return 0; }
@@ -1394,8 +1406,8 @@ int main(int argc, char **argv) {
     pthread_create(&dbs_th, &thattr, (void *(*)(void *))d2dbs_thread, NULL);
     pthread_attr_destroy(&thattr);
 
-    blog("starting Redivivus server: mpq=%s port=%u max_games=%u pandemonium=%d d2cs=%s:%u d2dbs=%s:%u realm=%s",
-         cfg.mpq_dir, cfg.listen_port, cfg.max_games, cfg.pandemonium_event,
+    blog("starting Redivivus server: mpq=%s port=%u max_games=%u pandemonium=%d event_prefix=%s d2cs=%s:%u d2dbs=%s:%u realm=%s",
+         cfg.mpq_dir, cfg.listen_port, cfg.max_games, cfg.pandemonium_event, cfg.event_prefix ? cfg.event_prefix : "",
          cfg.d2cs_host, cfg.d2cs_port, cfg.d2dbs_host, cfg.d2dbs_port, cfg.realm);
     rc = rd_server_run(g_server);
     blog("rd_server_run returned: %s", rd_result_string(rc));

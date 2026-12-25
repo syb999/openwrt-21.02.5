@@ -1,0 +1,335 @@
+diff --git a/Redivivus/Server/EnhancedGame.cpp b/Redivivus/Server/EnhancedGame.cpp
+new file mode 100644
+index 0000000..1f7e019
+--- /dev/null
++++ b/Redivivus/Server/EnhancedGame.cpp
+@@ -0,0 +1,83 @@
++// Redivivus' own code, not recovered from any Blizzard binary.
++#include "Redivivus/Server/EnhancedGame.h"
++
++#include "Source/D2Client/Game/Game/SGAMEDATA.h"
++
++namespace Redivivus::EnhancedGame {
++
++namespace {
++
++constexpr int kMaxTrackedGames = 64;
++
++struct Entry {
++    const ::SGAMEDATA * pGame;
++    bool bEnabled;
++};
++
++Entry g_aEntries[kMaxTrackedGames] = {};
++bool g_bPendingSet = false;
++bool g_bPendingEnabled = false;
++
++}  // namespace
++
++void SetPending(bool bEnabled) {
++    g_bPendingSet = true;
++    g_bPendingEnabled = bEnabled;
++}
++
++void ClearPending() {
++    g_bPendingSet = false;
++    g_bPendingEnabled = false;
++}
++
++void BindPending(::SGAMEDATA * pGame) {
++    if (!pGame || !g_bPendingSet) {
++        return;
++    }
++    g_bPendingSet = false;
++
++    for (int i = 0; i < kMaxTrackedGames; ++i) {
++        if (g_aEntries[i].pGame == pGame) {
++            g_aEntries[i].bEnabled = g_bPendingEnabled;
++            return;
++        }
++    }
++    for (int i = 0; i < kMaxTrackedGames; ++i) {
++        if (!g_aEntries[i].pGame) {
++            g_aEntries[i].pGame = pGame;
++            g_aEntries[i].bEnabled = g_bPendingEnabled;
++            return;
++        }
++    }
++}
++
++void ForgetGame(::SGAMEDATA * pGame) {
++    if (!pGame) {
++        return;
++    }
++    for (int i = 0; i < kMaxTrackedGames; ++i) {
++        if (g_aEntries[i].pGame == pGame) {
++            g_aEntries[i].pGame = nullptr;
++            g_aEntries[i].bEnabled = false;
++            return;
++        }
++    }
++}
++
++bool Enabled(const ::SGAMEDATA * pGame) {
++    if (!pGame) {
++        return false;
++    }
++    for (int i = 0; i < kMaxTrackedGames; ++i) {
++        if (g_aEntries[i].pGame == pGame) {
++            return g_aEntries[i].bEnabled;
++        }
++    }
++    return false;
++}
++
++int32_t MagicFindBonus(const ::SGAMEDATA * pGame) {
++    return Enabled(pGame) ? 500 : 0;
++}
++
++}  // namespace Redivivus::EnhancedGame
+diff --git a/Redivivus/Server/EnhancedGame.h b/Redivivus/Server/EnhancedGame.h
+new file mode 100644
+index 0000000..53df57d
+--- /dev/null
++++ b/Redivivus/Server/EnhancedGame.h
+@@ -0,0 +1,29 @@
++// Redivivus' own code, not recovered from any Blizzard binary.
++// Per-game "enhanced event room" rules set by the host in rd_game_params.enhanced_room.
++//
++// An enhanced room gets:
++//   * 2x random monster spawn density (monster count roughly doubled)
++//   * dead normal monsters are not persisted, so leaving and re-entering the area
++//     respawns them immediately (faster respawn)
++//   * normal hostile monsters get one of several random strength profiles on spawn
++//   * a large bonus to magic find for item quality rolls (default +500%)
++//
++// Server thread only, like the rest of the game/server state.
++
++#pragma once
++
++#include <cstdint>
++
++struct SGAMEDATA;
++
++namespace Redivivus::EnhancedGame {
++
++void SetPending(bool bEnabled);
++void BindPending(::SGAMEDATA * pGame);
++void ClearPending();
++void ForgetGame(::SGAMEDATA * pGame);
++
++bool Enabled(const ::SGAMEDATA * pGame);
++int32_t MagicFindBonus(const ::SGAMEDATA * pGame);
++
++}  // namespace Redivivus::EnhancedGame
+diff --git a/Redivivus/Server/ServerApi.cpp b/Redivivus/Server/ServerApi.cpp
+index d41cd27..24e8af2 100644
+--- a/Redivivus/Server/ServerApi.cpp
++++ b/Redivivus/Server/ServerApi.cpp
+@@ -34,6 +34,7 @@
+ #include "Source/Fog/Fog.h"  // D2MemoryManagerStrc
+ #include "Source/D2Headers/D2MaxPlayers.h"
+ #include "Redivivus/Server/PandemoniumEvent.h"
++#include "Redivivus/Server/EnhancedGame.h"
+ #include "Redivivus/Server/ServerInternal.h"
+ #include "Redivivus/Server/ServerListen6.h"
+ 
+@@ -765,8 +766,10 @@ RD_SERVER_API rd_result RD_CALL rd_game_create_ex(rd_server * pServer, const rd_
+     if (pParams->seed) {
+         GS::SetForcedGameSeed(pParams->seed);
+     }
++    ::Redivivus::EnhancedGame::SetPending(pParams->enhanced_room != 0);
+     const uint32_t bCreated = GS::CreateBattleNetGame(szName, szPassword, szDescription, (eD2ArenaFlags)nFlags,
+         0, 0, pParams->ladder ? 1 : 0, &nServerToken);
++    ::Redivivus::EnhancedGame::ClearPending();
+     if (pParams->seed) {
+         GS::SetForcedGameSeed(0xffffffffu);
+     }
+@@ -780,6 +783,9 @@ RD_SERVER_API rd_result RD_CALL rd_game_create_ex(rd_server * pServer, const rd_
+     *pOutGameId = nServerToken;
+     Log(RD_LOG_INFO, "game %s created: id %u, flags 0x%x, %u players", szName, (unsigned)nServerToken, (unsigned)nFlags,
+         (unsigned)nMaxPlayers);
++    if (pParams->enhanced_room) {
++        Log(RD_LOG_INFO, "game %s: enhanced room active (monster density x2, fast respawn, random stronger monsters, +500%% magic find)", szName);
++    }
+     return RD_OK;
+ }
+ 
+diff --git a/Source/D2Game/Game/Server.cpp b/Source/D2Game/Game/Server.cpp
+index c788e59..6a612b0 100644
+--- a/Source/D2Game/Game/Server.cpp
++++ b/Source/D2Game/Game/Server.cpp
+@@ -41,6 +41,7 @@
+ #include "Source/D2Headers/D2UnitAccess.h"
+ #if D2_TARGET_SERVER
+ #include "Redivivus/Server/PandemoniumEvent.h"
++#include "Redivivus/Server/EnhancedGame.h"
+ #endif
+ 
+ using ::D2Common::Units::GetTypeInline;
+@@ -829,6 +830,7 @@ static inline void ClearGameToken(uint32_t nGameToken) {
+ void __fastcall DestroyGame(uint32_t nGameToken, ::SGAMEDATA * pGame) {
+ #if D2_TARGET_SERVER
+     ::Redivivus::PandemoniumEvent::ForgetGame(pGame);
++    ::Redivivus::EnhancedGame::ForgetGame(pGame);
+ #endif
+     ClearGameToken(nGameToken);
+     Monster::MonsterRegion::FreeMonsterRegion(pGame->pMemoryPool, pGame->pMonsterRegion);
+diff --git a/Source/D2Game/Items/Items/Drop.cpp b/Source/D2Game/Items/Items/Drop.cpp
+index 3444e21..94b6873 100644
+--- a/Source/D2Game/Items/Items/Drop.cpp
++++ b/Source/D2Game/Items/Items/Drop.cpp
+@@ -29,6 +29,7 @@
+ #include "Source/D2Game/Seed.inline.h"
+ #include "Source/D2Headers/D2UnitAccess.h"
+ #include "Source/D2Game/Game/GameType.h"
++#include "Redivivus/Server/EnhancedGame.h"
+ 
+ // The clamps use the Windows SDK min/max macros, as windef.h defines them for VC8.
+ #ifndef min
+@@ -1849,7 +1850,7 @@ static int32_t __stdcall sGetItemQuality(::SGAMEDATA * pGame, ::UNIT * pUnit, ::
+     }
+ 
+     int32_t nLevelDiff = nVictimLevel - pItemTxt->nLevel;
+-    int32_t nMagicFind = sGetTotalMagicFind(pAttacker);
++    int32_t nMagicFind = sGetTotalMagicFind(pAttacker) + ::Redivivus::EnhancedGame::MagicFindBonus(pGame);
+     int32_t nChance;
+     if (!nMagicFind || nMagicFind > -100) {
+       if (nMagicFind) {
+diff --git a/Source/D2Game/Monster/Monster.cpp b/Source/D2Game/Monster/Monster.cpp
+index ca4f420..5c3c183 100644
+--- a/Source/D2Game/Monster/Monster.cpp
++++ b/Source/D2Game/Monster/Monster.cpp
+@@ -27,6 +27,7 @@
+ #include "Source/D2Headers/D2UnitAccess.h"
+ #include "Source/D2Game/Game/GameType.h"
+ #include "Source/D2Headers/D2MaxPlayers.h"
++#include "Redivivus/Server/EnhancedGame.h"
+ 
+ #define DEFAULT_SECURITY_COOKIE 0xBB40E64E
+ 
+@@ -659,6 +660,53 @@ static void __stdcall sInitStats(::SGAMEDATA * pGame, ROOM * pRoom, D2MonsterReg
+     }
+ 
+     SKILLS::SkillAss::EquipSummonItems(pGame, nullptr, pUnit, -1, nMonLevel, nMonLevel, 1);
++
++    if (::Redivivus::EnhancedGame::Enabled(pGame)) {
++      const uint8_t* pFlags = pMonStatsTxt->aFlagBytes;
++      const int nBoss = (pFlags[TxtMonStatsField0x0c_ns::boss >> 3] & Fog::BitBuffer::gdwBitMasks[TxtMonStatsField0x0c_ns::boss & 7]) != 0;
++      const int nPrime = (pFlags[TxtMonStatsField0x0c_ns::primeevil >> 3] & Fog::BitBuffer::gdwBitMasks[TxtMonStatsField0x0c_ns::primeevil & 7]) != 0;
++      const int nNpc = (pFlags[TxtMonStatsField0x0c_ns::npc >> 3] & Fog::BitBuffer::gdwBitMasks[TxtMonStatsField0x0c_ns::npc & 7]) != 0;
++      const int nTown = (pFlags[TxtMonStatsField0x0c_ns::inTown >> 3] & Fog::BitBuffer::gdwBitMasks[TxtMonStatsField0x0c_ns::inTown & 7]) != 0;
++      const int nZoo = (pFlags[TxtMonStatsField0x0c_ns::zoo >> 3] & Fog::BitBuffer::gdwBitMasks[TxtMonStatsField0x0c_ns::zoo & 7]) != 0;
++      if (pMonStatsTxt->Align == 0 && !nBoss && !nPrime && !nNpc && !nTown && !nZoo) {
++        const int nProfile = (int)D2Common::Seed::UnitGetModuloFromSeed(&pUnit->sSeed, 4);
++        int nHpPct = 100, nDmgPct = 0, nAcPct = 100, nResPct = 0;
++        switch (nProfile) {
++          case 0: nHpPct = 160; nDmgPct = 20; nAcPct = 100; nResPct = 0; break;   // Brutal
++          case 1: nHpPct = 110; nDmgPct = 45; nAcPct = 115; nResPct = 0; break;   // Fierce
++          case 2: nHpPct = 140; nDmgPct = 0;  nAcPct = 180; nResPct = 20; break;  // Tough
++          default: nHpPct = 130; nDmgPct = 25; nAcPct = 130; nResPct = 10; break; // Balanced
++        }
++        if (nHpPct != 100) {
++          int nBaseHp = D2Common::Stats::StatsEx::StatsGetCurrentMaxHP(pUnit);
++          if (nBaseHp > 0) {
++            int64_t nNewHp = (int64_t)nBaseHp * nHpPct / 100;
++            if (nNewHp > 0x7fffffff) nNewHp = 0x7fffffff;
++            D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_MAXHP, (int)nNewHp, 0);
++            D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_HITPOINTS, (int)nNewHp, 0);
++          }
++        }
++        if (nDmgPct) {
++          D2Common::Stats::StatsEx::AddUnitStat(pUnit, STATS_DAMAGEPERCENT, nDmgPct, 0);
++        }
++        if (nAcPct != 100) {
++          int nAc = D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_ARMORCLASS, 0);
++          int nNewAc = (int)((int64_t)nAc * nAcPct / 100);
++          if (nNewAc > 0) {
++            D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_ARMORCLASS, nNewAc, 0);
++          }
++        }
++        if (nResPct) {
++          static const eD2UnitStat aResStats[4] = { STATS_FIRERESIST, STATS_LIGHTRESIST, STATS_COLDRESIST, STATS_POISONRESIST };
++          for (int i = 0; i < 4; ++i) {
++            int nCur = D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, aResStats[i], 0);
++            int nNew = nCur + nResPct;
++            if (nNew > 95) nNew = 95;
++            D2Common::Stats::StatsEx::SetUnitStat(pUnit, aResStats[i], nNew, 0);
++          }
++        }
++      }
++    }
+ }
+ 
+ // Completes monster unit initialization after allocation. Sets ISVALIDTARGET|TARGETABLE flags and GUID; clears the timer list; allocates and links AiGeneral, AiParam (MonsterNameStrc), and MonsterAI structs into D2UnitDataMonsterStrc; caches the MonStatsTxt pointer; calls InitializeSpawnCount and sInitStats to populate combat stats; attaches the correct AI function; records the room's level ID; and either initializes the animation frame (live monster) or calls FreeCombatAndChangeAnimMode for Death/Kick modes. Also attaches quest hooks via AttachToUnit.
+diff --git a/Source/D2Game/Monster/MonsterRegion.cpp b/Source/D2Game/Monster/MonsterRegion.cpp
+index 5cfc2cd..cb8da2f 100644
+--- a/Source/D2Game/Monster/MonsterRegion.cpp
++++ b/Source/D2Game/Monster/MonsterRegion.cpp
+@@ -11,6 +11,7 @@
+ #include "Source/D2Game/Skills/SkillItem.h"
+ #include "Source/D2Game/Unit/SUnit.h"
+ #include "Source/Fog/Fog.h"
++#include "Redivivus/Server/EnhancedGame.h"
+ #include "Source/D2Headers/d2_platform.h"
+ #include "Source/D2Common/DataTbls/MonsterTbls.inline.h"
+ #include "Source/D2Common/Units/Units.twin.inline.h"
+@@ -232,7 +233,18 @@ void __fastcall AllocMonsterRegionForGame(::SGAMEDATA * pGame) {
+     uint32_t nInitSeed = seedNext;
+     D2Common::Seed::InitSeedParam666(&monSeed, nInitSeed);
+     pGame->dwMonSeed = nInitSeed;
++    ::Redivivus::EnhancedGame::BindPending(pGame);
+     AllocMonsterRegion(pGame->pMemoryPool, pGame->pMonsterRegion, &monSeed, nInitSeed, pGame->bDifficultyLevel, pGame->fExpansion);
++    if (::Redivivus::EnhancedGame::Enabled(pGame)) {
++      // Enhanced room: double the random monster spawn density for every level.
++      for (int nLevelId = 1; nLevelId < D2Common::ITEMS::Items::sgptDataTable->nTxtLevelsSize; ++nLevelId) {
++        D2MonsterRegionStrc* pRegion = pGame->pMonsterRegion[nLevelId];
++        if (pRegion && pRegion->nMonsterDensity > 0) {
++          int64_t nDensity = (int64_t)pRegion->nMonsterDensity * 200 / 100;
++          pRegion->nMonsterDensity = nDensity > 10000 ? 10000 : (int)nDensity;
++        }
++      }
++    }
+ }
+ 
+ // 1.14d mac: 001e01cf
+diff --git a/Source/D2Game/Unit/SUnitInactive.cpp b/Source/D2Game/Unit/SUnitInactive.cpp
+index e5e5e84..4696cec 100644
+--- a/Source/D2Game/Unit/SUnitInactive.cpp
++++ b/Source/D2Game/Unit/SUnitInactive.cpp
+@@ -131,6 +131,7 @@
+ #include "Source/D2Common/Units/Units.twin.inline.h"
+ #include "Source/D2Headers/D2UnitAccess.h"
+ #include "Source/D2Headers/D2MaxPlayers.h"
++#include "Redivivus/Server/EnhancedGame.h"
+ 
+ using ::D2Common::Units::GetTypeInline;
+ 
+@@ -1315,6 +1316,13 @@ static void __stdcall sProcessDeadOrInactiveMonster(::SGAMEDATA * pGame, ::UNIT
+       D2Common::Unit::DrlgRoomClearUnitRoomLink(pUnit);
+       return;
+     }
++    if (bIsDead && ::Redivivus::EnhancedGame::Enabled(pGame) && pUnit->uTypeData.ptMonsterInfo
++        && (pUnit->uTypeData.ptMonsterInfo->eMonsterType & (MONTYPE_SUPERUNIQUE | MONTYPE_CHAMPION | MONTYPE_UNIQUE | MONTYPE_MINION)) == 0) {
++      // Enhanced room: do not persist dead normal monsters. When the room is rebuilt after
++      // the player leaves and comes back, the preset/random spawner recreates them fresh
++      // instead of restoring their corpses, so respawn is immediate.
++      bShouldSave = FALSE;
++    }
+     if (bShouldSave) {
+       sSaveInactiveUnit(pGame, pUnit);
+     }
+--- a/Redivivus/Server/include/redivivus/server.h
++++ b/Redivivus/Server/include/redivivus/server.h
+@@ -563,6 +563,11 @@
+      * as the engine rolls one for every game. 0xFFFFFFFF is RD_ERR_INVALID_ARGUMENT (the engine
+      * keeps it to mean "random"). rd_game_info reports the seed a game has in seed. */
+     uint32_t seed;
++
++    /* 1: enhanced event room. Doubles random monster spawn density, makes dead normal
++     * monsters respawn on area re-entry, gives normal hostile monsters a random strength
++     * profile, and adds +500% magic find to item quality rolls. 0: ordinary 1.14d game. */
++    uint32_t enhanced_room;
+ } rd_game_params;
+ 
+ /* The size of rd_game_params as the first release of RD_SERVER_API_VERSION 1 had it, through
