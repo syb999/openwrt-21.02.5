@@ -1341,6 +1341,20 @@ static void RD_CALL cb_on_game_close(void *user, const rd_game_closed *g) {
     b_free(&b);
 }
 
+static int32_t RD_CALL cb_on_player_chat(void *user, const rd_player_info *p,
+                                         const char *text, const char *whisper_to) {
+    (void)user; (void)whisper_to;
+    if (!p || !text) return 0;
+    if (strncmp(p->account_name, "hl", 2) == 0 && strcmp(text, "!where") == 0) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "POS %d %d %d %u", p->x, p->y, (int)p->act, (unsigned)p->area);
+        rd_player_message(g_server, p->char_name, NULL, buf);
+        blog("chat !where %s -> %s", p->char_name, buf);
+        return 1;
+    }
+    return 0;
+}
+
 static int32_t RD_CALL cb_on_tick(void *user) {
     (void)user;
     if (!g_crash_installed) {
@@ -1549,6 +1563,7 @@ int main(int argc, char **argv) {
     cb.on_ladder_update = cb_on_ladder_update;
     cb.on_game_close = cb_on_game_close;
     cb.on_tick = cb_on_tick;
+    cb.on_player_chat = cb_on_player_chat;
     cb.on_join_refused = cb_on_join_refused;
     cb.release_stale_seat = cb_release_stale_seat;
 

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pvpgn
 PKG_VERSION:=1.99.8.0.1
-PKG_RELEASE:=45
+PKG_RELEASE:=47
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -81,6 +81,8 @@ define Package/pvpgn/install
 	$(INSTALL_DATA) ./files/d2items.py $(1)/usr/libexec/pvpgn/d2items.py
 	$(INSTALL_BIN) ./files/d2-chat-patch.py $(1)/usr/libexec/pvpgn/d2-chat-patch.py
 	$(INSTALL_DATA) ./files/d2-gateway.py $(1)/usr/libexec/pvpgn/d2-gateway.py
+	$(INSTALL_BIN) ./files/d2-headless-test.py $(1)/usr/libexec/pvpgn/d2-headless-test.py
+	$(INSTALL_BIN) ./files/d2-headless-test.py $(1)/usr/bin/d2-headless-test
 endef
 
 define Package/pvpgn/postinst
