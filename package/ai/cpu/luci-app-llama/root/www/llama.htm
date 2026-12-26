@@ -635,7 +635,7 @@
     </div>
   </main>
 
-  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.219</span></div>
+  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.220</span></div>
 
   <div class="envpanel" id="envpanel">
     <h4>底层运行时</h4>
@@ -1456,7 +1456,41 @@
     var box = document.getElementById('input') || document.querySelector('textarea, input[type=text]');
     var sc = a.getAttribute('data-s') || '4';
     var txt;
-    if (a.getAttribute('data-omr')) txt = '{"op":"omr","path":"' + p + '"}';
+    if (a.getAttribute('data-vop')) {
+      var vop = a.getAttribute('data-vop');
+      var vr = {op:vop, path:p};
+      if (vop === "compress") { vr.crf = 30; }
+      else if (vop === "trim") { vr.start = 0; vr.duration = 10; }
+      else if (vop === "portrait") { vr.mode = "crop"; vr.async = 1; }
+      else if (vop === "thumb") { vr.at = 1; }
+      else if (vop === "audio") { vr.format = "mp3"; }
+      else if (vop === "desub") { vr.mode = "npu"; }
+      else if (vop === "desub_shot") { }
+      else if (vop === "sr") { vr.async = 1; var _sm = a.getAttribute('data-sr'); if (_sm) vr.mode = _sm; }
+      else if (vop === "gif") { vr.start = 0; }
+      else if (vop === "split") { vr.seconds = 60; }
+      else if (vop === "sheet") { vr.cols = 4; vr.rows = 3; }
+      else if (vop === "convert") { vr.to = "mkv"; }
+      else if (vop === "detect") { }
+      else if (vop === "effects") {
+        var fx = a.getAttribute('data-fx') || 'fade_in';
+        if (fx === "gray") vr.grayscale = 1;
+        else if (fx === "fade_out") vr.fade_out = 1;
+        else if (fx === "speed2") vr.speed = 2;
+        else if (fx === "speed05") vr.speed = 0.5;
+        else if (fx === "rotate90") vr.rotate = 90;
+        else if (fx === "hflip") vr.hflip = 1;
+        else if (fx === "vignette") vr.vignette = 1;
+        else if (fx === "bright") vr.brightness = 0.08;
+        else if (fx === "dark") vr.brightness = -0.08;
+        else if (fx === "contrast") vr.contrast = 1.3;
+        else if (fx === "sat") vr.saturation = 1.4;
+        else vr.fade_in = 1;
+      }
+      runVideoCard(vr);
+      return;
+    }
+    else if (a.getAttribute('data-omr')) txt = '{"op":"omr","path":"' + p + '"}';
     else if (a.getAttribute('data-jp')) txt = '{"op":"jianpu","path":"' + p + '"}';
     else if (a.getAttribute('data-ocr')) txt = '{"op":"ocr","path":"' + p + '"}';
     else if (a.getAttribute('data-w')) txt = '{"op":"whiten","path":"' + p + '","strength":50}';
@@ -2051,27 +2085,59 @@
   }
 
   function videoFixCardHtml(j){
-    var fbase = String(j.path || "").split("/").pop();
-    var pp = esc(j.path || "");
+    var path = String(j.path || "");
+    var fbase = path.split("/").pop();
+    var pp = esc(path);
     return '<div class="fixcard">'
-      + '<div class="fixt">视频已上传</div>'
-      + '<video controls preload="none" src="/cgi-bin/agent?file=' + encodeURIComponent(fbase)
-      + '" style="width:100%;max-width:480px;margin:6px 0;border-radius:6px"></video>'
-      + '<div class="fixd">继续处理：竖屏、压缩、GIF、截取、抽帧。</div>'
+      + '<div class="fixt">视频已上传，可以继续处理</div>'
+      + '<div class="fixd">先看信息，或直接做常用操作：压缩、截取、转竖屏、抽帧、提取音频；也可以 AI 去字幕、按镜头去字幕、修复清晰度。所有处理结果都会出现在下面。</div>'
+      + '<video controls preload="metadata" playsinline src="/cgi-bin/agent?file=' + encodeURIComponent(fbase) + '#t=0.5" style="width:100%;max-width:360px;border-radius:10px;background:#000;display:block;margin:6px 0"></video>'
       + '<div class="fixb">'
-      + '<a href="javascript:void 0" class="fixlink" data-p="' + pp + '" data-vportrait="1">📱 转竖屏</a>'
-      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vcompress="1">🗜 压缩</a>'
-      + '<a href="javascript:void 0" class="fixlink alt2" data-p="' + pp + '" data-vgif="1">🎞 GIF 5秒</a>'
-      + '<a href="javascript:void 0" class="fixlink alt" data-p="' + pp + '" data-vtrim="1">✂ 截取10秒</a>'
-      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vthumb="1">🖼 抽帧</a>'
-      + '<a href="javascript:void 0" class="fixlink alt2" data-p="' + pp + '" data-veffects="1">🎨 黑白特效</a>'
-      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vaudio="1">🎵 提取音轨</a>'
-      + '<a href="javascript:void 0" class="fixlink alt" data-p="' + pp + '" data-vconvert="1">📦 转 MKV</a>'
-      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vdetect="1">🔍 检测黑场/转场</a>'
-      + '<a href="javascript:void 0" class="fixlink alt" data-p="' + pp + '" data-vsheet="1">🖼 缩略图集</a>'
-      + '<a href="javascript:void 0" class="fixlink alt2" data-p="' + pp + '" data-vsr="1">✨ 画面优化</a>'
-      + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + pp + '" data-vdesub="1">🧹 去字幕</a>'
+      + '<a href="javascript:void 0" class="fixlink" data-vop="info" data-p="' + pp + '">ℹ 视频信息</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="compress" data-p="' + pp + '">🗜 压缩</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-vop="trim" data-p="' + pp + '">✂ 截取片段</a>'
+      + '<a href="javascript:void 0" class="fixlink alt2" data-vop="portrait" data-p="' + pp + '">📱 转竖屏</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="thumb" data-p="' + pp + '">🖼 抽一帧</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-vop="audio" data-p="' + pp + '">🎵 提取音频</a>'
+      + '<a href="javascript:void 0" class="fixlink" data-vop="desub" data-p="' + pp + '">🧹 AI 去字幕</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="desub_shot" data-p="' + pp + '">🎬 按镜头去字幕</a>'
+      + '<a href="javascript:void 0" class="fixlink alt2" data-vop="sr" data-p="' + pp + '">✨ 修复清晰度</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="sr" data-sr="hq" data-p="' + pp + '">🔍 高清修复（慢）</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="gif" data-p="' + pp + '" title="默认 320px/8fps/64色、不抖动；太大时自动再降档">🎞 转 GIF</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="split" data-p="' + pp + '">📑 切片</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="sheet" data-p="' + pp + '">🧩 缩略图阵列</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="convert" data-p="' + pp + '">📦 转封装 MKV</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="detect" data-p="' + pp + '">🔎 黑屏/场景检测</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-vop="effects" data-fx="fade_in" data-p="' + pp + '">🎬 淡入</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="fade_out" data-p="' + pp + '">🎬 淡出</a>'
+      + '<a href="javascript:void 0" class="fixlink" data-vop="effects" data-fx="gray" data-p="' + pp + '">🌓 黑白</a>'
+      + '<a href="javascript:void 0" class="fixlink alt2" data-vop="effects" data-fx="rotate90" data-p="' + pp + '">🔄 旋转90°</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="hflip" data-p="' + pp + '">↔️ 镜像</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-vop="effects" data-fx="speed2" data-p="' + pp + '">⏩ 2倍速</a>'
+      + '<a href="javascript:void 0" class="fixlink alt" data-vop="effects" data-fx="speed05" data-p="' + pp + '">🐢 0.5倍速</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="vignette" data-p="' + pp + '">🌑 暗角</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="bright" data-p="' + pp + '">💡 提亮</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="dark" data-p="' + pp + '">🌙 压暗</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="contrast" data-p="' + pp + '">🔆 高对比</a>'
+      + '<a href="javascript:void 0" class="fixlink ghost" data-vop="effects" data-fx="sat" data-p="' + pp + '">🌈 高饱和</a>'
       + '</div></div>';
+  }
+
+  function runVideoCard(reqObj){
+    var id = "vop_" + Date.now();
+    addMsg("bot", '<div class="awarn" id="' + id + '">正在执行视频操作…</div>');
+    scrollDown(true);
+    var node = document.getElementById(id);
+    var done = function(html){
+      if (node && node.parentNode) node.innerHTML = html; else addMsg("bot", html);
+      scrollDown(true);
+    };
+    plugRun("video", reqObj).then(function(j){
+      if (!j || j.error) { done('<div class="awarn" style="border-color:#a13b3b">视频操作失败：' + esc((j&&j.error)||"未知错误") + '</div>'); return; }
+      done(pluginResultHtml(JSON.stringify(j), "video"));
+    }).catch(function(e){
+      done('<div class="awarn" style="border-color:#a13b3b">视频操作失败：' + esc(e && e.message || String(e)) + '</div>');
+    });
   }
 
   function audioFixCardHtml(j){
@@ -3111,9 +3177,9 @@
         {n: "detect", d: "黑屏片段 + 场景切换检测。", c: "{\"op\": \"detect\", \"path\": \"/opt/mp4/01.mp4\"}"},
         {n: "trim", d: "截取片段：start 起始秒，duration 时长秒。", c: "{\"op\": \"trim\", \"path\": \"/opt/mp4/01.mp4\", \"start\": 300, \"duration\": 20}"},
         {n: "thumb", d: "抽一帧存 png，at 指定第几秒。", c: "{\"op\": \"thumb\", \"path\": \"/opt/mp4/01.mp4\", \"at\": 10}"},
-        {n: "gif", d: "转 GIF：start/duration 选片段，width/fps 控制大小。", c: "{\"op\": \"gif\", \"path\": \"/opt/mp4/01.mp4\", \"start\": 5, \"duration\": 3}"},
+        {n: "gif", d: "转 GIF：start/duration 选片段；width 默认 320、fps 默认 8、colors 默认 64、dither 默认 none（可用 bayer/floyd_steinberg）。默认参数下 GIF 比源视频明显小；没指定 width/fps/colors 且输出仍大于源片时会自动再降档最多 3 次。", c: "{\"op\": \"gif\", \"path\": \"/opt/mp4/01.mp4\", \"start\": 5, \"duration\": 3, \"width\": 320, \"fps\": 8, \"colors\": 64}"},
         {n: "desub", d: "【AI 去字幕】默认 mode=npu：NPU 上跑 MI-GAN 重建被字盖住的画面（约 1 秒/帧，长片自动后台跑+进度条）。mode=fill 用上方背景色覆盖（适合纯色条字幕，零痕迹秒出）；mode=crop 直接裁掉字幕带。band_y/band_h 可手指定字幕带（像素）。", c: "{\"op\": \"desub\", \"path\": \"/opt/mp4/03.mp4\", \"mode\": \"npu\"}"},
-        {n: "sr", d: "【画面优化 · 2 倍超分】NPU 上跑 Real-ESRGAN animevideov3，把整幅画面变清晰（老片/糊片用）。按源片宽高比自动选模型：4:3 走 288×216 切块、16:9 走 320×180 切块；切块全是原图裁剪不缩放，每块 4 倍后合成 2 倍输出，原音轨流复制。实测约 5 秒/帧（4 块），10 秒短片约 40 分钟；只对 SD 源（720p 以下）有意义，高清片会被拒绝。", c: "{\"op\": \"sr\", \"path\": \"/opt/mp4/06.mp4\"}"},
+        {n: "sr", d: "【画面优化 · 2 倍超分】NPU 上跑 Real-ESRGAN animevideov3，把整幅画面变清晰（老片/糊片用）。按源片宽高比自动选模型。默认快速模式整帧一次推理（约 0.6 秒/帧，10 秒 896x672 视频约 2~3 分钟）；mode 传 \"hq\" 走切块保细节（约 3 秒/帧，10 秒约 13 分钟）。只对 SD 源（720p 以下）有意义，高清片会被拒绝。", c: "{\"op\": \"sr\", \"path\": \"/opt/mp4/06.mp4\"}"},
         {n: "job", d: "查后台任务进度（portrait 加 async:1 后会返回 id）。", c: "{\"op\": \"job\", \"id\": \"portrait_1795169692\"}"}
       ],
       sample: '{"op":"portrait","path":"/opt/mp4/01.mp4","mode":"crop","async":1}',
@@ -4021,7 +4087,7 @@
           '<div id="vmeet" class="vmeet"></div>' +
         "</div>" +
         '<div class="qask-foot">' +
-          '<span class="ver">htm 3.1.219</span>' +
+          '<span class="ver">htm 3.1.220</span>' +
           '<button class="cancel">取消</button>' +
           '<button class="ok">保存</button>' +
         "</div>" +

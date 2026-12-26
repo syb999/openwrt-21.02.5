@@ -1193,9 +1193,32 @@ static int asr_legacy_exists(void) {
 }
 
 static void asr_model_dir_of(const char *name, char *out, size_t cap) {
-    if (asr_install_exists(name)) snprintf(out, cap, ASR_MODELS "/%s", name);
-    else if (!strcmp(name, "sense-voice")) snprintf(out, cap, "%s", ASR_MODEL_DIR);
-    else snprintf(out, cap, ASR_MODELS "/%s", name);
+    char d[400], p[500];
+    asr_install_dir(name, d, sizeof(d));
+    if (asr_install_exists(name)) {
+        snprintf(out, cap, "%s", d);
+        return;
+    }
+    if (!strcmp(name, "sense-voice")) {
+        /* Downloading sense-voice normally uses ASR_MODELS/sense-voice.
+         * Only use the old built-in /opt/asr/model path when there is no
+         * install/partial state in the new path; otherwise status would
+         * read the wrong directory and always show 0 MB / not running. */
+        int has_new_state = 0;
+        static const char *const probes[] = {
+            "/.state", "/install.pid", "/model.int8.onnx.part", "/install.log"
+        };
+        for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+            snprintf(p, sizeof(p), "%s%s", d, probes[i]);
+            if (access(p, F_OK) == 0) { has_new_state = 1; break; }
+        }
+        if (has_new_state || !asr_legacy_exists())
+            snprintf(out, cap, "%s", d);
+        else
+            snprintf(out, cap, "%s", ASR_MODEL_DIR);
+        return;
+    }
+    snprintf(out, cap, "%s", d);
 }
 
 static int asr_installed(const char *name) {
@@ -1252,12 +1275,27 @@ static char *op_asr_model_install(const char *json_in) {
     if (m->builtin) return jerr("sense-voice 是内置模型，不用下载");
     if (asr_installed(name))
         return strdup("{\"ok\":1,\"installed\":1,\"answer\":\"这个模型已经装好了\"}");
-    char d[400], prog[500];
+    char d[400], prog[500], pidf[500];
     asr_install_dir(name, d, sizeof(d));
     snprintf(prog, sizeof(prog), "%s/.state", d);
+    snprintf(pidf, sizeof(pidf), "%s/install.pid", d);
     mkdir("/opt/asr", 0777);
     mkdir(ASR_MODELS, 0777);
     mkdir(d, 0777);
+    /* A repeated click while a download is already running used to spawn
+     * another shell/wget; both wrote the same .part and the new job's
+     * rm -f unlinked the other's file, so progress stayed at 0 forever. */
+    {
+        FILE *pf = fopen(pidf, "r");
+        long oldpid = 0;
+        if (pf) {
+            if (fscanf(pf, "%ld", &oldpid) != 1) oldpid = 0;
+            fclose(pf);
+        }
+        if (oldpid > 0 && kill((pid_t)oldpid, 0) == 0)
+            return strdup("{\"ok\":1,\"started\":1,\"running\":1,"
+                          "\"answer\":\"这个模型已经在下载中，请看「识别模型进度」\"}");
+    }
     char qd[900], qstate[900], qms[900];
     sh_quote(d, qd, sizeof(qd));
     sh_quote(prog, qstate, sizeof(qstate));

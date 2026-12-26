@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/types.h>
+#include <dirent.h>
 #include "plugin.h"
 
 /* 高质量缩放（hq）——定义在后面，这里先声明，避免隐式声明变成外部符号 */
@@ -257,32 +258,42 @@ static const char *ff_hw_path(void) {
     return NULL;
 }
 
-/* RK3566/3568 的 MPP 编码器（vepu541）与 ffmpeg-rkrga 里的
- * rk3576 hal 不匹配；只看到 -encoders 里有 h264_rkmpp 就上硬件，
- * 会得到 "hal_h264e_vepu541_init ... could not found coding type 7"。
- * 只有 RK3576/RK3588 才允许走 MPP，其余一律软编。 */
-static int soc_supports_mpp(void) {
-    char buf[512] = {0};
-    FILE *f = fopen("/proc/device-tree/compatible", "rb");
-    if (!f) f = fopen("/proc/device-tree/model", "rb");
-    if (!f) return 0;
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = 0;
-    return strstr(buf, "rk3576") || strstr(buf, "rk3588") || strstr(buf, "rk3588s");
-}
-
-/* 硬件编码是否可用：SoC 支持 + 有 ffmpeg-rkrga + 带 h264_rkmpp 编码器 */
+/* 硬件编码是否可用：有 ffmpeg-rkrga 且它带 h264_rkmpp 编码器 */
 static int hw_ok(void) {
+    /* 不能只看 -encoders：RK3576 之前 rk_vcodec.ko 没编进 RKVDEC2/RKVENC2，
+     * h264_rkmpp 能列出但初始化失败。这里真的编两帧 320x180 零帧试探：
+     * 成功才用硬件，失败自动回退 stock ffmpeg + libx264，避免输出 0 字节。
+     */
     static int cached = -1;
     if (cached >= 0) return cached;
     cached = 0;
-    if (!soc_supports_mpp()) return 0;
     const char *hw = ff_hw_path();
     if (!hw) return 0;
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "%s -hide_banner -encoders 2>/dev/null | grep -q h264_rkmpp", hw);
-    cached = (system(cmd) == 0);
+
+    char probe[256];
+    snprintf(probe, sizeof(probe),
+             "%s -hide_banner -encoders 2>/dev/null | grep -q h264_rkmpp", hw);
+    if (system(probe) != 0) return 0;
+
+    const char *raw = "/tmp/.rk_hwprobe.raw";
+    const char *out = "/tmp/.rk_hwprobe.mp4";
+    FILE *f = fopen(raw, "wb");
+    if (!f) return 0;
+    unsigned char zero[1024] = {0};
+    for (int i = 0; i < 345600 / (int)sizeof(zero); i++)
+        fwrite(zero, 1, sizeof(zero), f);
+    fclose(f);
+
+    char cmd[640];
+    snprintf(cmd, sizeof(cmd),
+             "%s -hide_banner -loglevel error -f rawvideo -pix_fmt yuv420p "
+             "-s 320x180 -r 25 -i %s -frames:v 2 -c:v h264_rkmpp -y %s "
+             ">/dev/null 2>&1", hw, raw, out);
+    int rc = system(cmd);
+    struct stat st;
+    if (rc == 0 && stat(out, &st) == 0 && st.st_size > 0) cached = 1;
+    unlink(raw);
+    unlink(out);
     return cached;
 }
 
@@ -297,6 +308,7 @@ static int ff_has_filter(const char *bin, const char *name) {
 }
 
 static int g_force_sw;
+static int g_no_hwdec;   /* 1 = 只用软件解码（硬件解码 + filter_complex 会出绿纹） */
 static const char *g_cur_json;
 static double g_job_fps = 25.0;   /* 给进度换算用（desub-rk3566 按帧报进度） */
 static char g_src_path[512];      /* 当前处理的源文件，用来在结果里带 "src"
@@ -305,14 +317,57 @@ static const char *g_cur_kind = "video";      /* 任务种类 id */
 static const char *g_cur_label = "视频处理";    /* 给人看的名字 */   /* 当前 op 的入参 JSON，异步分支要用 */          /* 1 = 这个 op 只能用软件 ffmpeg */
 
 static const char *ff_path(void) {
-    static const char *cands[] = {"/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", NULL};
+    static const char *cands[] = {"/usr/bin/ffmpeg", "/usr/bin/ffmpeg-rkrga", "/usr/local/bin/ffmpeg", NULL};
     for (int i = 0; cands[i]; i++) if (access(cands[i], X_OK) == 0) return cands[i];
     return "ffmpeg";
 }
 static const char *fp_path(void) {
-    static const char *cands[] = {"/usr/bin/ffprobe", "/usr/local/bin/ffprobe", NULL};
+    static const char *cands[] = {"/usr/bin/ffprobe", "/usr/bin/ffprobe-rkrga", "/usr/local/bin/ffprobe", NULL};
     for (int i = 0; cands[i]; i++) if (access(cands[i], X_OK) == 0) return cands[i];
     return NULL;
+}
+
+/* 输入编码 → 对应 rkmpp 解码器；只列本板 MPP 真正有的。 */
+static const char *rkmpp_decoder(const char *codec) {
+    if (!codec) return NULL;
+    if (!strcmp(codec, "h264")) return "h264_rkmpp";
+    if (!strcmp(codec, "hevc")) return "hevc_rkmpp";
+    if (!strcmp(codec, "vp8")) return "vp8_rkmpp";
+    if (!strcmp(codec, "vp9")) return "vp9_rkmpp";
+    if (!strcmp(codec, "av1")) return "av1_rkmpp";
+    if (!strcmp(codec, "mpeg1video")) return "mpeg1_rkmpp";
+    if (!strcmp(codec, "mpeg2video")) return "mpeg2_rkmpp";
+    if (!strcmp(codec, "mpeg4")) return "mpeg4_rkmpp";
+    if (!strcmp(codec, "h263")) return "h263_rkmpp";
+    if (!strcmp(codec, "mjpeg")) return "mjpeg_rkmpp";
+    return NULL;
+}
+
+static int probe_codec_name(const char *path, char *out, size_t cap) {
+    const char *fp = fp_path();
+    if (!fp) return -1;
+    char cmd[1400], line[256];
+    snprintf(cmd, sizeof(cmd),
+        "%s -v error -select_streams v:0 -show_entries stream=codec_name "
+        "-of default=nw=1:nk=1 \"%s\" 2>/dev/null", fp, path);
+    FILE *p = popen(cmd, "r");
+    if (!p) return -1;
+    if (!fgets(line, sizeof(line), p)) { pclose(p); return -1; }
+    pclose(p);
+    char *q = strchr(line, '\n'); if (q) *q = 0;
+    snprintf(out, cap, "%s", line);
+    return out[0] ? 0 : -1;
+}
+
+/* 在 -i 之前加显式 rkmpp 解码器。硬件解码输出普通 yuv 帧，后面的
+ * scale/palette/overlay 软件滤镜仍然可用；不支持/探测失败就不加。 */
+static void add_dec(argv_t *a, const char *path) {
+    if (!hw_ok() || g_force_sw || g_no_hwdec) return;
+    char codec[32] = {0};
+    if (probe_codec_name(path, codec, sizeof(codec)) != 0) return;
+    const char *d = rkmpp_decoder(codec);
+    if (!d) return;
+    av_add(a, "-c:v"); av_add(a, d);
 }
 
 /* ---------------- 硬件能力探测 ---------------- */
@@ -533,9 +588,27 @@ static void add_enc(argv_t *a, int hw, const char *bitrate) {
     }
 }
 
+/* 压缩/转封装可选 HEVC 硬件编码；默认仍是 H.264（兼容性最好）。 */
+static void add_enc_codec(argv_t *a, int hw, const char *bitrate, int hevc) {
+    if (hw) {
+        av_add(a, "-c:v"); av_add(a, hevc ? "hevc_rkmpp" : "h264_rkmpp");
+        av_add(a, "-b:v"); av_add(a, bitrate ? bitrate : "3M");
+    } else {
+        av_add(a, "-c:v"); av_add(a, "libx264");
+        av_add(a, "-preset"); av_add(a, "ultrafast");
+        av_add(a, "-crf"); av_add(a, "23");
+        av_add(a, "-pix_fmt"); av_add(a, "yuv420p");
+    }
+}
+
 static char *encode_with(const char *in, const char *out, const char *vf_complex,
                          const char *vf_simple, const char *extra_in,
                          const char *extra_out, int copy_audio) {
+    /* 实测 RK3576 h264_rkmpp 硬件解码 + 任何软件滤镜（eq/fade/transpose/
+     * overlay 等）都会出满屏绿色横条纹；软件解码 + 硬件编码正常。这里
+     * 只要带滤镜就自动禁用硬件解码，避免各 op 漏设。 */
+    if ((vf_complex && vf_complex[0]) || (vf_simple && vf_simple[0]))
+        g_no_hwdec = 1;
     int hw = hw_ok() && !g_force_sw;
     argv_t a;
     av_init(&a, 60);
@@ -544,6 +617,7 @@ static char *encode_with(const char *in, const char *out, const char *vf_complex
     av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     if (extra_in && extra_in[0]) av_add(&a, extra_in);
+    add_dec(&a, in);
     av_add(&a, "-i"); av_add(&a, in);
     if (vf_complex && vf_complex[0]) {
         av_add(&a, "-filter_complex"); av_add(&a, vf_complex);
@@ -594,6 +668,11 @@ static char *op_portrait(const char *json) {
 
     /* ffmpeg-rkrga 没有 gblur → 模糊背景只能用软件 ffmpeg */
     g_force_sw = 0;
+    /* 实测 RK3576 上 -c:v h264_rkmpp 硬件解码 + filter_complex(overlay/gblur)
+     * 会出满屏绿色横线条纹（纯 -vf crop 正常）；软件解码 + 硬件编码正常且
+     * 解码开销很小。竖屏统一不用硬件解码，并在滤镜末尾强制 yuv420p，
+     * 避免 overlay 输出 yuvj420p 被硬件编码器当异常格式。 */
+    g_no_hwdec = 1;
     if (!strcmp(mode, "blur")) {
         if (!hw_ok() || !ff_has_filter(ff_hw_path(), "gblur")) g_force_sw = 1;
     }
@@ -601,12 +680,13 @@ static char *op_portrait(const char *json) {
     if (!strcmp(mode, "crop")) {
         /* 铺满：放大到覆盖画布再裁中间 —— 内容损失最大，但没有黑边 */
         snprintf(vf, sizeof(vf),
-            "scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d", w, h, w, h);
+            "scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,format=yuv420p",
+            w, h, w, h);
     } else if (!strcmp(mode, "pad")) {
         /* 完整保留画面 + 黑边 */
         snprintf(vf, sizeof(vf),
             "scale=%d:%d:force_original_aspect_ratio=decrease,"
-            "pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black", w, h, w, h);
+            "pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p", w, h, w, h);
     } else {
         /* 默认：背景放大模糊，前景等比放中间（短视频最常用） */
         /* 在小画布上做模糊再放大：gblur 的开销跟像素数成正比，
@@ -619,7 +699,7 @@ static char *op_portrait(const char *json) {
             "[0:v]scale=%d:%d:force_original_aspect_ratio=increase,"
             "crop=%d:%d,gblur=sigma=6,scale=%d:%d:flags=bilinear[bg];"
             "[0:v]scale=%d:-2:flags=fast_bilinear[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2",
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p",
             bw, bh, bw, bh, w, h, w);
     }
 
@@ -643,6 +723,7 @@ static char *op_portrait(const char *json) {
         av_add(&a, "-nostats");
         av_add(&a, "-progress"); av_add(&a, prog);
         av_add(&a, "-y");
+        add_dec(&a, path);
         av_add(&a, "-i"); av_add(&a, path);
         if (!strcmp(mode, "blur")) {
             av_add(&a, "-filter_complex"); av_add(&a, vf);
@@ -787,7 +868,16 @@ static char *op_effects(const char *json) {
         ADDVF("eq=brightness=%.2f:contrast=%.2f:saturation=%.2f", bright, contrast, sat);
     if (vignette) ADDVF("vignette=PI/4");
     if (fade_in > 0) ADDVF("fade=t=in:st=0:d=%d", fade_in);
-    if (fade_out > 0 && dur > 0) ADDVF("fade=t=out:st=%.2f:d=%d", dur - fade_out, fade_out);
+    if (fade_out > 0) {
+        double d2 = dur;
+        if (d2 <= 0 && p[0]) {
+            char rp[900];
+            resolve_path(p, rp, sizeof(rp));
+            d2 = duration_of(rp);
+        }
+        if (d2 > fade_out) ADDVF("fade=t=out:st=%.2f:d=%d", d2 - fade_out, fade_out);
+        else ADDVF("fade=t=out:st=0:d=%d", fade_out);
+    }
     if (text_wm[0]) {
         /* drawtext 的负坐标不是"从右边算"——直接 x=-20:y=-20 会跑到左上角
          * 还被切掉。必须写成表达式：x=w-tw-20 才是右对齐。 */
@@ -812,12 +902,14 @@ static char *op_effects(const char *json) {
                   ff_font, text_wm, fsz, xy);
         }
     }
+    if (!gray) ADDVF("format=yuv420p");
 #undef ADDVF
 
     /* 特效链用的这些滤镜，硬件构建里通常没有；逐个试探，缺一个就走软件。
      * 灰度（format=gray）出来的帧 rkmpp 编码器不收（实测输出 0 字节），
      * 所以只要带灰度就必须走软编。 */
     g_force_sw = 1;
+    g_no_hwdec = 1;
     if (gray) g_force_sw = 1;
     if (hw_ok()) {
         const char *hb = ff_hw_path();
@@ -878,18 +970,17 @@ static char *op_trim(const char *json) {
     snprintf(ss, sizeof(ss), "%.2f", start);
     snprintf(tt, sizeof(tt), "%.2f", dur);
 
+    int hw = hw_ok();
     argv_t a;
     av_init(&a, 40);
-    av_add(&a, ff_path());
+    av_add(&a, hw ? ff_hw_path() : ff_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     av_add(&a, "-ss"); av_add(&a, ss);
+    add_dec(&a, path);
     av_add(&a, "-i"); av_add(&a, path);
     av_add(&a, "-t"); av_add(&a, tt);
-    av_add(&a, "-c:v"); av_add(&a, "libx264");
-    av_add(&a, "-preset"); av_add(&a, "ultrafast");
-    av_add(&a, "-crf"); av_add(&a, "23");
-    av_add(&a, "-pix_fmt"); av_add(&a, "yuv420p");
+    add_enc(&a, hw, "3M");
     av_add(&a, "-c:a"); av_add(&a, "aac");
     av_add(&a, "-movflags"); av_add(&a, "+faststart");
     av_add(&a, out);
@@ -931,13 +1022,14 @@ static char *op_thumb(const char *json) {
 
     argv_t a;
     av_init(&a, 30);
-    av_add(&a, ff_path());
+    av_add(&a, ff_hw_path() ? ff_hw_path() : ff_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     av_add(&a, "-ss"); av_add(&a, ss);
+    add_dec(&a, path);
     av_add(&a, "-i"); av_add(&a, path);
     av_add(&a, "-frames:v"); av_add(&a, "1");
-    if (scale[0]) { av_add(&a, "-vf"); av_add(&a, scale); }
+    if (scale[0]) { g_no_hwdec = 1; av_add(&a, "-vf"); av_add(&a, scale); }
     av_add(&a, out);
     char err[700];
     int rc = run_argv(&a, err, sizeof(err));
@@ -957,52 +1049,121 @@ static char *op_thumb(const char *json) {
 }
 
 static char *op_gif(const char *json) {
-    char p[768] = {0};
+    char p[768] = {0}, dither[32] = {0};
     jget(json, "path", p, sizeof(p));
     double start = jget_num(json, "start", 0);
-    double dur = jget_num(json, "duration", 3);
-    int w = (int)jget_int(json, "width", 480);
-    int fps = (int)jget_int(json, "fps", 10);
+    long w_in = jget_int(json, "width", -999999);
+    long f_in = jget_int(json, "fps", -999999);
+    long c_in = jget_int(json, "colors", -999999);
+    int explicit_w = (w_in != -999999);
+    int explicit_fps = (f_in != -999999);
+    int explicit_colors = (c_in != -999999);
+    int w = explicit_w ? (int)w_in : 320;
+    int fps = explicit_fps ? (int)f_in : 8;
+    int colors = explicit_colors ? (int)c_in : 64;
+    jget(json, "dither", dither, sizeof(dither));
     if (!p[0]) return errf("缺少 path%s%s", "", "");
     char path[900];
     resolve_path(p, path, sizeof(path));
     if (!exists(path)) return errf("文件不存在：%s%s", path, "");
-    if (w < 80 || w > 1080) w = 480;
-    if (fps < 5 || fps > 25) fps = 10;
+    /* duration 不传 = 全片。以前默认 3 秒，页面只给开头几秒，
+       用户看到的就是“GIF 只有前 3 秒”。 */
+    double dur = jget_num(json, "duration", 0);
+    if (dur <= 0) {
+        dur = duration_of(path);
+        if (dur <= 0) dur = 3;
+    }
+    if (w < 80 || w > 1080) w = 320;
+    if (fps < 5 || fps > 25) fps = 8;
+    if (colors < 8 || colors > 256) colors = 64;
+    /* 画质默认压到 64 色 + 不抖动（dither=none）：同样时长体积能小 5~10 倍。
+     * 觉得太糊可以传 colors=128/256、dither=bayer。 */
+    char dexp[64];
+    if (!dither[0] || !strcmp(dither, "none")) snprintf(dexp, sizeof(dexp), "none");
+    else if (!strcmp(dither, "bayer")) snprintf(dexp, sizeof(dexp), "bayer:bayer_scale=5");
+    else if (!strcmp(dither, "floyd") || !strcmp(dither, "floyd_steinberg"))
+        snprintf(dexp, sizeof(dexp), "floyd_steinberg");
+    else if (!strcmp(dither, "sierra2_4a")) snprintf(dexp, sizeof(dexp), "sierra2_4a");
+    else if (!strcmp(dither, "sierra2")) snprintf(dexp, sizeof(dexp), "sierra2");
+    else snprintf(dexp, sizeof(dexp), "none");
 
-    char out[900], ss[32], tt[32], vf[256];
-    out_name(path, "gif", "gif", out, sizeof(out));
-    snprintf(ss, sizeof(ss), "%.2f", start);
-    snprintf(tt, sizeof(tt), "%.2f", dur);
-    snprintf(vf, sizeof(vf), "fps=%d,scale=%d:-1:flags=lanczos,split[a][b];"
-                             "[a]palettegen[p];[b][p]paletteuse", fps, w);
+    int sw = 0, sh = 0;
+    probe_dim(path, &sw, &sh);
+    struct stat srcst;
+    long srcsz = (stat(path, &srcst) == 0) ? (long)srcst.st_size : 0;
+    int auto_q = !explicit_w && !explicit_fps && !explicit_colors;
+    int attempts = auto_q ? 4 : 1;
+    /* 用户没指定参数时，如果 GIF 仍比源视频大就自动再降一档（宽度 2/3、
+     * fps-1、颜色减半），最多降 3 次，保证 GIF 转了确实更小。 */
+    for (int attempt = 0; attempt < attempts; attempt++) {
+        char out[900], ss[32], tt[32], vf[512];
+        out_name(path, "gif", "gif", out, sizeof(out));
+        snprintf(ss, sizeof(ss), "%.2f", start);
+        snprintf(tt, sizeof(tt), "%.2f", dur);
+        snprintf(vf, sizeof(vf),
+                 "fps=%d,scale=%d:-1:flags=lanczos,split[a][b];"
+                 "[a]palettegen=max_colors=%d:stats_mode=diff[p];"
+                 "[b][p]paletteuse=dither=%s", fps, w, colors, dexp);
 
-    argv_t a;
-    av_init(&a, 30);
-    av_add(&a, ff_path());
-    av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
-    av_add(&a, "-y");
-    av_add(&a, "-ss"); av_add(&a, ss);
-    av_add(&a, "-i"); av_add(&a, path);
-    av_add(&a, "-t"); av_add(&a, tt);
-    av_add(&a, "-vf"); av_add(&a, vf);
-    av_add(&a, "-loop"); av_add(&a, "0");
-    av_add(&a, out);
-    char err[700];
-    int rc = run_argv(&a, err, sizeof(err));
-    av_free(&a);
-    if (rc != 0) return errf("GIF 生成失败：%.500s", "", err);
-
-    struct stat st;
-    stat(out, &st);
-    char text[600], ans[200], extra[400];
-    snprintf(text, sizeof(text), "**GIF 已生成**\n\n文件：`%s`（%.1f MB，%dx%d，%dfps）\n",
-             out, st.st_size / 1048576.0, w, w, fps);
-    snprintf(ans, sizeof(ans), "GIF 已生成，%.1f MB", st.st_size / 1048576.0);
-    snprintf(extra, sizeof(extra),
-             "\"path\":\"%s\",\"file\":\"%s\",\"format\":\"gif\",\"size\":%ld",
-             out, out, (long)st.st_size);
-    return json_pair(text, ans, extra);
+        argv_t a;
+        av_init(&a, 30);
+        /* GIF 编码本身没有硬件实现；不要用 rkmpp 解码/编码，避免 MPP
+           输出 stride/字段伪影和 0 字节卡死。CPU 解码 + GIF palette 最稳。 */
+        av_add(&a, ff_path());
+        av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
+        av_add(&a, "-y");
+        /* GIF 不解音频、限制解码线程/探针长度：1080p TS 默认会吃掉 2GB+，
+           和 NPU 模型一起跑会被 OOM 杀掉。 */
+        av_add(&a, "-an"); av_add(&a, "-threads"); av_add(&a, "2");
+        av_add(&a, "-filter_threads"); av_add(&a, "1");
+        av_add(&a, "-probesize"); av_add(&a, "1M");
+        av_add(&a, "-analyzeduration"); av_add(&a, "1M");
+        av_add(&a, "-ss"); av_add(&a, ss);
+        /* -t 必须放在 -i 前面：这个 ffmpeg/源组合把 -t 放在输入后面时，
+           GIF muxer 会报 "Error writing trailer ... Invalid argument" 并留下 0 字节。 */
+        av_add(&a, "-t"); av_add(&a, tt);
+        av_add(&a, "-i"); av_add(&a, path);
+        av_add(&a, "-vf"); av_add(&a, vf);
+        av_add(&a, "-loop"); av_add(&a, "0");
+        av_add(&a, out);
+        char err[700];
+        int rc = run_argv(&a, err, sizeof(err));
+        av_free(&a);
+        if (rc != 0) {
+            /* ffmpeg 被 OOM/信号杀掉时也会留下半个/0 字节 GIF，别当成功产物 */
+            unlink(out);
+            return errf("GIF 生成失败：%.500s", "", err);
+        }
+        struct stat st;
+        memset(&st, 0, sizeof(st));
+        stat(out, &st);
+        if (!auto_q || srcsz <= 0 || st.st_size < srcsz || attempt == attempts - 1) {
+            int ow = 0, oh = 0;
+            probe_dim(out, &ow, &oh);
+            if (!ow) {
+                ow = w;
+                oh = (sw > 0) ? (int)((double)w * sh / sw + 0.5) : 0;
+            }
+            char text[700], ans[200], extra[400];
+            snprintf(text, sizeof(text),
+                     "**GIF 已生成**\n\n文件：`%s`（%.2f MB，%dx%d，%dfps，%d 色，dither=%s）\n"
+                     "源视频：%.2f MB → GIF 体积约为原来的 %.0f%%\n",
+                     out, st.st_size / 1048576.0, ow, oh, fps, colors, dexp,
+                     srcsz / 1048576.0,
+                     srcsz > 0 ? (st.st_size * 100.0 / srcsz) : 0.0);
+            snprintf(ans, sizeof(ans), "GIF 已生成，%.2f MB", st.st_size / 1048576.0);
+            snprintf(extra, sizeof(extra),
+                     "\"path\":\"%s\",\"file\":\"%s\",\"format\":\"gif\",\"size\":%ld",
+                     out, out, (long)st.st_size);
+            return json_pair(text, ans, extra);
+        }
+        unlink(out);
+        w = w * 2 / 3; if (w < 160) w = 160;
+        if (fps > 5) fps--;
+        if (colors > 16) colors /= 2;
+        if (colors < 16) colors = 16;
+    }
+    return errf("GIF 生成失败%s%s", "", "");
 }
 
 /* ======================================================================
@@ -1220,14 +1381,20 @@ static char *op_compress(const char *json) {
     char out[900];
     out_name(path, "small", "mp4", out, sizeof(out));
 
+    if (vf[0]) g_no_hwdec = 1;
     int hw = hw_ok();
+    char codec[16] = {0};
+    jget(json, "codec", codec, sizeof(codec));
+    int hevc = !strcasecmp(codec, "hevc") || !strcasecmp(codec, "h265");
     argv_t a;
     av_init(&a, 50);
     av_add(&a, hw ? ff_hw_path() : ff_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
-    av_add(&a, "-y"); av_add(&a, "-i"); av_add(&a, path);
+    av_add(&a, "-y");
+    add_dec(&a, path);
+    av_add(&a, "-i"); av_add(&a, path);
     if (vf[0]) { av_add(&a, "-vf"); av_add(&a, vf); }
-    add_enc(&a, hw_ok(), "2M");
+    add_enc_codec(&a, hw_ok(), "2M", hevc);
     av_add(&a, "-c:a"); av_add(&a, "aac");
     av_add(&a, "-b:a"); av_add(&a, "96k");
     av_add(&a, "-movflags"); av_add(&a, "+faststart");
@@ -1749,17 +1916,22 @@ static char *op_convert(const char *json) {
     out_name(path, "conv", ext, out, sizeof(out));
 
     int hw = hw_ok();
+    char codec[16] = {0};
+    jget(json, "codec", codec, sizeof(codec));
+    int hevc = !strcasecmp(codec, "hevc") || !strcasecmp(codec, "h265");
     argv_t a;
     av_init(&a, 40);
     av_add(&a, hw ? ff_hw_path() : ff_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
-    av_add(&a, "-y"); av_add(&a, "-i"); av_add(&a, path);
+    av_add(&a, "-y");
+    add_dec(&a, path);
+    av_add(&a, "-i"); av_add(&a, path);
     if (!strcmp(ext, "webm")) {
         /* 这台 ffmpeg 没编 libvpx → webm 只能出音频，明确告诉用户 */
         return errf("webm 需要 libvpx，这个 ffmpeg 构建没有。"
                     "改用 mkv（同样是通用封装）：{\"op\":\"convert\",\"to\":\"mkv\"} %s%s", "", "");
     }
-    add_enc(&a, hw_ok(), "3M");
+    add_enc_codec(&a, hw_ok(), "3M", hevc);
     av_add(&a, "-c:a"); av_add(&a, "aac");
     if (!strcmp(ext, "mp4") || !strcmp(ext, "mov")) {
         av_add(&a, "-movflags"); av_add(&a, "+faststart");
@@ -1892,30 +2064,26 @@ static int detect_sub_band(const char *path, int src_w, int src_h,
     if (nf < 3) return 0;
     for (int y = 0; y < H; y++) energy[y] /= nf;
 
-    /* 只在下方 55% 里找；滑动窗口取"平均能量最高"的那条带 */
-    int from = (int)(H * 0.45);
-    int besty = -1, besth = 0;
-    double best = -1;
-    for (int h = 10; h <= (H - from); h += 2) {
-        double acc = 0;
-        for (int y = from; y + h <= H; y++) {
-            double sum = 0;
-            for (int k = 0; k < h; k++) sum += energy[y + k];
-            double avg = sum / h;
-            if (avg > best) { best = avg; besty = y; besth = h; }
-            acc = avg;
-        }
-        (void)acc;
-    }
-    /* energy 是每行强边缘像素的比例(0~1)，阈值必须在 0.05 量级；
-     * 之前写 1.0（当成了像素计数），探测永远返回失败。 */
-    if (besty < 0 || best < 0.04) return 0;
+    /* 字幕通常只在画面底部一行。旧代码在下方 55% 里滑动任意高度窗口，
+     * 画面里大面积高对比区域（人物衣服/天空）会把窗口撑到 200+ 像素，
+     * 结果整块画面被当字幕重绘。先找单行峰值，再向上下扩展。 */
+    int from = (int)(H * 0.80);
+    int peak_y = -1;
+    double peak = 0.0;
+    for (int y = from; y < H - 1; y++)
+        if (energy[y] > peak) { peak = energy[y]; peak_y = y; }
+    if (peak_y < 0 || peak < 0.04) return 0;
 
-    /* 把最亮的连续行向上/下扩展到能量降到一半的位置（字幕常有描边/上沿） */
-    double peak = best;
-    int y0 = besty, y1 = besty + besth;
-    while (y0 > from && energy[y0 - 1] > peak * 0.45) y0--;
-    while (y1 < H && energy[y1] > peak * 0.45) y1++;
+    int y0 = peak_y, y1 = peak_y + 1;
+    double th = peak * 0.45;
+    while (y0 > from && energy[y0 - 1] > th) y0--;
+    while (y1 < H && energy[y1] > th) y1++;
+    if (y1 - y0 > (int)(H * 0.12)) {
+        y0 = peak_y - (int)(H * 0.06);
+        y1 = peak_y + (int)(H * 0.10);
+        if (y0 < from) y0 = from;
+        if (y1 > H) y1 = H;
+    }
     if (y1 - y0 < 6) return 0;
 
     /* 换算回源分辨率 */
@@ -1948,6 +2116,125 @@ static void probe_size(const char *path, int *w, int *h) {
     pclose(pp);
 }
 
+/* 按镜头去字幕：desub_shot 两遍（scan 找干净底板，apply 按镜头回填）。
+ * 第一遍只写 manifest/plate，第二遍输出裸 YUV，由 ffmpeg 重新封装。 */
+static char *op_desub_shot(const char *json) {
+    g_cur_kind = "desub_shot"; g_cur_label = "按镜头去字幕";
+    char p[768] = {0};
+    jget(json, "path", p, sizeof(p));
+    if (!p[0]) return errf("缺少 path（要处理的视频）%s%s", "", "");
+    char path[900];
+    resolve_path(p, path, sizeof(path));
+    if (!exists(path)) return errf("文件不存在：%s%s", path, "");
+    int sw = 0, sh = 0;
+    probe_size(path, &sw, &sh);
+    if (!sw || !sh) return errf("读不到分辨率%s%s", "", "");
+
+    int y = (int)jget_int(json, "y", -1);
+    int hh = (int)jget_int(json, "height", 0);
+    if (y < 0 || hh <= 0) {
+        int conf = 0;
+        if (!detect_sub_band(path, sw, sh, &y, &hh, &conf)) {
+            hh = (int)(sh * 0.12); y = sh - hh;
+        }
+    }
+    if (hh <= 0 || y + hh > sh) hh = sh - y;
+
+    char out[900];
+    out_name(path, "desub_shot", "mp4", out, sizeof(out));
+    char id[64], dir[520], scanlog[600];
+    snprintf(id, sizeof(id), "desub_shot_%ld", (long)time(NULL));
+    snprintf(dir, sizeof(dir), "/opt/llama/out/desub_shot_%ld", (long)time(NULL));
+    mkdir(dir, 0777);
+    snprintf(scanlog, sizeof(scanlog), "%s/scan.log", dir);
+
+    double fps = 25;
+    const char *fpp = fp_path();
+    if (fpp) {
+        char c2[1000], ln[128];
+        snprintf(c2, sizeof(c2),
+            "%s -v error -select_streams v:0 -show_entries stream=r_frame_rate "
+            "-of default=nw=1:nk=1 \"%s\" 2>/dev/null", fpp, path);
+        FILE *pp2 = popen(c2, "r");
+        if (pp2) {
+            if (fgets(ln, sizeof(ln), pp2)) {
+                double a = 0, b = 0;
+                if (sscanf(ln, "%lf/%lf", &a, &b) == 2 && b > 0) fps = a / b;
+                else if (a > 0) fps = a;
+            }
+            pclose(pp2);
+        }
+    }
+    if (fps < 1 || fps > 240) fps = 25;
+    g_job_fps = fps;
+    snprintf(g_src_path, sizeof(g_src_path), "%s", path);
+    double total_sec = duration_of(path);
+    int async = (int)jget_int(json, "async", -1);
+    if (async < 0) async = (total_sec > 30);
+
+    /* desub_shot 的两遍管道里编码器用软件 libx264：rkmpp 对 pipe:0
+       的 rawvideo 输入支持不稳定，容易出现 0 字节输出。 */
+    int hw = 0;
+    const char *enc = ff_path();
+    char cmd[7000];
+    snprintf(cmd, sizeof(cmd),
+        "%s -hide_banner -loglevel error -i \"%s\" -f rawvideo -pix_fmt yuv420p - "
+        "| /opt/llama/agent/desub_shot -mode scan -out \"%s\" -w %d -h %d -y %d -b %d "
+        "> /dev/null 2> \"%s\" && "
+        "%s -hide_banner -loglevel error -i \"%s\" -f rawvideo -pix_fmt yuv420p - "
+        "| /opt/llama/agent/desub_shot -mode apply -out \"%s\" -w %d -h %d -y %d -b %d "
+        "| %s -hide_banner -loglevel error -nostats -progress %s "
+        "-f rawvideo -pix_fmt yuv420p -s %dx%d -r %.3f -i pipe:0 "
+        "-i \"%s\" -map 0:v:0 -map 1:a? -c:v %s %s -c:a copy -shortest "
+        "-movflags +faststart -y \"%s\"",
+        ff_path(), path, dir, sw, sh, y, hh, scanlog,
+        ff_path(), path, dir, sw, sh, y, hh,
+        enc, "/tmp/llama_desub_shot.prog", sw, sh, fps, path,
+        hw ? "h264_rkmpp" : "libx264",
+        hw ? "-b:v 3M" : "-preset ultrafast -crf 23 -pix_fmt yuv420p", out);
+
+    char text[1200], ans[240], extra[600];
+    if (async) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            setsid();
+            int fd = open("/dev/null", O_RDWR);
+            if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); }
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
+        if (pid <= 0) return errf("后台启动失败%s%s", "", "");
+        job_record(id, (int)pid, out, total_sec, "desub_shot");
+        snprintf(text, sizeof(text),
+            "按镜头去字幕已在后台开始（两遍：找底板 → 回填）\n\n"
+            "| 项 | 值 |\n|---|---|\n| 任务 ID | `%s` |\n"
+            "| 字幕带 | x=0 y=%d w=%d h=%d |\n| 素材 | %.0f 秒 |\n| 输出 | `%s` |\n",
+            id, y, sw, hh, total_sec, out);
+        snprintf(ans, sizeof(ans), "按镜头去字幕已开始");
+        snprintf(extra, sizeof(extra),
+            "\"id\":\"%s\",\"pid\":%d,\"out\":\"%s\",\"async\":1,"
+            "\"kind\":\"desub_shot\",\"total_sec\":%.0f,\"format\":\"mp4\"",
+            id, (int)pid, out, total_sec);
+        return json_pair(text, ans, extra);
+    }
+    int rc = run_pipe_sync(cmd);
+    if (rc != 0) {
+        char m[200];
+        snprintf(m, sizeof(m), "按镜头去字幕失败（退出码 %d）", rc);
+        return errf("%s%s", m, "");
+    }
+    struct stat st2; stat(out, &st2);
+    snprintf(text, sizeof(text),
+        "**按镜头去字幕完成**\n\n| 项 | 值 |\n|---|---|\n"
+        "| 字幕带 | `x=0 y=%d w=%d h=%d` |\n| 文件 | `%s` |\n| 大小 | %.1f MB |\n",
+        y, sw, hh, out, st2.st_size / 1048576.0);
+    snprintf(ans, sizeof(ans), "按镜头去字幕完成，%.1f MB", st2.st_size / 1048576.0);
+    snprintf(extra, sizeof(extra),
+        "\"path\":\"%s\",\"file\":\"%s\",\"format\":\"mp4\",\"size\":%ld",
+        out, out, (long)st2.st_size);
+    return json_pair(text, ans, extra);
+}
+
 /* mode: auto(默认，自动找字幕带+模糊) | blur(手动区域) | delogo | crop(切掉) */
 static char *op_desub(const char *json) {
     g_cur_kind = "desub"; g_cur_label = "去字幕";
@@ -1955,7 +2242,12 @@ static char *op_desub(const char *json) {
     jget(json, "path", p, sizeof(p));
     jget(json, "mode", mode, sizeof(mode));
     if (!p[0]) return errf("缺少 path（要处理的视频）%s%s", "", "");
-    if (!mode[0]) snprintf(mode, sizeof(mode), "temporal");
+    if (!mode[0]) {
+        if (access("/opt/desub-rk3566/desub-rk3566.py", R_OK) == 0)
+            snprintf(mode, sizeof(mode), "npu");   /* AI 去字幕默认走 NPU MI-GAN */
+        else
+            snprintf(mode, sizeof(mode), "temporal");
+    }
 
     char path[900];
     resolve_path(p, path, sizeof(path));
@@ -2040,8 +2332,9 @@ static char *op_desub(const char *json) {
         mkdir(VJOBS, 0777);
         snprintf(prog, sizeof(prog), "%s/%s.prog", VJOBS, id);
 
-        int hw = hw_ok();
-        const char *enc = hw ? ff_hw_path() : ff_path();
+        /* 同样是 pipe:0 rawvideo：rkmpp 编码不稳定，强制软件 libx264。 */
+        int hw = 0;
+        const char *enc = ff_path();
         char cmd[3000];
         snprintf(cmd, sizeof(cmd),
             "%s -hide_banner -loglevel error -i \"%s\" -f rawvideo -pix_fmt yuv420p - "
@@ -2144,7 +2437,8 @@ static char *op_desub(const char *json) {
             if (bandf < 0.30) bandf = 0.30;
             if (bandf > 0.95) bandf = 0.95;
             snprintf(cmd, sizeof(cmd),
-                     "python3 /opt/desub-rk3566/desub-rk3566.py '%s' '%s' --band %.3f",
+                     "python3 /opt/desub-rk3566/desub-rk3566.py '%s' '%s' --band %.3f "
+                     "--dilate 3 --margin 2 --feather 3",
                      path, out, bandf);
         }
         int want_async = (int)jget_int(json, "async", 1);
@@ -2356,6 +2650,16 @@ static char *op_sr(const char *json) {
     if (access(py, R_OK) != 0)
         return errf("画面优化未安装（需要 sr-rk3566 包提供 /opt/sr-rk3566/sr-rk3566.py）%s%s", "", "");
 
+    /* 默认用整帧单块（SR_MODE=single）：每帧只跑 1 次 NPU，10 秒 896x672
+     * 视频约 2~3 分钟；mode=hq/tile 才用 4x4=16 块切块保细节（约 13 分钟）。
+     * 实测瓶颈：原来每个 tile fork 一次 anime4k_rknn + 写盘，12s/帧；
+     * 现在常驻 sr_infer 双 NPU 核 + 一批 tile 一次管道，约 3s/帧。 */
+    char mode[24] = {0};
+    jget(json, "mode", mode, sizeof(mode));
+    int hq = (!strcmp(mode, "hq") || !strcmp(mode, "tile") ||
+              !strcmp(mode, "high") || !strcmp(mode, "quality"));
+    const char *srmode = hq ? "tile" : "single";
+
     const char *mname = (sw * 9 == sh * 16) ? "16:9" : "4:3";
     /* 具体用哪个模型/切多大块由脚本按分辨率挑（640x480 / 576x432 / 640x360 /
      * 288x216 / 320x180），这里别写死 —— 以前写死 288x216，面板上显示的
@@ -2376,11 +2680,17 @@ static char *op_sr(const char *json) {
     mkdir(VJOBS, 0777);
     snprintf(prog, sizeof(prog), "%s/%s.prog", VJOBS, id);
     snprintf(logf, sizeof(logf), "%s/%s.log", VJOBS, id);
-    snprintf(cmd, sizeof(cmd), "python3 %s '%s' '%s' '%s'", py, path, out, prog);
+    snprintf(cmd, sizeof(cmd), "SR_MODE=%s python3 %s '%s' '%s' '%s'",
+             srmode, py, path, out, prog);
 
-    /* 实测 5.15 秒/帧（576x432 源 + 576x432 大模型 = 1 块，2026-11 实测 25 帧 139 秒）。
-     * 源片比模型还大时会自动切块，那种情况会慢 2 倍以上，这里的估算只覆盖常见情况。 */
-    double est_min = nfr * 5.2 / 60.0;
+    /* 估算：single 约 0.55s/帧（含解码/编码均摊），tile 每块约 0.20s +
+     * 固定开销；块数按 4:3→288x216 / 16:9→320x180 粗算。 */
+    int mw = (sw * 9 == sh * 16) ? 320 : 288;
+    int mh = (sw * 9 == sh * 16) ? 180 : 216;
+    int tiles = ((sw + mw - 1) / mw) * ((sh + mh - 1) / mh);
+    double est_sec = hq ? (6.0 + nfr * (0.25 + tiles * 0.20))
+                        : (6.0 + nfr * 0.55);
+    double est_min = est_sec / 60.0;
 
     int want_async = (int)jget_int(json, "async", 1);
     if (want_async) {
@@ -2399,11 +2709,14 @@ static char *op_sr(const char *json) {
         snprintf(text, sizeof(text),
                  "**画面优化已开始（后台）**\n\n| 项 | 值 |\n|---|---|\n"
                  "| 任务 ID | `%s` |\n| 源片 | `%dx%d`（%s）|\n"
-                 "| 引擎 | Real-ESRGAN animevideov3 on RKNPU（按分辨率自动选模型/块）|\n"
+                 "| 引擎 | Real-ESRGAN animevideov3 on RKNPU（%s）|\n"
                  "| 输出 | `%dx%d` |\n| 帧数 | %d 帧（约 %.0f 分钟）|\n| 文件 | `%s` |\n",
-                 id, sw, sh, mname, sw * 2, sh * 2, nfr, est_min, out);
+                 id, sw, sh, mname,
+                 hq ? "高质量切块，慢" : "快速整帧一次推理",
+                 sw * 2, sh * 2, nfr, est_min, out);
         snprintf(ans, sizeof(ans),
-                 "画面优化已开始（%d 帧，约 %.0f 分钟），用 job 查进度", nfr, est_min);
+                 "画面优化已开始（%s，%d 帧，约 %.0f 分钟），用 job 查进度",
+                 hq ? "高质量" : "快速", nfr, est_min);
         snprintf(extra, sizeof(extra),
                  "\"id\":\"%s\",\"async\":1,\"pid\":%d,\"out\":\"%s\","
                  "\"total_sec\":%.1f,\"kind\":\"画面优化\"",
@@ -2422,9 +2735,9 @@ static char *op_sr(const char *json) {
     stat(out, &sts);
     snprintf(text, sizeof(text),
              "**画面优化完成**\n\n| 项 | 值 |\n|---|---|\n"
-             "| 源片 | `%dx%d` → `%dx%d` |\n| 引擎 | Real-ESRGAN animevideov3（NPU）|\n"
+             "| 源片 | `%dx%d` → `%dx%d` |\n| 引擎 | Real-ESRGAN animevideov3（NPU，%s）|\n"
              "| 文件 | `%s`（%.1f MB）|\n",
-             sw, sh, sw * 2, sh * 2, out, sts.st_size / 1048576.0);
+             sw, sh, sw * 2, sh * 2, hq ? "高质量" : "快速", out, sts.st_size / 1048576.0);
     snprintf(ans, sizeof(ans), "画面优化完成，%.1f MB", sts.st_size / 1048576.0);
     snprintf(extra, sizeof(extra),
              "\"path\":\"%s\",\"file\":\"%s\",\"format\":\"mp4\",\"size\":%ld",
@@ -2432,13 +2745,48 @@ static char *op_sr(const char *json) {
     return json_pair(text, ans, extra);
 }
 
+/* 同时跑两个 ffmpeg（例如竖屏 + GIF）会抢内存，实测 8GB 板子直接把
+ * GIF 的 ffmpeg OOM 掉，还留下 0 字节文件。所有真正开 ffmpeg 的 op
+ * 共用这一把闸；查/探测/hw/job 不占。 */
+static int video_busy(void) {
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    struct dirent *e;
+    int busy = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        char p[64], comm[32] = {0};
+        snprintf(p, sizeof(p), "/proc/%s/comm", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) {
+            char *q = strchr(comm, '\n');
+            if (q) *q = 0;
+            if (!strcmp(comm, "ffmpeg") || !strcmp(comm, "ffmpeg-rkrga")) busy = 1;
+        }
+        fclose(f);
+        if (busy) break;
+    }
+    closedir(d);
+    return busy;
+}
+
 static char *run(const char *json_in) {
     char op[32] = {0};
+    g_force_sw = 0;          /* 每个 op 重新判断，别继承上一个 op 的软编状态 */
+    g_no_hwdec = 0;
     g_cur_json = json_in;
     g_src_path[0] = 0;
     jget(json_in, "path", g_src_path, sizeof(g_src_path));
     jget(json_in, "op", op, sizeof(op));
     if (!op[0]) snprintf(op, sizeof(op), "info");
+
+    /* 只读操作不占闸 */
+    if (strcmp(op, "hw") && strcmp(op, "caps") && strcmp(op, "info") && strcmp(op, "probe")
+        && strcmp(op, "video_info") && strcmp(op, "vinfo") && strcmp(op, "job")
+        && strcmp(op, "progress") && video_busy())
+        return errf("已有视频任务在跑（ffmpeg / ffmpeg-rkrga），先等它结束再提交；"
+                    "同时跑两个会把内存打爆（实测 GIF 被 OOM 杀掉并留下 0 字节文件）%s%s", "", "");
 
     if (!strcmp(op, "hw") || !strcmp(op, "caps")) return op_hw();
     if (!strcmp(op, "info") || !strcmp(op, "probe") || !strcmp(op, "video_info") || !strcmp(op, "vinfo")) RET(op_info(json_in));
@@ -2458,6 +2806,7 @@ static char *run(const char *json_in) {
     if (!strcmp(op, "convert") || !strcmp(op, "remux")) RET(op_convert(json_in));
     if (!strcmp(op, "detect") || !strcmp(op, "analyze")) RET(op_detect(json_in));
     if (!strcmp(op, "job") || !strcmp(op, "progress")) RET(op_job(json_in));
+    if (!strcmp(op, "desub_shot")) RET(op_desub_shot(json_in));
     if (!strcmp(op, "desub") || !strcmp(op, "delogo") || !strcmp(op, "nsub"))
         RET(op_desub(json_in));
     if (!strcmp(op, "sr") || !strcmp(op, "upscale") || !strcmp(op, "enhance") ||
@@ -2475,6 +2824,7 @@ static plugin_desc_t desc = {
     "变速=speed:0.5 调色=brightness/contrast/saturation 暗角=vignette:1 镜像=hflip:1 "
     "文字=text) compress压缩 audio音轨 watermark图片水印 crop/scale crop concat合并 "
     "split切片 sheet缩略图 convert转封装 detect检测 trim截取 thumb抽帧 gif job查进度 "
+    "compress压缩支持codec=hevc出H.265 "
     "sr画面优化(2倍超分,只对SD源) desub去字幕",
     "{\"op\":\"portrait\",\"path\":\"/opt/mp4/01.mp4\",\"mode\":\"blur\"}"
     "  或 {\"op\":\"effects\",\"path\":\"/opt/mp4/01.mp4\",\"fade_in\":2,\"brightness\":0.05,\"text\":\"示例\"}"

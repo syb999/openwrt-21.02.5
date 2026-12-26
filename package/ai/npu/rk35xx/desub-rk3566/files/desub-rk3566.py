@@ -8,6 +8,7 @@ Frames go through: decode -> text mask (bbox in the bottom band) -> 512x512
 MI-GAN inference (rknn) -> paste only the repaired box -> encode.
 """
 import argparse
+import atexit
 import collections
 import os
 import queue
@@ -209,6 +210,146 @@ def refine_rows(mask, pad=4, frac=0.30, min_px=10, rgb=None):
     return out
 
 
+# ---- 字形级字幕 mask（纯 numpy，不依赖 cv2/scipy）----
+# 在 256 宽的缩小帧上检测（板子上 Python 逐像素连通域非常慢，全分辨率约
+# 3 秒/帧；256 宽约 0.1 秒/帧）。判据：亮白 + 低色度 + 邻近黑描边 → 小连
+# 通域 + 深色外环过滤，再在包围盒内沿白色笔画补全。白衣服/白机体大面积块
+# 会被过滤，压在亮背景上的字幕也能检出。
+def subtitle_glyph_mask(rgb_s, band_frac=0.70):
+    H, W = rgb_s.shape[:2]
+    R = rgb_s[..., 0].astype(np.int32)
+    G = rgb_s[..., 1].astype(np.int32)
+    B = rgb_s[..., 2].astype(np.int32)
+    Y = (R * 299 + G * 587 + B * 114) // 1000
+    mx = np.maximum(np.maximum(R, G), B)
+    mn = np.minimum(np.minimum(R, G), B)
+    white = (Y >= 170) & ((mx - mn) <= 45)
+    dark = (Y < 100)
+    ii = np.zeros((H + 1, W + 1), np.int32)
+    ii[1:, 1:] = np.cumsum(np.cumsum(dark.astype(np.int32), 0), 1)
+    yy = np.arange(H); xx = np.arange(W)
+    r = 2 if H >= 300 else 1
+    ya = np.maximum(yy - r, 0); yb = np.minimum(yy + r, H - 1) + 1
+    xa = np.maximum(xx - r, 0); xb = np.minimum(xx + r, W - 1) + 1
+    dc = (ii[yb[:, None], xb[None, :]] - ii[ya[:, None], xb[None, :]]
+          - ii[yb[:, None], xa[None, :]] + ii[ya[:, None], xa[None, :]])
+    bs = int(H * band_frac)
+    cand = white & (dc >= 1)
+    cand[:bs, :] = False
+    nz = np.nonzero(cand)
+    pts = set((nz[0] * W + nz[1]).tolist())
+    if not pts:
+        return np.zeros((H, W), bool)
+    comps = []
+    while pts:
+        p = pts.pop()
+        comp = [p]
+        st = [p]
+        while st:
+            q = st.pop()
+            qy, qx = divmod(q, W)
+            if qx > 0:
+                n = q - 1
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qx < W - 1:
+                n = q + 1
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qy > 0:
+                n = q - W
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qy < H - 1:
+                n = q + W
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qx > 0 and qy > 0:
+                n = q - W - 1
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qx < W - 1 and qy > 0:
+                n = q - W + 1
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qx > 0 and qy < H - 1:
+                n = q + W - 1
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+            if qx < W - 1 and qy < H - 1:
+                n = q + W + 1
+                if n in pts: pts.remove(n); st.append(n); comp.append(n)
+        comps.append(comp)
+    white_flat = white.reshape(-1)
+    maxh = int(H * 0.075)
+    if maxh < 6: maxh = 6
+    maxw = int(W * 0.15)
+    if maxw < 8: maxw = 8
+    maxarea = int(W * H * 0.005)
+    if maxarea < 120: maxarea = 120
+    rr = 2 if r == 2 else 1
+    keep = []
+    kpix = 0
+    for comp in comps:
+        x0 = x1 = comp[0] % W
+        y0 = y1 = comp[0] // W
+        for p in comp[1:]:
+            py, px = divmod(p, W)
+            if px < x0: x0 = px
+            if px > x1: x1 = px
+            if py < y0: y0 = py
+            if py > y1: y1 = py
+        w = x1 - x0 + 1; h = y1 - y0 + 1; area = len(comp)
+        if x0 <= 0 or y0 <= bs or x1 >= W - 1 or y1 >= H - 1:
+            continue
+        if h < 4 or h > maxh or w < 2 or w > maxw or area < 4 or area > maxarea:
+            continue
+        fill = area / float(w * h)
+        if fill < 0.12 or fill > 0.92:
+            continue
+        cs = set(comp)
+        ring = 0; dk = 0
+        for y in range(max(0, y0 - rr), min(H, y1 + rr + 1)):
+            for x in range(max(0, x0 - rr), min(W, x1 + rr + 1)):
+                p = y * W + x
+                if p in cs: continue
+                near = False
+                for dy in range(-rr, rr + 1):
+                    if near: break
+                    for dx in range(-rr, rr + 1):
+                        ny = y + dy; nx = x + dx
+                        if 0 <= ny < H and 0 <= nx < W and (ny * W + nx) in cs:
+                            near = True; break
+                if not near: continue
+                ring += 1
+                if Y[y, x] < 100: dk += 1
+        if ring and dk * 10 >= ring * 4:
+            keep.append(comp); kpix += area
+    scale = (W * H) / float(896 * 672)
+    if kpix < 450 * scale or (len(keep) < 2 and kpix < 600 * scale):
+        return np.zeros((H, W), bool)
+    allow = np.zeros((H, W), bool)
+    seed = []
+    for comp in keep:
+        xs = [p % W for p in comp]; ys = [p // W for p in comp]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        allow[max(0, y0 - 1):min(H, y1 + 2), max(0, x0 - 1):min(W, x1 + 2)] = True
+        seed.extend(comp)
+    allow_flat = allow.reshape(-1)
+    m = bytearray(H * W)
+    for p in seed: m[p] = 1
+    st = list(seed)
+    while st:
+        q = st.pop()
+        qy, qx = divmod(q, W)
+        if qx > 0:
+            n = q - 1
+            if not m[n] and allow_flat[n] and white_flat[n]: m[n] = 1; st.append(n)
+        if qx < W - 1:
+            n = q + 1
+            if not m[n] and allow_flat[n] and white_flat[n]: m[n] = 1; st.append(n)
+        if qy > 0:
+            n = q - W
+            if not m[n] and allow_flat[n] and white_flat[n]: m[n] = 1; st.append(n)
+        if qy < H - 1:
+            n = q + W
+            if not m[n] and allow_flat[n] and white_flat[n]: m[n] = 1; st.append(n)
+    return np.frombuffer(bytes(m), np.uint8).reshape(H, W) > 0
+
+
 def erode(mask, radius):
     return ~dilate(~mask, radius)
 
@@ -407,11 +548,11 @@ def main():
     ap.add_argument('--libpath', default='/opt/glibc:/opt/rknpu')
     ap.add_argument('--ffmpeg', default='/usr/bin/ffmpeg-rkrga')
     ap.add_argument('--hwdec', action='store_true', help='用 rkmpp 硬解（慢消费时会丢帧）')
-    ap.add_argument('--dilate', type=int, default=10, help='文字掩码膨胀半径（像素，512 空间）')
+    ap.add_argument('--dilate', type=int, default=3, help='文字掩码膨胀半径（像素，512 空间）')
     ap.add_argument('--ring', type=int, default=24, help='色调校准用的环带宽度（像素）')
     ap.add_argument('--ring-pad', type=int, default=28, help='取环带时包围盒外扩量')
-    ap.add_argument('--feather', type=int, default=6, help='边界羽化宽度（像素）')
-    ap.add_argument('--margin', type=int, default=8, help='掩码外再扩一圈，吞掉编码振铃')
+    ap.add_argument('--feather', type=int, default=3, help='边界羽化宽度（像素）')
+    ap.add_argument('--margin', type=int, default=2, help='掩码外再扩一圈，吞掉编码振铃')
     ap.add_argument('--absorb', action='store_true', help='再做一遍残余吸收（慢，通常不需要）')
     ap.add_argument('--no-thread', action='store_true', help='关掉流水线重叠（同步跑，调试用）')
     ap.add_argument('--no-reuse', action='store_true', help='关掉逐句复用')
@@ -428,6 +569,28 @@ def main():
     ap.add_argument('--bitrate', default='6M')
     ap.add_argument('--frames', type=int, default=0, help='只处理前 N 帧（调试）')
     a = ap.parse_args()
+
+    # 4GB 板子上 llama-server 常驻约 2.5GB，NPU 去字幕还要把整段视频解成裸 RGB
+    # 放到 /dev/shm（10 秒 896x672 片就要 800MB+），两者同时存在会触发 OOM，
+    # 内核会直接杀掉 llama-server（也会把编码器/任务一起拖垮）。跑视频前先停
+    # 掉 llama-server，结束后自动恢复。
+    _llama_paused = False
+    if os.path.exists('/etc/init.d/llama'):
+        _running = subprocess.run(['pgrep', '-f', 'llama-server'],
+                                  stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0
+        if _running:
+            subprocess.run(['/etc/init.d/llama', 'stop'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _llama_paused = True
+            time.sleep(1.0)
+
+    def _resume_llama():
+        if _llama_paused:
+            subprocess.run(['/etc/init.d/llama', 'start'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    atexit.register(_resume_llama)
 
     probe = subprocess.run(
         ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
@@ -678,17 +841,26 @@ def main():
             break
         frame = np.frombuffer(buf, dtype=np.uint8).reshape(H, W, 3)
 
-        # 局部对比度检测字幕笔划（绝对亮度阈值会把亮场景元素也选中）
-        # 在半分辨率上检测：box_blur 的开销是 O(N)，256² 比 512² 快 4 倍，
-        # 掩码本身还要靠膨胀扩边，半分辨率完全够用。
-        hsz = SZ // 2
-        rgb_h = resize_nn(frame, hsz, hsz)
+        # 字形级字幕检测：亮白 + 低色度 + 邻近黑描边 → 小连通域 + 深色外环过滤。
+        # 旧的 text_mask_lc/refine_rows 在字幕压在米白/奶油色衣服上时会把整片
+        # 亮背景当字幕行（行带 hh>30 被拒 → 整帧漏检），另一帧又检出，表现为
+        # 字幕忽隐忽现/闪烁。这里在原始分辨率上按"白字+黑描边+小字形"找连通块，
+        # 既不会把白衣服/白机体选进来，也能稳定检出压在亮背景上的字幕。
         # 插件传入的 --band 往往只到最下面一行字幕的起始位置；向上多找 12%，
         # 再封顶 0.68，保证多行字幕最上面一行不被 band 截掉（检测区域太小）。
         band_detect = max(0.0, min(a.band - 0.12, 0.68))
-        hole_h = text_mask_lc(rgb_h, band_detect, a.white, max(4, a.lc_radius // 2))
-        hole_h = refine_rows(hole_h, rgb=rgb_h)
-        hole = np.repeat(np.repeat(hole_h, 2, axis=0), 2, axis=1)[:SZ, :SZ]
+        fh0, fw0 = frame.shape[:2]
+        # 缩到 448 宽做检测（保持宽高比）：板子上比全分辨率快约 4 倍，
+        # 0.5 倍采样对细笔画仍足够（256 宽最近邻会漏掉个别字，如“联”）。
+        if fw0 >= fh0:
+            sw_det = 448
+            sh_det = max(64, int(round(448.0 * fh0 / fw0)))
+        else:
+            sh_det = 448
+            sw_det = max(64, int(round(448.0 * fw0 / fh0)))
+        small = resize_nn(frame, sw_det, sh_det)
+        hole_small = subtitle_glyph_mask(small, band_detect)
+        hole = resize_nn(hole_small.astype(np.uint8) * 255, SZ, SZ) > 127
 
         # 时序稳定：① 迟滞（避免有字无字反复跳）
         #           ② 字幕段内保持并集掩码（区域不逐帧伸缩，边缘不抖）
@@ -794,14 +966,24 @@ def main():
     tail = ['-t', '%.3f' % (n / fps)] if (a.frames and fps > 0) else ['-shortest']
     last = None
     ok = False
-    for enc, pf in (('h264_rkmpp', 'nv12'), ('h264_v4l2m2m', 'nv12'), ('libx264', 'yuv420p')):
-        cmd = enc_cmd + ['-c:v', enc, '-pix_fmt', pf, '-b:v', a.bitrate] + tail + [a.out]
+    # RK3566 的 MPP 编码器（vepu541）与 ffmpeg-rkrga 的 rk3576 hal 不兼容，
+    # h264_rkmpp 会初始化失败；而 ffmpeg-rkrga 本身不带 libx264，前两次失败后
+    # 第三次还在用 ffmpeg-rkrga 就一定 "Unknown encoder 'libx264'"。所以软件
+    # 编码必须显式换用 stock /usr/bin/ffmpeg（带 libx264）。
+    enc_cands = [(a.ffmpeg, 'h264_rkmpp', 'nv12'),
+                 (a.ffmpeg, 'h264_v4l2m2m', 'nv12'),
+                 ('/usr/bin/ffmpeg', 'libx264', 'yuv420p')]
+    for ffbin, enc, pf in enc_cands:
+        if not (os.path.exists(ffbin) or ffbin == a.ffmpeg):
+            continue
+        base = [ffbin] + enc_cmd[1:]
+        cmd = base + ['-c:v', enc, '-pix_fmt', pf, '-b:v', a.bitrate] + tail + [a.out]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode == 0:
             ok = True
             break
         last = (r.stderr or '')[-300:]
-        sys.stderr.write('encoder %s failed, try next: %s\n' % (enc, last))
+        sys.stderr.write('encoder %s(%s) failed, try next: %s\n' % (enc, ffbin, last))
     if not ok:
         sys.stderr.write('encode failed: %s\n' % (last or 'unknown'))
         shutil.rmtree(d, ignore_errors=True)

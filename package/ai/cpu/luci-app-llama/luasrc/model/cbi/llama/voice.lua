@@ -251,7 +251,7 @@ end
 local ASR_PKGS = {
     { name = "paraformer-zh",       label = translate("paraformer-zh 中文高精度（约 227MB，慢一点但更准）") },
     { name = "paraformer-zh-small", label = translate("paraformer-zh-small 中文轻量（约 82MB，快一倍，准确率略低）") },
-    { name = "sense-voice",         label = translate("sense-voice 内置多语种（切回默认，不用下载）") },
+    { name = "sense-voice",         label = translate("sense-voice 多语种（约 228MB，按需下载；旧固件内置在 /opt/asr/model 的无需下载）") },
 }
 local asr_sel
 
