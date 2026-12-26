@@ -1,0 +1,751 @@
+diff -ruN a/Source/D2Game/Player/PlayerModes.cpp b/Source/D2Game/Player/PlayerModes.cpp
+--- a/Source/D2Game/Player/PlayerModes.cpp	2026-12-24 23:55:00.000000000 +0800
++++ b/Source/D2Game/Player/PlayerModes.cpp	2026-12-26 21:48:38.508181437 +0800
+@@ -1533,12 +1533,14 @@
+     }
+ 
+     _bCanInterrupt = sPlrModesCanInterruptCurrentMode(nIndex, pGame, pUnit);
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"MoveToLoc mode=%d canInterrupt=%d curMode=%u hand=%p\n", nIndex, (int)_bCanInterrupt, UnitGetMode(pUnit), (void*)(pUnit->pInventory?D2Common::INVENTORY::Inventory::INVENTORYGetHandItem(pUnit->pInventory):nullptr)); fclose(df);} }
+     if (!_bCanInterrupt) {
+       return;
+     }
+     if (!bSkipCancelAttempt) {
+       int nCancelResult;
+       nCancelResult = PlrModesTryCancelModeAndMoveToLocation(pGame, pUnit, nIndex, 1, pSkill);
++      { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"TryCancel mode=%d result=%d\n", nIndex, nCancelResult); fclose(df);} }
+       if (!nCancelResult) {
+         return;
+       }
+diff -ruN a/Source/D2Game/Player/PlayerMsg.cpp b/Source/D2Game/Player/PlayerMsg.cpp
+--- a/Source/D2Game/Player/PlayerMsg.cpp	2026-12-24 23:55:00.000000000 +0800
++++ b/Source/D2Game/Player/PlayerMsg.cpp	2026-12-26 22:01:08.849964721 +0800
+@@ -28,8 +28,10 @@
+ #include "Source/D2Common/DataTbls/ObjectTbls.h"
+ #include "Source/D2Common/Dungeon/Dungeon.h"
+ #include "Source/D2Common/Drlg/ACT.h"
++#include "Source/D2Common/Drlg/DrlgRoom.h"
+ #include "Source/D2Common/Drlg/D2DrlgDeleteStrc.h"
+ #include "Source/D2Common/Drlg/Drlg.h"
++#include "Source/D2Common/Drlg/DrlgGrid.h"
+ #include "Source/D2Common/Drlg/Preset.h"
+ #include "Source/D2Common/Inventory/Inventory.h"
+ #include "Source/D2Common/Items/Items.h"
+@@ -98,6 +100,7 @@
+ #include "Source/D2Common/D2Common.globals.h"
+ #include "Source/D2Common/D2SeedStrc.h"
+ #include "Source/D2Common/DataTbls/ItemTbls.h"
++#include "Source/D2Common/DataTbls/BeltsTbls.h"
+ #include "Source/D2Common/DataTbls/MonsterTbls.h"
+ #include "Source/D2Common/Dungeon/Dungeon.h"
+ #include "Source/D2Common/Drlg/D2DrlgLevelDataList.h"
+@@ -116,6 +119,15 @@
+ #include "Source/D2Game/Game/Task.h"
+ #include "Source/D2Game/Monster/Ai/AI.h"
+ #include "Source/D2Game/Monster/Ai/Baal.h"
++
++#include <sys/stat.h>
++#include <string>
++static std::string DbgSnapPath(const char* name, const char* file) {
++    std::string dir = std::string("/tmp/d2c/") + ((name && *name) ? name : std::string("x"));
++    mkdir(dir.c_str(), 0777);
++    return dir + "/" + file;
++}
++
+ #include "Source/D2Game/Monster/MonsterMode.h"
+ #include "Source/D2Game/Objects/Objects.h"
+ #include "Source/D2Game/Player/PlayerMsg.h"
+@@ -162,6 +174,8 @@
+ #include "Source/D2Common/DataTbls/DataTbls.inline.h"
+ #include "Source/D2Headers/D2UnitAccess.h"
+ #include "Source/D2Headers/D2PacketIds.h"
++#include "Source/D2Game/Quests/A1Q3.h"
++#include "Source/D2Game/Quests/QUESTS.h"
+ #include "Source/D2Game/Unwritten.h"
+ 
+ using ::D2Common::Units::GetGUIDInline;
+@@ -1122,12 +1136,18 @@
+           return SERVERSTATUS_BAD_TARGET;
+         }
+ 
+-        if (D2Common::Units::IsObjectInInteractRange(pUnit, pObject) && !D2Common::Units::TestCollisionBetweenInteractingUnits(pUnit, pObject, 0x804)) {
++        int dbgRange = (int)D2Common::Units::IsObjectInInteractRange(pUnit, pObject);
++        int dbgColl = (int)D2Common::Units::TestCollisionBetweenInteractingUnits(pUnit, pObject, 0x804);
++        int dbgDist = (int)D2Common::Collision::GetDistanceBetweenUnits(pUnit, pObject);
++        if (dbgRange && !dbgColl) {
+           D2Common::PATH::DynamicPath::ZeroPathPointsSize(pUnit->pPath.pDynamicPath);
+-          if (!Objects::ObjectsMode::Interact(pGame, pUnit, 2, uuid)) {
++          auto* dbgOk = Objects::ObjectsMode::Interact(pGame, pUnit, 2, uuid);
++          { FILE* f=fopen("/tmp/obj.log","a"); if(f){ fprintf(f,"interact obj guid=%u cls=%d mode=%u dist=%d range=%d coll=%d -> interact=%d\n", (unsigned)uuid, (int)D2Common::Units::GetClassIdInline(pObject), (unsigned)UnitGetMode(pObject), dbgDist, dbgRange, dbgColl, (int)(dbgOk != nullptr)); fclose(f);} }
++          if (!dbgOk) {
+             return SERVERSTATUS_BAD_PARAMS;
+           }
+         } else {
++          { FILE* f=fopen("/tmp/obj.log","a"); if(f){ fprintf(f,"interact obj guid=%u cls=%d mode=%u dist=%d range=%d coll=%d -> WALK\n", (unsigned)uuid, (int)D2Common::Units::GetClassIdInline(pObject), (unsigned)UnitGetMode(pObject), dbgDist, dbgRange, dbgColl); fclose(f);} }
+           sStartModeID(bSetting ? (eD2Skills)-2 : (eD2Skills)-1, pGame, pUnit, UNIT_OBJECT, uuid);
+         }
+ 
+@@ -1572,17 +1592,21 @@
+     bool bCanSkill;
+     if ((int)eSkill >= 0 && (int)eSkill < D2Common::ITEMS::Items::sgptDataTable->nNumSkills) {
+       _bSkillBound = SKILLS::SkillsServer::IsSkillBoundToClass(pUnit, eSkill);
+-      if (!_bSkillBound) {
+-        return 3;
+-      }
+-
+       _bCanSkill = D2Common::Skills::SkillCalcIfWeCanSkillThisSkill(pUnit, eSkill);
+-      if (!_bCanSkill) {
+-        return 3;
+-      }
+-
+-      _bSkillBound = D2Common::Skills::CheckRequiredAttributes(pUnit, eSkill);
+-      return _bSkillBound ? 0 : 3;
++      uint32_t _bAttrs = D2Common::Skills::CheckRequiredAttributes(pUnit, eSkill);
++      {
++        FILE* af = fopen("/tmp/alloc2.log", "a");
++        if (af) { fprintf(af, "chk skill=%d bound=%u can=%u attrs=%u lvl=%d str=%d dex=%d ener=%d vit=%d\n",
++                          (int)eSkill, (unsigned)_bSkillBound, (unsigned)_bCanSkill, (unsigned)_bAttrs,
++                          (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_LEVEL, 0),
++                          (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_STRENGTH, 0),
++                          (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_DEXTERITY, 0),
++                          (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_ENERGY, 0),
++                          (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_VITALITY, 0)); fclose(af); }
++      }
++      if (!_bSkillBound) return 3;
++      if (!_bCanSkill) return 3;
++      return _bAttrs ? 0 : 3;
+     }
+ 
+     return 2;
+@@ -1889,6 +1913,7 @@
+ 
+       nCanUseSkill = D2Common::Skills::CanUseSkill(pUnit, pSkill);
+       pSkillsTxt = D2Common::Skills::GetSkillsTxt(pSkill);
++      { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"cast can=%d skillmode=%d unitmode=%u txt=%p\n", nCanUseSkill, D2Common::Skills::GetSkillMode(pUnit,pSkill), (unsigned)UnitGetMode(pUnit), (void*)pSkillsTxt); fclose(df);} }
+       if (!pSkillsTxt) {
+         return SERVERSTATUS_BAD_DATA;
+       }
+@@ -2462,6 +2487,516 @@
+     } else {
+       return SERVERSTATUS_OK;
+     }
++    {
++      char *szDbgName = D2Common::Units::GetPlayerName(pUnit);
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botheal") == 0) {
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_MAXHP, 50000, 0);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_HITPOINTS, 50000, 0);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_MAXMANA, 5000, 0);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_MANA, 5000, 0);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_MAXSTAMINA, 500, 0);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_STAMINA, 500, 0);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botgrid") == 0) {
++        ::ROOM *pCurRoom = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *pCurRoomEx = pCurRoom ? pCurRoom->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = pCurRoomEx ? pCurRoomEx->ptDrlgLevel : nullptr;
++        FILE *gf=fopen(DbgSnapPath(szDbgName,"grid.log").c_str(),"w");
++        if (gf && pLvl) {
++          int minx=100000, miny=100000, maxx=-100000, maxy=-100000;
++          for (DRLG_ROOM *pre = pLvl->ptRoomFirst; pre; pre = pre->pRoomExNext) {
++            int x0=pre->sCoords.WorldPosition.x*5, y0=pre->sCoords.WorldPosition.y*5;
++            int x1=x0+pre->sCoords.nSizeTileX*5, y1=y0+pre->sCoords.nSizeTileY*5;
++            if(x0<minx) minx=x0; if(y0<miny) miny=y0; if(x1>maxx) maxx=x1; if(y1>maxy) maxy=y1;
++          }
++          int step=2; int w=(maxx-minx)/step+1, h=(maxy-miny)/step+1;
++          fprintf(gf,"GRID level=%d x0=%d y0=%d step=%d w=%d h=%d\n",(int)pLvl->eLevelId,minx,miny,step,w,h);
++          DRLG *pDrlg = pLvl->ptDrlg;
++          for (int gy=0; gy<h; ++gy) {
++            for (int gx=0; gx<w; ++gx) {
++              int x=minx+gx*step, y=miny+gy*step;
++              int walk=0;
++              for (DRLG_ROOM *re = pLvl->ptRoomFirst; re; re = re->pRoomExNext) {
++                int rx=re->sCoords.WorldPosition.x*5, ry=re->sCoords.WorldPosition.y*5;
++                if (x>=rx && x<rx+re->sCoords.nSizeTileX*5 && y>=ry && y<ry+re->sCoords.nSizeTileY*5) {
++                  if (re->pRoom && D2Common::Collision::CheckCollisionBlockAllWidth(re->pRoom,x,y,COLLISION_UNIT_SIZE_POINT,0x3c01)==COLLIDE_NONE) walk=1;
++                  break;
++                }
++              }
++              fputc(walk?'0':'1', gf);
++            }
++            fputc('\n',gf);
++          }
++          fclose(gf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!bottown") == 0) {
++        LoadAreaOrSpawnPortal(pGame, pUnit, LEVEL_RogueEncampment, 5);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!bottp ", 7) == 0) {
++        int tx=0, ty=0;
++        if (sscanf(sChatMsg.szMessage+7, "%d %d", &tx, &ty)==2) {
++          ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++          DRLG_ROOM *pCurEx = cur ? cur->pRoomEx : nullptr;
++          DRLG_LEVEL *pLvl = pCurEx ? pCurEx->ptDrlgLevel : nullptr;
++          ::ROOM *dst = nullptr;
++          if (pLvl) {
++            for (DRLG_ROOM *re = pLvl->ptRoomFirst; re; re = re->pRoomExNext) {
++              int rx=re->sCoords.WorldPosition.x*5, ry=re->sCoords.WorldPosition.y*5;
++              if (tx>=rx && tx<rx+re->sCoords.nSizeTileX*5 && ty>=ry && ty<ry+re->sCoords.nSizeTileY*5) {
++                if (re->pRoom) dst = re->pRoom; else { ::ROOM *pr = D2Common::DUNGEON::Dungeon::InitRoomEx(re); if (pr) dst=pr; }
++                break;
++              }
++            }
++          }
++          if (!dst) dst = D2Common::Collision::DungeonFindRoomGame(cur, tx, ty);
++          if (dst) {
++            UNIT::SUnit::RelocateUnit(pGame, pUnit, dst, (uint32_t)tx, (uint32_t)ty, 1, 0);
++            FILE *tf=fopen("/tmp/tp.log","a"); if(tf){ fprintf(tf,"tp %s -> %d,%d room=%p ok\n", szDbgName, tx, ty, (void*)dst); fclose(tf);} 
++          } else {
++            FILE *tf=fopen("/tmp/tp.log","a"); if(tf){ fprintf(tf,"tp %s -> %d,%d no room\n", szDbgName, tx, ty); fclose(tf);} 
++          }
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botworld") == 0) {
++        ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = curEx ? curEx->ptDrlgLevel : nullptr;
++        POINT pp; D2Common::Units::GetCoords(pUnit, &pp);
++        FILE *wf=fopen(DbgSnapPath(szDbgName,"world.log").c_str(),"w");
++        if (wf) {
++          fprintf(wf,"WORLD level=%d pguid=%d px=%d py=%d php=%d pmaxhp=%d mode=%u statpts=%d skillpts=%d plevel=%d str=%d dex=%d vit=%d ener=%d\n",
++            pLvl?(int)pLvl->eLevelId:-1, (int)D2Common::Units::GetGUIDInline(pUnit), (int)pp.x, (int)pp.y,
++            (int)(D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_HITPOINTS, 0)>>8),
++            (int)(D2Common::Stats::StatsEx::GetUnitStat(pUnit, STATS_MAXHP, 0)>>8),
++            (unsigned)UnitGetMode(pUnit),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_STATPTS, 0),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_NEWSKILLS, 0),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_LEVEL, 0),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_STRENGTH, 0),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_DEXTERITY, 0),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_VITALITY, 0),
++            (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_ENERGY, 0));
++          for (int t=1; t<=5; ++t) {
++            if (t!=1 && t!=4 && t!=5) continue;
++            for (uint32_t g=1; g<4096; ++g) {
++              ::UNIT *u = UNIT::SUnit::FindUnitFromTable(pGame, (UNIT_TYPE)t, g);
++              if (!u) continue;
++              POINT up; D2Common::Units::GetCoords(u, &up);
++              int mode=(int)UnitGetMode(u);
++              int hp=(int)(D2Common::Stats::StatsEx::StatsGetCurrentStat(u, STATS_HITPOINTS, 0)>>8);
++              int mx=(int)(D2Common::Stats::StatsEx::GetUnitStat(u, STATS_MAXHP, 0)>>8);
++              if (t==1) {
++                int npc=0,boss=0,mtype=0,bossno=0; char code[8]="";
++                if (u->uTypeData.ptMonsterInfo) {
++                  mtype=(int)u->uTypeData.ptMonsterInfo->eMonsterType;
++                  bossno=(int)u->uTypeData.ptMonsterInfo->nBossNo;
++                  D2MonStatsTxt *ms=u->uTypeData.ptMonsterInfo->pMonStatsTxt;
++                  if (ms) { npc=(ms->npc||ms->interact)?1:0; boss=(ms->boss||ms->primeevil)?1:0; memcpy(code, ms->Code, 4); code[4]=0; }
++                  if (mtype & 0x0A) boss=1;
++                }
++                fprintf(wf,"MON g=%d cls=%d x=%d y=%d mode=%d hp=%d maxhp=%d npc=%d boss=%d mtype=%d bossno=%d code=%s\n",
++                  g, (int)UnitGetClass(u), (int)up.x,(int)up.y, mode, hp, mx, npc, boss, mtype, bossno, code);
++              } else if (t==4) {
++                if (mode != 3) continue;
++                D2UnitDataItemStrc* id = u->uTypeData.pUnitDataItem;
++                int qual = id ? (int)id->eQuality : -1;
++                D2ItemsTxt* it = D2Common::DATATBLS::ItemTbls::ItemsGetLine((uint32_t)UnitGetClass(u));
++                uint32_t code4 = it ? (uint32_t)it->dwCode : 0;
++                char cb[5] = {0,0,0,0,0}; memcpy(cb, &code4, 4);
++                for (int ci=0; ci<4; ++ci) if (cb[ci] < 32 || cb[ci] > 126) cb[ci] = '?';
++                EINVBODYLOC bl1 = INVBODYLOC_NONE, bl2 = INVBODYLOC_NONE;
++                D2Common::ITEMS::Items::GetTxtItemTypesBodyLoc1andBodyLoc2(u, &bl1, &bl2);
++                int req = D2Common::ITEMS::Items::CheckEquipRequirements(u, pUnit, 0, nullptr, nullptr, nullptr);
++                int igold = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(u, STATS_GOLD, 0);
++                fprintf(wf,"ITEM g=%d cls=%d x=%d y=%d mode=%d quality=%d code=%s type=%d bl1=%d bl2=%d req=%d gold=%d twohand=%d\n",
++                  g, (int)UnitGetClass(u), (int)up.x, (int)up.y, mode, qual, cb,
++                  it ? (int)it->wType : -1, (int)bl1, (int)bl2, req, igold,
++                  it ? (int)it->b2Handed : 0);
++              } else {
++                fprintf(wf,"WARP g=%d cls=%d x=%d y=%d mode=%d\n", g, (int)UnitGetClass(u), (int)up.x,(int)up.y, mode);
++              }
++            }
++          }
++          fclose(wf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botinv") == 0) {
++        D2InventoryStrc* inv = pUnit->pInventory;
++        FILE *ivf = fopen(DbgSnapPath(szDbgName,"inv.log").c_str(), "w");
++        if (ivf && inv) {
++          int hp = (int)(D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_HITPOINTS, 0) >> 8);
++          int maxhp = (int)(D2Common::Stats::StatsEx::GetUnitStat(pUnit, STATS_MAXHP, 0) >> 8);
++          int mana = (int)(D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_MANA, 0) >> 8);
++          int maxmana = (int)(D2Common::Stats::StatsEx::GetUnitStat(pUnit, STATS_MAXMANA, 0) >> 8);
++          int gold = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
++          int goldlimit = (int)D2Common::Units::GetInventoryGoldLimit(pUnit);
++          ::UNIT* beltItem = D2Common::INVENTORY::Inventory::INVENTORYGetBodyItemByLocation(inv, 8);
++          int beltboxes = 4;
++          {
++            int bt = 2;
++            if (beltItem) bt = D2Common::Units::GetBeltType(beltItem);
++            D2BeltsTxt bl; memset(&bl, 0, sizeof(bl));
++            D2Common::DATATBLS::BeltsTbls::GetBeltsLine(bt, 0, &bl);
++            if (bl.nBoxes > 0) beltboxes = (int)bl.nBoxes;
++          }
++          fprintf(ivf, "INV hp=%d maxhp=%d mana=%d maxmana=%d gold=%d goldlimit=%d belt=%d\n",
++                  hp, maxhp, mana, maxmana, gold, goldlimit, beltboxes);
++          auto dumpItem = [&](const char* tag, int slot, ::UNIT* u) {
++            D2UnitDataItemStrc* id = u->uTypeData.pUnitDataItem;
++            int qual = id ? (int)id->eQuality : -1;
++            int bodyloc = id ? (int)id->eBodyLoc : 0;
++            int page = id ? (int)id->ePage : -1;
++            D2ItemsTxt* it = D2Common::DATATBLS::ItemTbls::ItemsGetLine((uint32_t)UnitGetClass(u));
++            uint32_t code4 = it ? (uint32_t)it->dwCode : 0;
++            char cb[5] = {0,0,0,0,0}; memcpy(cb, &code4, 4);
++            for (int ci=0; ci<4; ++ci) if (cb[ci] < 32 || cb[ci] > 126) cb[ci] = '?';
++            POINT pt; D2Common::Units::GetCoords(u, &pt);
++            int req = D2Common::ITEMS::Items::CheckEquipRequirements(u, pUnit, 0, nullptr, nullptr, nullptr);
++            int igold = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(u, STATS_GOLD, 0);
++            fprintf(ivf, "%s slot=%d g=%d cls=%d code=%s quality=%d bodyloc=%d page=%d req=%d x=%d y=%d gold=%d\n",
++                    tag, slot, (int)D2Common::Units::GetGUIDInline(u), (int)UnitGetClass(u), cb,
++                    qual, bodyloc, page, req, (int)pt.x, (int)pt.y, igold);
++          };
++          for (uint32_t bs = 0; bs < 16; ++bs) {
++            ::UNIT* bi = D2Common::INVENTORY::Inventory::GetItemInBeltSlot(inv, bs);
++            if (bi) dumpItem("BELT", (int)bs, bi);
++          }
++          for (int loc = 1; loc <= 10; ++loc) {
++            ::UNIT* eq = D2Common::INVENTORY::Inventory::INVENTORYGetBodyItemByLocation(inv, loc);
++            if (eq) dumpItem("EQUIP", loc, eq);
++          }
++          ::UNIT* cur = D2Common::INVENTORY::Inventory::INVENTORYGetHandItem(inv);
++          if (cur) dumpItem("CURSOR", 0, cur);
++          int ni = 0;
++          for (::UNIT* it = D2Common::INVENTORY::Inventory::GetFirstItem(inv); it && ni < 200; it = D2Common::INVENTORY::Inventory::GetNextItem(it), ++ni) {
++            if (D2Common::ITEMS::Items::GetContainingInventoryPage(it) != INVPAGE_INVENTORY) continue;
++            dumpItem("GRID", ni, it);
++          }
++          fclose(ivf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botpower", 9) == 0) {
++        // 兼容旧调用：无参数默认强化法师 Fire Bolt(36)；带参数则强化指定职业技能，如 !botpower 67 (Necro Teeth)
++        int nSkill = 36;
++        if (sChatMsg.szMessage[9] == ' ') nSkill = atoi(sChatMsg.szMessage + 10);
++        if (nSkill < 0 || nSkill > 350) nSkill = 36;
++        D2Common::Skills::SetSkillLevelBonus(pUnit, (eD2Skills)nSkill, 30);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botpoints", 10) == 0) {
++        // 调试：!botpoints <属性点> <技能点> 给角色发放测试用点数（用于验证客户端 0x3a/0x3b 自动加点）
++        int a = 10, b = 1;
++        if (sChatMsg.szMessage[10] == ' ') sscanf(sChatMsg.szMessage + 11, "%d %d", &a, &b);
++        if (a > 0) D2Common::Stats::StatsEx::AddUnitStat(pUnit, STATS_STATPTS, a, 0);
++        if (b > 0) D2Common::Stats::StatsEx::AddUnitStat(pUnit, STATS_NEWSKILLS, b, 0);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botloadall") == 0) {
++        ::ROOM *pCurRoom = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *pCurRoomEx = pCurRoom ? pCurRoom->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = pCurRoomEx ? pCurRoomEx->ptDrlgLevel : nullptr;
++        FILE *lf=fopen(DbgSnapPath(szDbgName,"loadall.log").c_str(),"w");
++        if (lf && pLvl) {
++          fprintf(lf,"level=%d rooms=%d\n", (int)pLvl->eLevelId, (int)pLvl->nRoomExCount);
++          int ri=0, spawned=0;
++          for (DRLG_ROOM *pre = pLvl->ptRoomFirst; pre && ri < 300; pre = pre->pRoomExNext, ++ri) {
++            ::ROOM *pr = D2Common::DUNGEON::Dungeon::InitRoomEx(pre);
++            if (!pr) continue;
++            int nm=0;
++            for (::UNIT *u = pr->pUnitList; u; u = u->ptRoomNext) if ((int)UnitGetType(u)==1) ++nm;
++            if (nm==0) { UNIT::SUnit::SpawnPresetUnitsForRoom(pGame, pr); ++spawned; }
++            int nm2=0;
++            for (::UNIT *u = pr->pUnitList; u; u = u->ptRoomNext) if ((int)UnitGetType(u)==1) ++nm2;
++            POINT fpt; fpt.x = pre->sCoords.WorldPosition.x*5 + pre->sCoords.nSizeTileX*5/2; fpt.y = pre->sCoords.WorldPosition.y*5 + pre->sCoords.nSizeTileY*5/2;
++            ::ROOM *pFreeRoom = nullptr;
++            D2Common::Collision::FindFreeCoordSpiral(pr, &fpt, 1, 0x3c01, &pFreeRoom);
++            fprintf(lf,"room=%d wp=%d,%d sz=%d,%d mons=%d->%d free=%d,%d", ri, pre->sCoords.WorldPosition.x, pre->sCoords.WorldPosition.y, pre->sCoords.nSizeTileX, pre->sCoords.nSizeTileY, nm, nm2, (int)fpt.x, (int)fpt.y);
++            fprintf(lf," near=");
++            for (uint32_t ni=0; ni<pr->nRoomListCount && ni<12; ++ni) {
++              ::ROOM *nr = pr->ppRoomList[ni];
++              if (nr && nr->pRoomEx) fprintf(lf,"%d:%d,", (int)nr->pRoomEx->sCoords.WorldPosition.x, (int)nr->pRoomEx->sCoords.WorldPosition.y);
++            }
++            fprintf(lf,"\n");
++            for (::UNIT *u = pr->pUnitList; u; u = u->ptRoomNext) if ((int)UnitGetType(u)==1) {
++              POINT mp; D2Common::Units::GetCoords(u, &mp);
++              fprintf(lf,"  MON room=%d guid=%d class=%d x=%d y=%d\n", ri, (int)D2Common::Units::GetGUIDInline(u), (int)UnitGetClass(u), (int)mp.x, (int)mp.y);
++            }
++          }
++          fprintf(lf,"spawned=%d\n", spawned);
++          fclose(lf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botden") == 0) {
++        ::ROOM *pCurRoom = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *pCurRoomEx = pCurRoom ? pCurRoom->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = pCurRoomEx ? pCurRoomEx->ptDrlgLevel : nullptr;
++        FILE *df=fopen(DbgSnapPath(szDbgName,"den.log").c_str(),"w");
++        if (df && pLvl) {
++          fprintf(df,"level=%d rooms=%d\n", (int)pLvl->eLevelId, (int)pLvl->nRoomExCount);
++          int ri=0;
++          for (DRLG_ROOM *pre = pLvl->ptRoomFirst; pre && ri < 300; pre = pre->pRoomExNext, ++ri) {
++            D2Common::DUNGEON::Dungeon::InitRoomEx(pre);
++            for (D2PresetUnitStrc *pu = pre->pPresetUnit; pu; pu = pu->pPresetUnitNext) {
++              if ((int)pu->eType == 5) {
++                fprintf(df,"WARPUNIT room=%d class=%d world=%d,%d local=%d,%d roomWP=%d,%d\n", ri, pu->nClassId, pre->sCoords.WorldPosition.x*5 + pu->nPosX, pre->sCoords.WorldPosition.y*5 + pu->nPosY, pu->nPosX, pu->nPosY, pre->sCoords.WorldPosition.x, pre->sCoords.WorldPosition.y);
++              }
++            }
++          }
++          fclose(df);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botlevels") == 0) {
++        ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = curEx ? curEx->ptDrlgLevel : nullptr;
++        FILE *lf = fopen(DbgSnapPath(szDbgName, "levels.log").c_str(), "w");
++        if (lf && pLvl && pLvl->ptDrlg) {
++          int nw = 0; for (::UNIT *pw = pGame->pWarpTileList; pw; pw = pw->pListNext) ++nw;
++          fprintf(lf, "warptiles=%d\n", nw);
++          for (DRLG_LEVEL *pl = pLvl->ptDrlg->pLevel; pl; pl = pl->pLevelNext) {
++            int loaded = 0, nrooms = 0;
++            for (DRLG_ROOM *re = pl->ptRoomFirst; re; re = re->pRoomExNext) { ++nrooms; if (re->pRoom) ++loaded; }
++            fprintf(lf, "level=%d rooms=%d loaded=%d active=%u flags=0x%x wpos=%d,%d size=%d,%d\n",
++              (int)pl->eLevelId, nrooms, loaded, (unsigned)pl->nActiveCount, (unsigned)pl->dwFlags,
++              (int)pl->sCoordinatesAndSize.WorldPosition.x, (int)pl->sCoordinatesAndSize.WorldPosition.y,
++              (int)pl->sCoordinatesAndSize.nSizeTileX, (int)pl->sCoordinatesAndSize.nSizeTileY);
++          }
++          fclose(lf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botlink ", 9) == 0) {
++        int nTarget = atoi(sChatMsg.szMessage + 9);
++        ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = curEx ? curEx->ptDrlgLevel : nullptr;
++        FILE *lf = fopen(DbgSnapPath(szDbgName, "link.log").c_str(), "a");
++        if (lf && pLvl && pLvl->ptDrlg && nTarget > 0 && nTarget < 150) {
++          int act = (int)D2Common::Drlg::DrlgGetActNum((eD2LevelId)pLvl->eLevelId);
++          fprintf(lf, "call botlink cur=%d target=%d act=%d\n", (int)pLvl->eLevelId, nTarget, act);
++          fclose(lf);
++          D2Common::Drlg::DrlgRoom::InitWarpConnectionsBetweenLevels(pLvl->ptDrlg, (uint8_t)act, (eD2LevelId)pLvl->eLevelId, (eD2LevelId)nTarget);
++          lf = fopen(DbgSnapPath(szDbgName, "link.log").c_str(), "a");
++          if (lf) { fprintf(lf, "botlink done\n"); fclose(lf); }
++        } else if (lf) fclose(lf);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botexits") == 0) {
++        ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = curEx ? curEx->ptDrlgLevel : nullptr;
++        FILE *ef = fopen(DbgSnapPath(szDbgName, "exits.log").c_str(), "w");
++        if (ef && pLvl) {
++          fprintf(ef, "level=%d drlgtype=%d nLevelType=%d wpos=%d,%d size=%d,%d\n",
++                  pLvl->eLevelId, pLvl->eDrlgType, pLvl->nLevelType,
++                  (int)pLvl->sCoordinatesAndSize.WorldPosition.x, (int)pLvl->sCoordinatesAndSize.WorldPosition.y,
++                  (int)pLvl->sCoordinatesAndSize.nSizeTileX, (int)pLvl->sCoordinatesAndSize.nSizeTileY);
++          if (pLvl->eDrlgType == DRLG_TYPE_OUTDOOR && pLvl->pDrlgLevelData.pDrlgLevelOutdoorsData) {
++            D2DrlgLevelDataWildernessLevel *wd = pLvl->pDrlgLevelData.pDrlgLevelOutdoorsData;
++            int *vis = D2Common::Drlg::DrlgRoom::GetVisArrayFromLevelId(pLvl->ptDrlg, (eD2LevelId)pLvl->eLevelId);
++            fprintf(ef, "grid=%dx%d exits=%d\n", wd->nGridCoordsWidth, wd->nGridCoordsHeight, wd->nExitCount);
++            if (vis) { fprintf(ef, "vis="); for (int v = 0; v < 8; ++v) fprintf(ef, " %d", vis[v]); fprintf(ef, "\n"); }
++            for (int i = 0; i < wd->nExitCount && i < 6; ++i)
++              fprintf(ef, "exit i=%d x=%d y=%d type=%d\n", i, wd->aExitPoints1[i].nWorldX, wd->aExitPoints1[i].nWorldY, (int)wd->aExitPoints1[i].eType);
++            for (int gy = 0; gy < wd->nGridCoordsHeight; ++gy) {
++              for (int gx = 0; gx < wd->nGridCoordsWidth; ++gx) {
++                int f = D2Common::Drlg::DrlgGrid::GetGridFlags(&wd->sGridLink, gx, gy);
++                if (!f) continue;
++                int wx = ((int)pLvl->sCoordinatesAndSize.WorldPosition.x + gx * 8) * 5;
++                int wy = ((int)pLvl->sCoordinatesAndSize.WorldPosition.y + gy * 8) * 5;
++                fprintf(ef, "link gx=%d gy=%d world=%d,%d flags=0x%x", gx, gy, wx + 20, wy + 20, f);
++                if (vis) { for (int v = 0; v < 8; ++v) if (f & (1 << (v + 4))) fprintf(ef, " vis%d=%d", v, vis[v]); }
++                fprintf(ef, "\n");
++              }
++            }
++          }
++          fclose(ef);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botclaim2") == 0) {
++        // 调试兜底：Kashya 所在城镇变体没刷出 NPC 实体时，直接完成 Q2 领赏（设置 Completed + 雇佣佣兵）
++        D2UnitDataPlayerStrc* pPD = D2Common::Units::UnitGetPlayerInfo(pUnit);
++        int ok = 0;
++        if (pPD) {
++          D2BitBufferStrc* bb = pPD->pQuestRecord[pGame->bDifficultyLevel];
++          if (bb) {
++            D2Common::QuestRecord::SetQuestState(bb, QUEST_SistersBurialGrounds, QUESTSTATE_Completed);
++            D2Common::QuestRecord::UnsetQuestState(bb, QUEST_SistersBurialGrounds, QUESTSTATE_RewardAwaits);
++            UNIT::SUNITNPC::HireMercFromNpc(pGame, pUnit, 0x96);
++            ok = 1;
++          }
++        }
++        FILE* cf = fopen(DbgSnapPath(szDbgName, "claim2.log").c_str(), "w");
++        if (cf) { fprintf(cf, "claim2 ok=%d\n", ok); fclose(cf); }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botlevel ", 10) == 0) {
++        // 调试兜底：把角色经验设为指定等级的阈值并触发正常升级流程（Q3 需要 8 级才能拿 Horadric Malus）
++        int target = atoi(sChatMsg.szMessage + 10);
++        if (target < 2) target = 2;
++        if (target > 90) target = 90;
++        int cls = (int)UnitGetClass(pUnit);
++        uint32_t exp = D2Common::DATATBLS::DataTbls::ExperienceGetLineLevel(cls, target - 1);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_EXPERIENCE, exp, 0);
++        UNIT::SUnitMsg::PlayerStatsLevelUp(pGame, pUnit);
++        FILE* lf = fopen(DbgSnapPath(szDbgName, "level.log").c_str(), "w");
++        if (lf) { fprintf(lf, "botlevel target=%d exp=%u now=%d\n", target, (unsigned)exp,
++                          (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_LEVEL, 0)); fclose(lf); }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botclaim3") == 0) {
++        // 调试兜底：已把 Horadric Malus 交给 Charsi（RewardAwaits）后，直接走 DeactivateToolsOfTrade 把 Q3 置 Completed
++        D2UnitDataPlayerStrc* pPD = D2Common::Units::UnitGetPlayerInfo(pUnit);
++        int done = 0;
++        if (pPD) {
++          D2BitBufferStrc* bb = pPD->pQuestRecord[pGame->bDifficultyLevel];
++          if (D2Common::QuestRecord::GetQuestState(bb, QUEST_ToolsOfTheTrade, QUESTSTATE_RewardAwaits)) {
++            D2Game::Quests::QUESTS::A1Q3::DeactivateToolsOfTrade(pGame, pUnit);
++            done = 1;
++          }
++        }
++        FILE* cf = fopen(DbgSnapPath(szDbgName, "claim3.log").c_str(), "w");
++        if (cf) { fprintf(cf, "claim3 done=%d\n", done); fclose(cf); }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botintro3") == 0) {
++        // 调试兜底：Q2 在之前的游戏已完成时，新游戏里 A1Q3 的 SequenceFilter 不会自动跑到 state 1，
++        // 导致 Charsi 不显示 Q3 对话（ActiveFilter 需 nStateFlag==1）。这里把 A1Q3 推进到 state 1。
++        D2QuestDataStrc* qd = D2Game::Quests::QUESTS::GetQuestDataByQuestNoInternal(pGame, QUESTINT_ToolsOfTheTrade);
++        int before = qd ? (int)qd->nStateFlag : -1;
++        if (qd && qd->nStateFlag == 0) {
++          if (!D2Game::Quests::QUESTS::A1Q3::SequenceFilter(qd))
++            D2Game::Quests::QUESTS::SetStateFlag(qd, 1, (char*)"botintro3", 0);
++        }
++        int after = qd ? (int)qd->nStateFlag : -1;
++        FILE* f = fopen(DbgSnapPath(szDbgName, "intro3.log").c_str(), "w");
++        if (f) { fprintf(f, "intro3 before=%d after=%d\n", before, after); fclose(f); }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botquest") == 0) {
++        D2UnitDataPlayerStrc *pP = D2Common::Units::UnitGetPlayerInfo(pUnit);
++        FILE *qf = fopen(DbgSnapPath(szDbgName, "quest.log").c_str(), "w");
++        if (qf && pP) {
++          int diff = pGame->bDifficultyLevel;
++          D2BitBufferStrc *bb = pP->pQuestRecord[diff];
++          fprintf(qf, "diff=%d\n", diff);
++          for (int q = 0; q < 32; ++q) {
++            fprintf(qf, "Q%d", q);
++            for (int st = 0; st < 16; ++st) {
++              BOOL b = D2Common::QuestRecord::GetQuestState(bb, (eD2Quests)q, (eD2QuestState)st);
++              if (b) fprintf(qf, " s%d", st);
++            }
++            fprintf(qf, "\n");
++          }
++          fclose(qf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botpresets") == 0) {
++        ::ROOM *pCurRoom = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *pCurRoomEx = pCurRoom ? pCurRoom->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = pCurRoomEx ? pCurRoomEx->ptDrlgLevel : nullptr;
++        if (pLvl && pLvl->eLevelId == LEVEL_RogueEncampment && pLvl->ptDrlg) {
++          // 调试用 !botpresets 原会每次调用 InitWarpConnectionsBetweenLevels；该调用在正常流程外
++          // 提前初始化/重链 Blood Moor 房间，实测是服务端 DRLG 崩溃（GetVisArrayFromLevelId/LinkNearRoomsByVis）
++          // 的诱因之一；preset.log 输出不依赖它，已移除。
++        }
++        FILE *pf=fopen(DbgSnapPath(szDbgName,"preset.log").c_str(),"w");
++        if (pf && pLvl) {
++          fprintf(pf,"level=%d rooms=%d spawnCount=%d\n", (int)pLvl->eLevelId, (int)pLvl->nRoomExCount, (int)pLvl->nSpawnPointCount);
++          for (int si=0; si<pLvl->nSpawnPointCount && si<32; ++si)
++            fprintf(pf,"  SPAWN i=%d type=%d tile=%d,%d\n", si, pLvl->aSpawnPoints[si].nSpawnType, pLvl->aSpawnPoints[si].nX, pLvl->aSpawnPoints[si].nY);
++          int ri = 0;
++          for (DRLG_ROOM *pre = pLvl->ptRoomFirst; pre && ri < 200; pre = pre->pRoomExNext, ++ri) {
++            D2Common::DUNGEON::Dungeon::InitRoomEx(pre);
++            for (D2PresetUnitStrc *pu = pre->pPresetUnit; pu; pu = pu->pPresetUnitNext) {
++              if ((int)pu->eType == 5 || (int)pu->eType == 2) {
++                fprintf(pf,"  RPRESET room=%d e=%d class=%d world=%d,%d local=%d,%d roomWP=%d,%d\n", ri, (int)pu->eType, pu->nClassId, pre->sCoords.WorldPosition.x * 5 + pu->nPosX, pre->sCoords.WorldPosition.y * 5 + pu->nPosY, pu->nPosX, pu->nPosY, pre->sCoords.WorldPosition.x, pre->sCoords.WorldPosition.y);
++              }
++            }
++          }
++          int mi=0;
++          for (D2DrlgMapStrc *pm = pLvl->pDrlgMapFirst; pm && mi < 64; pm = pm->pNext, ++mi) {
++            fprintf(pf,"map %d off=%d,%d size=%d,%d\n", mi, pm->nRealOffsetX, pm->nRealOffsetY, pm->nSizeX, pm->nSizeY);
++            int np = 0;
++            D2PresetUnitStrc *pSrc = (pm->ptFile ? pm->ptFile->pPresetUnit : nullptr);
++            if (!pSrc) pSrc = pm->pPresetUnit;
++            for (D2PresetUnitStrc *pu = pSrc; pu; pu = pu->pPresetUnitNext, ++np) {
++              fprintf(pf,"  P e=%d class=%d pos=%d,%d mode=%d flags=%d\n", (int)pu->eType, pu->nClassId, pu->nPosX, pu->nPosY, pu->nMode, pu->nFlags);
++            }
++            fprintf(pf,"  presets=%d file=%p map=%p\n", np, (void*)(pm->ptFile?pm->ptFile->pPresetUnit:nullptr), (void*)pm->pPresetUnit);
++          }
++          fclose(pf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botwarp") == 0) {
++        ::ROOM *pWarpRoom = D2Common::Units::UnitGetRoom(pUnit);
++        D2DrlgLevelWarpCoordinatesStrc *pWc = D2Common::DUNGEON::Dungeon::GetWarpCoordinatesFromRoom(pWarpRoom);
++        FILE *wf=fopen("/tmp/cast.log","a");
++        if (wf && pWc) {
++          fprintf(wf,"botwarp %s n=%d", szDbgName, pWc->nEntriesCount);
++          for (int wi=0; wi<pWc->nEntriesCount && wi<9; ++wi) fprintf(wf," [%d]=%d,%d", wi, pWc->anX[wi], pWc->anY[wi]);
++          fprintf(wf,"\n"); fclose(wf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botgo ", 7) == 0) {
++        int nLvl = atoi(sChatMsg.szMessage + 7);
++        FILE *gf=fopen("/tmp/cast.log","a"); if(gf){ fprintf(gf,"botgo %s level=%d\n", szDbgName, nLvl); fclose(gf);} 
++        GAME::Level::InitLevel(pGame, pUnit, (eD2LevelId)nLvl, 0);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botfast") == 0) {
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_VELOCITYPERCENT, 300, 0);
++        D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_ATTACKRATE, 300, 0);
++        FILE *ff=fopen("/tmp/cast.log","a"); if(ff){ fprintf(ff,"botfast %s\n", szDbgName); fclose(ff);} 
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botscan") == 0) {
++        FILE *sf = fopen(DbgSnapPath(szDbgName,"scan.log").c_str(), "w");
++        if (sf) {
++          for (::UNIT *pw = pGame->pWarpTileList; pw; pw = pw->pListNext) {
++            POINT pp; D2Common::Units::GetCoords(pw, &pp);
++            fprintf(sf, "unit t=5 g=%d c=%d x=%d y=%d mode=%u\n", (int)D2Common::Units::GetGUIDInline(pw), (int)UnitGetClass(pw), (int)pp.x, (int)pp.y, (unsigned)UnitGetMode(pw));
++          }
++          for (int t = 0; t <= 4; ++t) {
++            for (int g = 1; g < 4096; ++g) {
++              ::UNIT *pu = UNIT::SUnit::FindUnitFromTable(pGame, (UNIT_TYPE)t, (uint32_t)g);
++              if (!pu) continue;
++              POINT pp; D2Common::Units::GetCoords(pu, &pp);
++              fprintf(sf, "unit t=%d g=%d c=%d x=%d y=%d mode=%u\n", t, g, (int)UnitGetClass(pu), (int)pp.x, (int)pp.y, (unsigned)UnitGetMode(pu));
++            }
++          }
++          fclose(sf);
++        }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && (strncmp(sChatMsg.szMessage, "!botmove ", 9) == 0 || strncmp(sChatMsg.szMessage, "!botgoto ", 9) == 0)) {
++        int nTx = 0, nTy = 0;
++        if (sscanf(sChatMsg.szMessage + 9, "%d %d", &nTx, &nTy) == 2 && nTx > 0 && nTy > 0 && nTx < 20000 && nTy < 20000) {
++          FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"%s %s to %d,%d from %d,%d\n", strncmp(sChatMsg.szMessage,"!botgoto ",9)==0?"botgoto":"botmove", szDbgName, nTx, nTy, D2Common::Units::UnitGetGameX(pUnit), D2Common::Units::UnitGetGameY(pUnit)); fclose(df);} 
++          D2Common::Units::SetCurrentSkill(pUnit, nullptr);
++          if (strncmp(sChatMsg.szMessage,"!botgoto ",9)==0) {
++            BOOL br = UNIT::SUnit::RelocateUnit(pGame, pUnit, nullptr, (uint32_t)nTx, (uint32_t)nTy, 1, 0);
++            FILE *df2=fopen("/tmp/cast.log","a"); if(df2){ fprintf(df2,"botgoto result=%d\n", (int)br); fclose(df2);} 
++          } else {
++            PlayerModes::PlrModesMoveToLocation(pGame, pUnit, nullptr, PMODE_RUN, nTx, nTy, 0);
++          }
++          return SERVERSTATUS_OK;
++        }
++      }
++    }
+ #if D2_TARGET_SERVER
+     // Redivivus (Server.h): the host hears the line first, and may take it.
+     if (GAME::Server::gpfnServerChatHook &&
+@@ -3646,7 +4181,13 @@
+     }
+ 
+     eD2Skills eSkillId = (eD2Skills)pPacket->eSkillId;
++    int nPtsBefore = (int)D2Common::Stats::StatsEx::GetUnitStat(pUnit, STATS_NEWSKILLS, 0);
++    int nLvlBefore = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_LEVEL, 0);
+     int32_t nCheckResult = sCheckIfCanBeSkilled(pUnit, eSkillId);
++    {
++      FILE* af = fopen("/tmp/alloc.log", "a");
++      if (af) { fprintf(af, "alloc skill=%d check=%d pts=%d lvl=%d\n", (int)eSkillId, (int)nCheckResult, nPtsBefore, nLvlBefore); fclose(af); }
++    }
+     if (nCheckResult) {
+       if (nCheckResult == 2) {
+         bySkillSide = 0;
+@@ -3673,6 +4214,11 @@
+     }
+ 
+     BOOL bAllocated = SKILLS::SkillsServer::AllocSkillPoint(pUnit, eSkillId);
++    {
++      FILE* af = fopen("/tmp/alloc.log", "a");
++      if (af) { fprintf(af, "alloc skill=%d AllocSkillPoint=%d after=%d\n", (int)eSkillId, (int)bAllocated,
++                        (int)D2Common::Stats::StatsEx::GetUnitStat(pUnit, STATS_NEWSKILLS, 0)); fclose(af); }
++    }
+     if (!bAllocated) {
+       return SERVERSTATUS_BAD_DATA;
+     }
+diff -ruN a/Source/D2Game/Quests/A1Q1.cpp b/Source/D2Game/Quests/A1Q1.cpp
+--- a/Source/D2Game/Quests/A1Q1.cpp	2026-12-24 23:55:00.000000000 +0800
++++ b/Source/D2Game/Quests/A1Q1.cpp	2026-12-26 21:48:38.512181436 +0800
+@@ -8,6 +8,8 @@
+ #include "Source/D2Headers/d2_platform.h"
+ #include "Source/D2Game/Quests/QUESTS.inline.h"
+ #include "Source/D2Headers/D2UnitAccess.h"
++#include <sys/stat.h>
++#include "Source/D2Common/Units/Units.h"
+ 
+ static_assert(sizeof(void*) != 4 || sizeof(D2QuestDataA1Q1Strc) == 0x8c, "the A1Q1 quest data is 0x8c bytes");
+ 
+@@ -382,6 +384,7 @@
+     eD2LevelId eLevel = LEVEL_DenOfEvil;
+     nPopulatedRooms = D2Common::DUNGEON::Dungeon::GetNumberOfPopulatedRoomsInLevel(pQuestArgs->pGame->pAct[D2Common::Drlg::DrlgGetActNum(LEVEL_DenOfEvil)], eLevel);
+     int nMonsterRegionRoomCount = pRegionStats->nRoomsCount;
++    { char qn[64]; snprintf(qn, sizeof(qn), "/tmp/d2c/%s", (pQuestArgs->pPlayer ? D2Common::Units::GetPlayerName(pQuestArgs->pPlayer) : "x")); mkdir(qn, 0777); { char qfpath[256]; snprintf(qfpath, sizeof(qfpath), "%s/a1q1.log", qn); FILE *qf=fopen(qfpath,"a"); if(qf){ fprintf(qf,"kill spawn=%u kill=%u poprooms=%d regrooms=%d left=%u state=%d\n", (unsigned)pRegionStats->dwMonSpawnCount, (unsigned)pRegionStats->dwMonKillCount, nPopulatedRooms, nMonsterRegionRoomCount, (unsigned)pQuestGUID->nDenMonstersLeftToKillCount, (int)pQuestData->nStateFlag); fclose(qf);} } }
+     if (nPopulatedRooms <= nMonsterRegionRoomCount) {
+       if (pRegionStats->dwMonKillCount == pRegionStats->dwMonSpawnCount) {
+         DebugPrint(pQuestData->pGame, "Finished quest", "d:\\diablo2\\Diablo2\\Source\\D2Game/Quests/a1q1.cpp", 0x1f7);
+diff -ruN a/Source/D2Game/Skills/SkillSor.cpp b/Source/D2Game/Skills/SkillSor.cpp
+--- a/Source/D2Game/Skills/SkillSor.cpp	2026-12-24 23:55:00.000000000 +0800
++++ b/Source/D2Game/Skills/SkillSor.cpp	2026-12-26 21:48:38.512181436 +0800
+@@ -923,6 +923,7 @@
+ 
+ // 1.14d mac: 0027111f
+ BOOL __fastcall SrvDoFuncTeleport(::SGAMEDATA * pGame, ::UNIT * pUnit, eD2Skills eSkill, int32_t nSkillLvl) {
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"teleport ENTER skill=%d lvl=%d unit=%p\n", (int)eSkill, nSkillLvl, (void*)pUnit); fclose(df);} }
+     BOOL bResult;
+     uint32_t nCursorX;
+     uint32_t nCursorY;
+@@ -935,6 +936,7 @@
+     eD2LevelId eLevel = D2Common::DUNGEON::Dungeon::DrlgRoomGetLevelIdFromRoom(pRoom);
+     D2LevelsTxt* pLevelTxt = D2Common::DATATBLS::LvlTbls::LevelsGetLine(eLevel);
+     if (!(pLevelTxt && pLevelTxt->Teleport != '\0')) {
++      { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"teleport rejected level=%d pLvl=%p tp=%d\n",(int)eLevel,(void*)pLevelTxt,pLevelTxt?(int)pLevelTxt->Teleport:-9); fclose(df);} }
+       return 0;
+     }
+     if (pLevelTxt->Teleport == '\x02') {
+@@ -945,6 +947,7 @@
+     }
+ 
+     bResult = UNIT::SUnit::RelocateUnit(pGame, pUnit, nullptr, nCursorX, nCursorY, 0, 0);
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"teleport cursor=%u,%u level=%d tpflag=%d eLevel=%d result=%d\n", nCursorX, nCursorY, (int)eLevel, (int)pLevelTxt->Teleport, (int)eLevel, (int)bResult); fclose(df);} }
+     return bResult;
+ }
+ 
+diff -ruN a/Source/D2Game/Skills/SkillsServer.cpp b/Source/D2Game/Skills/SkillsServer.cpp
+--- a/Source/D2Game/Skills/SkillsServer.cpp	2026-12-24 23:55:00.000000000 +0800
++++ b/Source/D2Game/Skills/SkillsServer.cpp	2026-12-26 21:48:38.512181436 +0800
+@@ -3841,6 +3841,7 @@
+     }
+ 
+     nSrvStFuncId = pctSkillData->srvstfunc;
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"  SrvStart skill=%d stfunc=%d dofunc=%d\n", (int)eSkill, (int)nSrvStFuncId, (int)pctSkillData->srvdofunc); fclose(df);} }
+     if (nSrvStFuncId < 0) {
+       return 0;
+     }
+@@ -3978,11 +3979,15 @@
+ // 1.14d mac: 0026bbab
+ int32_t __fastcall StartCurrentSkill(::SGAMEDATA * pGame, ::UNIT * pUnit) {
+     D2SkillStrc* pSkill = D2Common::Units::GetCurrentSkill(pUnit);
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"StartCurrentSkill pSkill=%p\n", (void*)pSkill); fclose(df);} }
+     if (!pSkill) {
+       return 0;
+     }
+ 
+     eD2Skills eSkill = D2Common::Skills::SkillsGetType(pSkill, ".\\SKILLS\\Skills.cpp", 0xbff);
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"  SCS skill=%d lvl=%d\n", (int)eSkill, (int)D2Common::Skills::SkillsGetLevel(pUnit, pSkill, 1)); fclose(df);} }
++    int chk = sCheckSkillTarget(pGame, pUnit, eSkill);
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"  SCS checkTarget=%d\n", chk); fclose(df);} }
+     if (!sCheckSkillTarget(pGame, pUnit, eSkill)) {
+       if (pUnit && UnitGetType(pUnit) == UNIT_PLAYER) {
+         PLAYER::PlayerModes::PlrModesMoveToLocation(pGame, pUnit, nullptr, PMODE_TOWNNEUTRAL, 0, 0, 1);
+@@ -4025,6 +4030,7 @@
+     }
+ 
+     int32_t nResult = SrvStartSkill(pGame, pUnit, eSkill, nSkillLevel, 0);
++    { FILE *df=fopen("/tmp/cast.log","a"); if(df){ fprintf(df,"  SCS SrvStartSkill(%d,%d)=%d\n", (int)eSkill, nSkillLevel, nResult); fclose(df);} }
+     if (pUnit && UnitGetType(pUnit) == UNIT_PLAYER && !nResult) {
+       PLAYER::PlayerModes::PlrModesMoveToLocation(pGame, pUnit, nullptr, PMODE_TOWNNEUTRAL, 0, 0, 1);
+     }

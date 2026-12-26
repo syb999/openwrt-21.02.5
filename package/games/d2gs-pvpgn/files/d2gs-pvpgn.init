@@ -53,6 +53,10 @@ start_service() {
 	local host d2cs_port d2dbs_port realm
 	host=$(first_host "$(pvpgn_val d2gs_list)")
 	[ -n "$host" ] || host=$(pvpgn_val realm_ip)
+	if [ -z "$host" ]; then
+		host=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+	fi
+	[ -n "$host" ] || host=$(uci -q get network.lan.ipaddr | cut -d/ -f1)
 	[ -n "$host" ] || host=127.0.0.1
 	d2cs_port=$(pvpgn_val d2cs_port); d2cs_port=${d2cs_port:-6113}
 	d2dbs_port=$(pvpgn_val d2dbs_port); d2dbs_port=${d2dbs_port:-6114}

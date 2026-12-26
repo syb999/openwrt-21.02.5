@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=d2gs-pvpgn
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=11
+PKG_RELEASE:=13
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -12,7 +12,7 @@ define Package/d2gs-pvpgn
   SECTION:=games
   CATEGORY:=Games
   TITLE:=Native Diablo II game server for PvPGN (Redivivus)
-  DEPENDS:=+pvpgn
+  DEPENDS:=+pvpgn +d2data-pvpgn
   URL:=https://github.com/jaenster/redivivus
 endef
 
@@ -36,6 +36,7 @@ define Build/Prepare
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/002-musl-execinfo.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/003-max-pool-systems.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/004-enhanced-event-room.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/005-debug-commands.patch
 endef
 
 define Build/Configure

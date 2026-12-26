@@ -2860,6 +2860,158 @@ def _tcp_conn_counts(ports):
     return counts
 
 
+_D2GS_GAMES_CACHE = "/tmp/pvpgn-d2gs-games-cache.json"
+_D2GS_LOG_INIT_TAIL = 8 * 1024 * 1024
+
+
+def _d2gs_state_new():
+    return {"games": {}, "acct": {}, "char": {}}
+
+
+def _d2gs_state_reset(state):
+    state["games"] = {}
+    state["acct"] = {}
+    state["char"] = {}
+
+
+def _d2gs_apply_line(state, line):
+    if "starting Redivivus server:" in line or "HOST EXITING" in line:
+        _d2gs_state_reset(state)
+        return
+    m = re.search(r'rd_game_create\("([^"]*)"\).*-> ok id=(\d+)', line)
+    if m:
+        name, gid = m.group(1), m.group(2)
+        old = state["games"].get(gid) or {}
+        state["games"][gid] = {"name": name, "players": old.get("players", [])}
+        return
+    m = re.search(r'game closed id=(\d+)', line)
+    if m:
+        gid = m.group(1)
+        state["games"].pop(gid, None)
+        for key in list(state["acct"]):
+            if str(state["acct"][key].get("gameid", "")) == gid:
+                state["acct"].pop(key, None)
+        for key in list(state["char"]):
+            if str(state["char"][key].get("gameid", "")) == gid:
+                state["char"].pop(key, None)
+        return
+    m = re.search(r'player enter game=(\d+) ([^/\s]+)/(\S+) level=(\d+)', line)
+    if m:
+        gid, acct, char = m.group(1), m.group(2), m.group(3)
+        g = state["games"].setdefault(gid, {"name": "", "players": []})
+        pair = [acct, char]
+        if pair not in g["players"]:
+            g["players"].append(pair)
+        state["acct"][acct] = {"gameid": gid, "char": char}
+        state["char"][char] = {"gameid": gid, "acct": acct}
+        return
+    m = re.search(r'player leave game=(\d+) ([^/\s]+)/(\S+) level=(\d+)', line)
+    if m:
+        gid, acct, char = m.group(1), m.group(2), m.group(3)
+        g = state["games"].get(gid)
+        if g:
+            try:
+                g["players"].remove([acct, char])
+            except ValueError:
+                pass
+        if str(state["acct"].get(acct, {}).get("gameid", "")) == gid:
+            state["acct"].pop(acct, None)
+        if str(state["char"].get(char, {}).get("gameid", "")) == gid:
+            state["char"].pop(char, None)
+
+
+def _parse_d2gs_games_log(path):
+    """Reconstruct native D2GS rooms/players from d2gs.log.
+
+    server.dat is maintained by bnetd and never sees native D2GS rooms, so
+    Games=0 and [USERS] has no gameid even while rooms are running.  d2gs.log
+    records rd_game_create(..., id=N), player enter/leave and game closed;
+    use an incremental /tmp cache so the 3s status poll only reads new lines.
+    """
+    empty = {"games": [], "by_acct": {}, "count": 0}
+    if not path:
+        return empty
+    try:
+        st = os.stat(path)
+    except OSError:
+        return empty
+    cache = {}
+    try:
+        with open(_D2GS_GAMES_CACHE, "r", encoding="utf-8") as f:
+            cache = json.load(f)
+    except Exception:
+        cache = {}
+    valid = (cache.get("path") == path and cache.get("dev") == st.st_dev
+             and cache.get("ino") == st.st_ino
+             and isinstance(cache.get("offset"), int)
+             and 0 <= cache.get("offset", -1) <= st.st_size
+             and isinstance(cache.get("state"), dict))
+    if valid:
+        state = cache["state"]
+        state.setdefault("games", {})
+        state.setdefault("acct", {})
+        state.setdefault("char", {})
+        offset = cache["offset"]
+    else:
+        state = _d2gs_state_new()
+        offset = 0
+        if st.st_size > _D2GS_LOG_INIT_TAIL:
+            offset = st.st_size - _D2GS_LOG_INIT_TAIL
+            try:
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    b = f.read(65536)
+                nl = b.find(b"\n")
+                if nl >= 0:
+                    offset += nl + 1
+            except OSError:
+                offset = 0
+    changed = not valid
+    if st.st_size > offset:
+        try:
+            with open(path, "rb") as f:
+                f.seek(offset)
+                raw = f.read(st.st_size - offset)
+        except OSError:
+            raw = b""
+        nl = raw.rfind(b"\n")
+        if nl >= 0:
+            chunk = raw[:nl + 1]
+            for line in chunk.decode("utf-8", "replace").splitlines():
+                _d2gs_apply_line(state, line)
+            offset += len(chunk)
+            changed = True
+    if changed:
+        try:
+            tmp = "%s.tmp.%d" % (_D2GS_GAMES_CACHE, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"path": path, "dev": st.st_dev, "ino": st.st_ino,
+                           "offset": offset, "state": state}, f)
+            os.replace(tmp, _D2GS_GAMES_CACHE)
+        except Exception:
+            pass
+    games = []
+    for gid, g in (state.get("games") or {}).items():
+        try:
+            sort_id = int(gid)
+        except Exception:
+            sort_id = 0
+        players = []
+        for pair in (g.get("players") or []):
+            if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+                players.append({"account": pair[0], "char": pair[1]})
+        games.append({"id": str(gid), "name": g.get("name") or "",
+                      "players": players, "_sort": sort_id})
+    games.sort(key=lambda x: (x["_sort"], x["name"]))
+    for g in games:
+        g.pop("_sort", None)
+    by_acct = {}
+    for acct, info in (state.get("acct") or {}).items():
+        if isinstance(info, dict) and info.get("gameid") is not None:
+            by_acct[acct] = str(info.get("gameid"))
+    return {"games": games, "by_acct": by_acct, "count": len(games)}
+
+
 def _parse_server_dat():
     path = os.path.join(DATA_DIR, "status", "server.dat")
     res = {"exists": False, "path": path, "age": None,
@@ -2964,6 +3116,38 @@ def cmd_server_status(_args):
     pvpgn_rss = sum(p["rss_kb"] for p in procs if p.get("name") != "d2gs-pvpgn")
     d2gs_rss = sum(p["rss_kb"] for p in procs if p.get("name") == "d2gs-pvpgn")
     status = _parse_server_dat()
+    d2gs_log = nd.get("log") or os.path.join(DATA_DIR, "d2gs.log")
+    d2rooms = _parse_d2gs_games_log(d2gs_log)
+    if d2rooms.get("games"):
+        existing = status.get("games") or []
+        seen = set()
+        for g in existing:
+            seen.add((str(g.get("id", "")), str(g.get("name", ""))))
+        user_tag = {}
+        for u in (status.get("users") or []):
+            acct = (u.get("username") or "").lower()
+            if acct and u.get("clienttag"):
+                user_tag[acct] = u.get("clienttag")
+        for g in d2rooms["games"]:
+            key = (str(g.get("id", "")), str(g.get("name", "")))
+            if key in seen:
+                continue
+            tag = ""
+            for pl in (g.get("players") or []):
+                tag = user_tag.get((pl.get("account") or "").lower(), "")
+                if tag:
+                    break
+            g["clienttag"] = tag or "D2XP"
+            existing.append(g)
+            seen.add(key)
+        status["games"] = existing
+        status["games_count"] = len(existing)
+        by_acct = {str(k).lower(): str(v) for k, v in (d2rooms.get("by_acct") or {}).items()}
+        for u in (status.get("users") or []):
+            acct = (u.get("username") or "").lower()
+            gid = by_acct.get(acct)
+            if gid and not u.get("gameid"):
+                u["gameid"] = gid
     load = _parse_proc_loadavg()
     mem = _parse_proc_meminfo()
     up = _parse_proc_uptime()
@@ -2987,6 +3171,10 @@ def cmd_server_status(_args):
                 break
     except Exception:
         pass
+    if d2rooms.get("count"):
+        d2gs_games_current = d2rooms["count"]
+    if d2gs_games_max is None and nd.get("max_games") is not None:
+        d2gs_games_max = nd.get("max_games")
     return out({
         "ok": True,
         "time": int(time.time()),
