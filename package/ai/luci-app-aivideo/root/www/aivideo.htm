@@ -55,7 +55,7 @@ h2{margin:6px 0 12px;font-size:20px}
   </div>
   <div class="row">
     <label>Key 文件</label><input type="text" id="f_key_file" style="width:200px" placeholder="本机 key 文件路径，留空=不鉴权">
-    <label title="单次生成上限；4B 作者模型约 2 tokens/秒，越大越慢">分镜 tokens</label><input type="text" id="f_max_tokens" style="width:70px">
+    <label title="单次生成上限；4B 模型约 2 tokens/秒，900 约 8~12 分钟；分镜每个镜头要求 110~170 字，太小会把描述截短">分镜 tokens</label><input type="text" id="f_max_tokens" style="width:70px">
     <label>默认模型</label>
     <select id="f_video_model">
       <option value="3.0-fast">3.0 Fast</option>
@@ -90,7 +90,7 @@ h2{margin:6px 0 12px;font-size:20px}
   <div style="font-size:12px;color:#777;line-height:1.85;margin-top:6px;border-top:1px dashed #cfd8e3;padding-top:8px">
     <b>参数说明</b><br>
     · <b>本地模型后端</b>：rkllm / llama.cpp 都是 OpenAI 兼容接口，默认自动探测（8095 → 8090）。<br>
-    · <b>分镜 tokens</b>：单次生成上限，4B 模型约 2 tokens/秒，320 约 1~2 分钟；越大越慢。<br>
+    · <b>分镜 tokens</b>：单次生成上限，4B 模型约 2 tokens/秒，900 约 8~12 分钟；每个镜头描述约 110~170 字，太小会截短变空泛。<br>
     · <b>默认账号 sessionid</b>：仅单账号兜底；多账号去第 4 段或 LuCI「账号」页添加。<br>
     · <b>切号间隔 / 镜头间隔</b>：换账号前等 N 秒、同账号连续出片间隔 N 秒（带 ±20% 抖动，防风控）。<br>
     · <b>产物保留</b>：每次跑完自动清理，只留最新 N 个 / N 天内；参考图另算。<br>
@@ -100,10 +100,13 @@ h2{margin:6px 0 12px;font-size:20px}
 </div>
 
 <h3 style="font-size:14px;margin:14px 0 4px">1. 一句想法 → 分镜（本机模型）</h3>
-<textarea id="idea" placeholder="例：白衣修士御剑飞过云海，雷劫将至，仙侠电影感"></textarea>
+<textarea id="idea" placeholder="例：白衣修士御剑飞过云海，雷劫将至，仙侠电影感；可补充主角外貌服装、场景时间、镜头风格，如“雨夜古巷、冷蓝月光、电影级实拍、高细节”"></textarea>
 <div class="row">
   <button class="cbi-button cbi-button-action" id="btnIdea">生成分镜</button>
   <span id="ideaHint" style="color:#888;font-size:12px"></span>
+</div>
+<div style="font-size:12px;color:#777;margin:2px 0 6px">
+  分镜模板会要求每个镜头 110~170 字，写清：主体/服装材质/表情、连续动作、环境层次、景别/机位/运镜、光影色调、风格画质，并保持同一角色和画风一致；生成后可逐镜头修改再出片。
 </div>
 
 <h3 style="font-size:14px;margin:14px 0 4px">2. 主角参考图（可选，做人或其他主体）</h3>
@@ -127,20 +130,19 @@ h2{margin:6px 0 12px;font-size:20px}
 # 镜头1 御剑出山
 @ratio 16:9
 @duration 5
-云海翻涌的悬崖之巅，白衣修士踏剑冲天而起，衣袂猎猎作响，剑光劈开晨雾，镜头自崖底仰拍追随
+云海翻涌的悬崖之巅，二十岁白衣修士高束马尾、白色长袍束着银色腰带，踏着古剑冲天而起，衣袂和发带在风中猎猎作响，剑光劈开晨雾；镜头从崖底低机位仰拍快速追随上升；金色晨光穿透云层照亮衣袍和云海，冷暖对比，仙侠电影级实拍质感，高细节、材质真实、画面干净。
 
 ---
 # 镜头2 雷劫降临
 @ratio 16:9
 @duration 5
-乌云压顶，紫电撕开天幕，修士盘坐虚空双手结印，周身升起金色护体罡气，镜头环绕缓缓推近
+同一名白衣马尾修士盘坐在悬崖虚空、双手快速结印，白色长袍被风暴吹得翻飞，周身升起金色护体罡气；中景环绕镜头从侧面缓缓推近；头顶乌云翻涌、紫电撕裂天幕，冷紫与金黄强烈对比，仙侠电影级实拍质感，高细节、材质真实、画面干净。
 
 ---
 # 镜头3 飞升天门
 @ratio 16:9
 @duration 5
-天门洞开，万道霞光倾泻而下，修士踏碎虚空步步飞升，镜头由仰视拉远成浩瀚云海
-</textarea>
+天门在云海之上洞开，万道金色霞光倾泻而下，同一名白衣马尾修士踏碎虚空步步飞升，衣袍和长发在金光中翻飞，面部神情平静而坚定；全景仰视镜头缓缓拉远成浩瀚云海；暖金色主调、光线穿透层层云浪，仙侠电影级实拍质感，高细节、材质真实、画面干净。</textarea>
 
 <div class="row">
   <label>模型</label><select id="model"></select>
@@ -158,6 +160,7 @@ h2{margin:6px 0 12px;font-size:20px}
   <input type="text" id="acctName" style="width:120px" placeholder="备注名（可空）">
   <input type="password" id="acctSid" style="width:260px" placeholder="粘贴 sessionid（只写不读）">
   <button class="cbi-button" id="btnAcctAdd">添加账号</button>
+  <button class="cbi-button cbi-button-positive" id="btnAcctLogin">登录即梦（弹窗）</button>
   <button class="cbi-button" id="btnAcctReload">刷新</button>
   <span id="acctHint" style="font-size:12px;color:#888"></span>
 </div>
@@ -178,7 +181,7 @@ h2{margin:6px 0 12px;font-size:20px}
 </div>
 <textarea id="nvText" style="min-height:110px" placeholder="粘贴小说正文，或右上选择 .txt 文件"></textarea>
 <div style="font-size:12px;color:#777;margin:2px 0 6px">
-  按自然段切块，每次只送一块正文给本地模型（上限见「每次送模型」）；断点可续；总时长按 镜头数 × 5 秒 估算。
+  按自然段切块，每次只送一块正文给本地模型（上限见「每次送模型」）；分镜模板会按影视镜头要求写清主体/动作/环境/镜头/光影/风格，并保持人物一致；断点可续；总时长按 镜头数 × 5 秒 估算。
 </div>
 <div id="nvList" style="font-size:12.5px;color:#444;margin:6px 0 8px"></div>
 
@@ -263,7 +266,7 @@ h2{margin:6px 0 12px;font-size:20px}
     $('f_llm_port').value=CFG.llm_port||'';
     $('f_llm_model').value=CFG.llm_model||'';
     $('f_key_file').value=CFG.llm_key_file||'';
-    $('f_max_tokens').value=CFG.llm_max_tokens||'320';
+    $('f_max_tokens').value=CFG.llm_max_tokens||'900';
     $('f_video_model').value=CFG.video_model||'3.0-fast';
     $('f_video_ratio').value=CFG.video_ratio||'16:9';
     $('f_video_duration').value=String(CFG.video_duration||5);
@@ -482,7 +485,32 @@ h2{margin:6px 0 12px;font-size:20px}
       });
     }).catch(function(e){ $('acctList').textContent='账号读取失败: '+e.message });
   }
-  $('btnAcctReload').onclick=loadAccts;
+  $('btnAcctLogin').onclick=function(){
+    var name=($('acctName')?$('acctName').value.trim():'');
+    var w=window.open('about:blank','jimeng_login','width=1120,height=780,resizable=yes,scrollbars=yes');
+    if(!w){ $('acctHint').textContent='弹窗被拦截，请允许本站弹出窗口'; return }
+    $('acctHint').textContent='正在准备登录页…';
+    getJSON(cgi('op=jmlogin_start')).then(function(r){
+      if(!r.ok){ $('acctHint').textContent='失败: '+(r.error||JSON.stringify(r)); try{w.close()}catch(e){}; return }
+      try{ w.location.href=r.url }catch(e){}
+      $('acctHint').textContent='请在新窗口完成即梦登录，完成后会自动添加账号…';
+      var t0=Date.now();
+      var tm=setInterval(function(){
+        if(Date.now()-t0>240000){ clearInterval(tm); $('acctHint').textContent='登录超时'; try{w.close()}catch(e){}; return }
+        getJSON(cgi('op=jmlogin_poll&token='+encodeURIComponent(r.token)+'&name='+encodeURIComponent(name))).then(function(p){
+          if(p.ok){
+            clearInterval(tm); try{w.close()}catch(e){}
+            $('acctHint').textContent='已添加账号，余额 '+(p.balance>=0?p.balance:'读取失败');
+            loadAccts();
+          }else if(p.error){
+            clearInterval(tm); try{w.close()}catch(e){}
+            $('acctHint').textContent='失败: '+p.error;
+          }
+        }).catch(function(){});
+      },2500);
+    }).catch(function(e){ $('acctHint').textContent='失败: '+e.message; try{w.close()}catch(e){} });
+};
+$('btnAcctReload').onclick=loadAccts;
   $('btnAcctAdd').onclick=function(){
     var sid=$('acctSid').value.trim();
     if(!sid){ $('acctHint').textContent='先粘贴 sessionid'; return }
@@ -492,7 +520,7 @@ h2{margin:6px 0 12px;font-size:20px}
       if(!r.ok){ $('acctHint').textContent='失败: '+(r.error||JSON.stringify(r)); return }
       $('acctHint').textContent='已添加，余额 '+(r.balance>=0?r.balance:'读取失败');
       loadAccts(); loadNovels();
-  $('nvChunk').value=CFG.novel_chunk||800; $('nvSpc').value=CFG.novel_spc||8; $('nvMax').value=CFG.novel_max||400;
+  $('nvChunk').value=CFG.novel_chunk||800; $('nvSpc').value=CFG.novel_spc||4; $('nvMax').value=CFG.novel_max||400;
     }).catch(function(e){ $('acctHint').textContent='失败: '+e.message });
   };
 
@@ -561,7 +589,7 @@ h2{margin:6px 0 12px;font-size:20px}
 
   $('btnRefresh').onclick=function(){ loadOuts(); quota() };
   loadAccts(); loadNovels();
-  $('nvChunk').value=CFG.novel_chunk||800; $('nvSpc').value=CFG.novel_spc||8; $('nvMax').value=CFG.novel_max||400;
+  $('nvChunk').value=CFG.novel_chunk||800; $('nvSpc').value=CFG.novel_spc||4; $('nvMax').value=CFG.novel_max||400;
   loadCfg().then(loadOuts).catch(function(e){ $('pSess').textContent='配置读取失败: '+e.message });
 })();
 </script>

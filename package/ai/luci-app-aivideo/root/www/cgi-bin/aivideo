@@ -20,6 +20,10 @@ QDIR=/etc/aivideo/queue
 ACCDIR=/etc/aivideo/accounts
 NDIR=/etc/aivideo/novels
 NOVEL=/usr/lib/aivideo/novel.py
+IDEA_PROMPT=/usr/lib/aivideo/idea_prompt.txt
+JMLOGIN=/usr/lib/aivideo/jmlogin_proxy.py
+JMLOGIN_DIR=/tmp/aivideo/jmlogin
+JMLOGIN_PORT=8088
 QLOCK=/tmp/aivideo/.qworker.lock
 SESS=/etc/aivideo/sessionid
 GEN=/usr/lib/aivideo/gen.py
@@ -32,8 +36,8 @@ LLM_PORT=${LLM_PORT_RAW:-8095}
 LLM_BACKEND=$(uci_get_opt llm.backend); [ -n "$LLM_BACKEND" ] || LLM_BACKEND=auto
 LLM_MODEL=$(uci_get_opt llm.model)
 KEYFILE=$(uci_get_opt llm.key_file)
-LLM_TOK=$(uci_get_opt llm.max_tokens); [ -n "$LLM_TOK" ] || LLM_TOK=320
-LLM_TMO=$(uci_get_opt llm.timeout); [ -n "$LLM_TMO" ] || LLM_TMO=300
+LLM_TOK=$(uci_get_opt llm.max_tokens); [ -n "$LLM_TOK" ] || LLM_TOK=900
+LLM_TMO=$(uci_get_opt llm.timeout); [ -n "$LLM_TMO" ] || LLM_TMO=1200
 
 VMODEL=$(uci_get_opt video.model); [ -n "$VMODEL" ] || VMODEL=3.0-fast
 VRATIO=$(uci_get_opt video.ratio); [ -n "$VRATIO" ] || VRATIO=16:9
@@ -47,7 +51,7 @@ ACCT_GAP=$(uci_get_opt video.acct_gap); [ -n "$ACCT_GAP" ] || ACCT_GAP=600
 TASK_GAP=$(uci_get_opt video.task_gap); [ -n "$TASK_GAP" ] || TASK_GAP=30
 LASTACC=/etc/aivideo/last_acct
 NCH=$(uci_get_opt novel.chunk_chars); [ -n "$NCH" ] || NCH=800
-NSPC=$(uci_get_opt novel.shots_per_chunk); [ -n "$NSPC" ] || NSPC=8
+NSPC=$(uci_get_opt novel.shots_per_chunk); [ -n "$NSPC" ] || NSPC=4
 NMX=$(uci_get_opt novel.max_shots); [ -n "$NMX" ] || NMX=400
 DAILY=$(uci_get_opt video.daily_credits); [ -n "$DAILY" ] || DAILY=60
 
@@ -98,10 +102,12 @@ resolve_backend() {
 
 llm_ask() {
 	payload=$(mktemp); body=$(mktemp)
-	jq -n --arg model "$USED_MODEL" --arg q "$1" --argjson mt "$LLM_TOK" '{
+	sys_idea=$(cat "$IDEA_PROMPT" 2>/dev/null)
+	[ -n "$sys_idea" ] || sys_idea="你是资深影视分镜师兼 AI 视频提示词工程师。把用户的点子改编成 3~4 个连续镜头，每个镜头 4 行：# 镜头1 标题 / @ratio 16:9 / @duration 5 / 画面描述（70~110个汉字，写清主体、动作、环境、镜头景别机位运动、光影色调、风格质感）；同一角色外貌服装一致，不要字幕水印，不要解释和 JSON。"
+	jq -n --arg model "$USED_MODEL" --arg sys "$sys_idea" --arg q "$1" --argjson mt "$LLM_TOK" '{
 	  model:$model,
 	  messages:[
-	    {role:"system",content:"你是短视频分镜师。把用户的点子拆成 2~4 个镜头，每个镜头的标题用 3~6 个字概括画面（不要写“标题”两个字）。严格按下面格式输出，不要解释、不要多余文字：\n# 镜头1 标题\n@ratio 16:9\n@duration 5\n画面描述\n---\n# 镜头2 标题\n@ratio 16:9\n@duration 5\n画面描述"},
+	    {role:"system",content:$sys},
 	    {role:"user",content:$q}
 	  ],
 	  temperature:0.7, max_tokens:$mt, stream:false}' > "$payload"
@@ -154,8 +160,18 @@ spawn_job() {
 	( /bin/sh -c "$1" >/dev/null 2>&1 & )
 }
 
+# 停止即梦登录代理（如果有）
+jmlogin_kill() {
+	if [ -f "$JMLOGIN_DIR/proxy.pid" ]; then
+		p=$(cat "$JMLOGIN_DIR/proxy.pid" 2>/dev/null)
+		[ -n "$p" ] && kill "$p" 2>/dev/null
+		rm -f "$JMLOGIN_DIR/proxy.pid"
+	fi
+}
+
 q_balance() {
-	b=$(AIVIDEO_SESS="$SESS" $TO25 python3 "$GEN" quota 2>/dev/null | jq -r '.balance // empty' 2>/dev/null)
+	sf=$(any_sess_file); [ -n "$sf" ] || sf="$SESS"
+	b=$(AIVIDEO_SESS="$sf" $TO25 python3 "$GEN" quota 2>/dev/null | jq -r '.balance // empty' 2>/dev/null)
 	[ -n "$b" ] && echo "$b" || echo ""
 }
 
@@ -198,11 +214,21 @@ jit_sleep() {
 
 newid() { ID="$(date +%s)$$"; printf '%s' "$ID" | tr -cd '0-9a-z'; }
 
+# 是否已登录：优先默认 sessionid，其次任意多账号 .sess
+any_sess_file() {
+	if [ -s "$SESS" ]; then echo "$SESS"; return 0; fi
+	for f in "$ACCDIR"/*.sess; do
+		[ -s "$f" ] && { echo "$f"; return 0; }
+	done
+	return 1
+}
+has_session() { [ -n "$(any_sess_file)" ]; }
+
 case "$(qget op)" in
 cfg)
 	resolve_backend
 	json_head
-	llm_sess=$([ -s "$SESS" ] && echo 1 || echo 0)
+	llm_sess=$(has_session && echo 1 || echo 0)
 	jq -n --arg lh "$LLM_HOST" --arg lp "$LLM_PORT" --arg lb "$LLM_BACKEND" \
 		--arg up "$USED_PORT" --arg um "$USED_MODEL" --arg un "$USED_NAME" \
 		--arg kf "$KEYFILE" --argjson mt "$LLM_TOK" \
@@ -283,8 +309,8 @@ sess)
 	;;
 quota)
 	json_head
-	[ -s "$SESS" ] || { echo '{"ok":false,"error":"未登录：先保存即梦 sessionid"}'; exit 0; }
-	out=$(AIVIDEO_SESS="$SESS" $TO25 python3 "$GEN" quota 2>&1) || true
+	SF=$(any_sess_file) || { echo '{"ok":false,"error":"未登录：先保存即梦 sessionid"}'; exit 0; }
+	out=$(AIVIDEO_SESS="$SF" $TO25 python3 "$GEN" quota 2>&1) || true
 	[ -n "$out" ] || out='{"ok":false,"error":"查询失败"}'
 	printf '%s' "$out"
 	;;
@@ -308,7 +334,7 @@ ideaworker)
 	exit 0
 	;;
 gen)
-	[ -s "$SESS" ] || { json_head; echo '{"ok":0,"error":"未登录：先在设置里保存即梦 sessionid"}'; exit 0; }
+	has_session || { json_head; echo '{"ok":0,"error":"未登录：先在设置里保存即梦 sessionid"}'; exit 0; }
 	Q=$(urldecode "$(qget q)")
 	[ -n "$Q" ] || { json_head; echo '{"ok":0,"error":"提示词为空"}'; exit 0; }
 	R=$(urldecode "$(qget ratio)"); [ -n "$R" ] || R="$VRATIO"
@@ -343,7 +369,8 @@ genworker)
 	REFS=""
 	[ -n "$REF" ] && [ -f "$REFDIR/$REF" ] && REFS="--ref $REFDIR/$REF"
 	DRY=$(uci_get_opt video.dryrun); [ "$DRY" = "1" ] && DRYARG=--dry-run || DRYARG=''
-	AIVIDEO_SESS="$SESS" $TO900 python3 "$GEN" gen --prompt "$Q" --ratio "$R" \
+	SF=$(any_sess_file); [ -n "$SF" ] || SF="$SESS"
+	AIVIDEO_SESS="$SF" $TO900 python3 "$GEN" gen --prompt "$Q" --ratio "$R" \
 		--duration "$D" --model "$M" --out "$OUT" $REFS $DRYARG > "$JOBDIR/$ID.tmp" 2>&1
 	mv "$JOBDIR/$ID.tmp" "$JOBDIR/$ID.json"
 	exit 0
@@ -388,7 +415,7 @@ refs)
 	echo ']}'
 	;;
 qadd)
-	[ -s "$SESS" ] || { json_head; echo '{"ok":0,"error":"未登录：先在设置里保存即梦 sessionid"}'; exit 0; }
+	has_session || { json_head; echo '{"ok":0,"error":"未登录：先在设置里保存即梦 sessionid"}'; exit 0; }
 	B=$(cat)
 	echo "$B" | jq -e '.tasks | length > 0' >/dev/null 2>&1 || { json_head; echo '{"ok":0,"error":"没有任务"}'; exit 0; }
 	mkdir -p "$QDIR"
@@ -452,7 +479,7 @@ qworker)
 			if [ $i -gt 0 ] || [ "$TASK_DONE" = "1" ]; then
 				jit_sleep "$TASK_GAP"
 			fi
-			AID=""; USE_SESS="$SESS"; BAL=""
+			AID=""; USE_SESS=$(any_sess_file); BAL=""
 			if [ -z "$DRYARG" ]; then
 				AID=$(acct_best "$NEED")
 				if [ -n "$AID" ]; then
@@ -518,6 +545,65 @@ aclean)
 	after=$(ls -1 "$OUTDIR" 2>/dev/null | wc -l)
 	printf '{"ok":1,"before":%s,"after":%s,"keep_count":%s,"keep_days":%s}' \
 		"$before" "$after" "$KEEP_N" "$KEEP_D"
+	;;
+jmlogin_start)
+	mkdir -p "$JMLOGIN_DIR"; chmod 700 /etc/aivideo "$JMLOGIN_DIR" 2>/dev/null
+	jmlogin_kill
+	TOK=$(newid)
+	rm -f "$JMLOGIN_DIR/$TOK.sid" "$JMLOGIN_DIR/$TOK.done" "$JMLOGIN_DIR/$TOK.bad" 2>/dev/null
+	HOSTHDR=$(printf '%s' "$HTTP_HOST" | sed 's/:.*//; s/[^A-Za-z0-9.:_-]//g')
+	[ -n "$HOSTHDR" ] || HOSTHDR=$(uci -q get network.lan.ipaddr | tr -cd '0-9A-Za-z.:_-')
+	[ -n "$HOSTHDR" ] || HOSTHDR=127.0.0.1
+	spawn_job "python3 $JMLOGIN --port $JMLOGIN_PORT --sid-file $JMLOGIN_DIR/$TOK.sid --pid-file $JMLOGIN_DIR/proxy.pid --idle 900 >$JMLOGIN_DIR/proxy.log 2>&1"
+	sleep 1
+	json_head
+	if [ -f "$JMLOGIN_DIR/proxy.pid" ]; then
+		printf '{"ok":1,"token":"%s","url":"http://%s:%s/ai-tool/login","port":%s}' "$TOK" "$HOSTHDR" "$JMLOGIN_PORT" "$JMLOGIN_PORT"
+	else
+		printf '{"ok":0,"error":"登录代理启动失败"}'
+	fi
+	;;
+jmlogin_poll)
+	TOK=$(qget token | tr -cd '0-9a-z')
+	[ -n "$TOK" ] || { json_head; echo '{"ok":0,"error":"缺少 token"}'; exit 0; }
+	DONE="$JMLOGIN_DIR/$TOK.done"; SF="$JMLOGIN_DIR/$TOK.sid"
+	if [ -s "$DONE" ]; then json_head; cat "$DONE"; exit 0; fi
+	if [ ! -s "$SF" ]; then
+		json_head
+		if [ -f "$JMLOGIN_DIR/proxy.pid" ]; then
+			echo '{"ok":0,"state":"pending"}'
+		else
+			echo '{"ok":0,"state":"closed","error":"登录窗口已关闭或超时"}'
+		fi
+		exit 0
+	fi
+	if ! mkdir "$SF.lock" 2>/dev/null; then
+		json_head; echo '{"ok":0,"state":"pending"}'; exit 0
+	fi
+	SID=$(cat "$SF" 2>/dev/null | tr -d '\r\n')
+	echo "$SID" | grep -Eq '^[A-Za-z0-9_%-]{16,128}$' || {
+		rmdir "$SF.lock" 2>/dev/null; mv -f "$SF" "$JMLOGIN_DIR/$TOK.bad"
+		jmlogin_kill; json_head; echo '{"ok":0,"error":"登录态格式不对"}'; exit 0
+	}
+	NM=$(urldecode "$(qget name)" | tr -cd '0-9A-Za-z._一-龥-' | cut -c1-24)
+	mkdir -p "$ACCDIR"; chmod 700 /etc/aivideo "$ACCDIR" 2>/dev/null
+	AID="a$(date +%s)$$"; AID=$(printf '%s' "$AID" | tr -cd '0-9a-z')
+	umask 077; printf '%s' "$SID" > "$(acct_sess "$AID")"; chmod 600 "$(acct_sess "$AID")"
+	[ -n "$NM" ] || NM="acct-${AID#a}"
+	jq -n --arg id "$AID" --arg n "$NM" '{id:$id,name:$n,created:now|floor,last_used:0,last_balance:-1}' > "$ACCDIR/$AID.json"
+	BAL=$(acct_quota "$AID"); [ -n "$BAL" ] || BAL=-1
+	jq --argjson b "$BAL" '.last_balance=$b' "$ACCDIR/$AID.json" > "$ACCDIR/$AID.tmp" && mv "$ACCDIR/$AID.tmp" "$ACCDIR/$AID.json"
+	rmdir "$SF.lock" 2>/dev/null; rm -f "$SF"
+	jmlogin_kill
+	printf '{"ok":1,"id":"%s","name":"%s","balance":%s}' "$AID" "$NM" "$BAL" > "$DONE.tmp"
+	mv -f "$DONE.tmp" "$DONE"
+	json_head; cat "$DONE"
+	;;
+jmlogin_stop)
+	jmlogin_kill
+	TOK=$(qget token | tr -cd '0-9a-z')
+	[ -n "$TOK" ] && rm -f "$JMLOGIN_DIR/$TOK.sid" "$JMLOGIN_DIR/$TOK.done" "$JMLOGIN_DIR/$TOK.bad"
+	json_head; echo '{"ok":1}'
 	;;
 acct)
 	B=$(cat); ACT=$(echo "$B" | jq -r '.action // "list"' 2>/dev/null)

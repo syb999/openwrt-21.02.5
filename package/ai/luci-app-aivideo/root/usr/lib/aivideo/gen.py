@@ -90,24 +90,52 @@ def api(path, data=None, extra_params=None, timeout=30):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def quota():
-    """查积分；登录失效（ret != 0）要明确报错，不能返回 balance=0 冒充。"""
-    r = api("/commerce/v1/benefits/user_credit")
-    if str(r.get("ret")) != "0":
-        return {"ok": False, "error": r.get("errmsg") or ("ret=" + str(r.get("ret"))),
-                "balance": None}
+def _parse_credit(r):
     resp = r.get("response")
     if isinstance(resp, str):
         try:
             resp = json.loads(resp)
         except Exception:
             resp = {}
+    if not isinstance(resp, dict) or not resp:
+        resp = r.get("data") if isinstance(r.get("data"), dict) else {}
     credit = (resp or {}).get("credit") or {}
     gift = int(credit.get("gift_credit") or 0)
     vip = int(credit.get("vip_credit") or 0)
     buy = int(credit.get("purchase_credit") or 0)
-    return {"ok": True, "balance": gift + vip + buy,
-            "gift": gift, "vip": vip, "purchase": buy}
+    return gift + vip + buy, gift, vip, buy
+
+
+def quota():
+    """查积分；登录失效（ret != 0）要明确报错，不能返回 balance=0 冒充。
+    余额为 0 时顺手领取即梦每日免费额度（/commerce/v1/benefits/credit_receive，
+    source=2 表示 Web 端），否则刚登录的账号会一直显示 0 积分。"""
+    try:
+        r = api("/commerce/v1/benefits/user_credit")
+    except Exception as e:
+        return {"ok": False, "error": "查询积分失败: %s" % str(e)[:100], "balance": None}
+    if str(r.get("ret")) != "0":
+        return {"ok": False, "error": r.get("errmsg") or ("ret=" + str(r.get("ret"))),
+                "balance": None}
+    bal, gift, vip, buy = _parse_credit(r)
+    received = 0
+    if bal == 0:
+        try:
+            rr = api("/commerce/v1/benefits/credit_receive", data={"source": 2})
+            if str(rr.get("ret")) == "0":
+                dd = rr.get("data") if isinstance(rr.get("data"), dict) else {}
+                received = int(dd.get("receive_quota") or dd.get("cur_total_credits") or 0)
+                r2 = api("/commerce/v1/benefits/user_credit")
+                if str(r2.get("ret")) == "0":
+                    b2, g2, v2, p2 = _parse_credit(r2)
+                    if b2 >= bal:
+                        bal, gift, vip, buy = b2, g2, v2, p2
+        except Exception:
+            pass
+    out = {"ok": True, "balance": bal, "gift": gift, "vip": vip, "purchase": buy}
+    if received:
+        out["received"] = received
+    return out
 
 
 def build_draft(model_key, prompt, ratio, duration_ms, ref_uri=None):

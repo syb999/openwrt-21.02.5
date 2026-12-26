@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 
 NDIR = "/etc/aivideo/novels"
+PROMPT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "novel_prompt.txt")
 SYS = """严格按下面模板输出 {n} 个镜头，每个镜头 4 行，镜头之间用单独一行 --- 分隔。
 标题必须是具体画面内容（例如“雨中负剑”“石门自开”），不要只写“镜头1”这种占位。
 不要解释，不要额外说明，不要输出"画面描述"这四个字，不要输出 JSON。
@@ -88,10 +89,21 @@ def chunks_of(text, limit):
     return [c for c in out if c]
 
 
+def load_sys(shots_want):
+    try:
+        with open(PROMPT_FILE, encoding="utf-8") as f:
+            t = f.read()
+        if "{n}" in t:
+            return t.replace("{n}", str(shots_want))
+        return t
+    except Exception:
+        return SYS.format(n=shots_want)
+
+
 def llm(prompt, host, port, model, keyfile, max_tokens, timeout, shots_want=3):
     body = json.dumps({
         "model": model,
-        "messages": [{"role": "system", "content": SYS.format(n=shots_want)},
+        "messages": [{"role": "system", "content": load_sys(shots_want)},
                      {"role": "user", "content": prompt}],
         "temperature": 0.8, "max_tokens": max_tokens, "stream": False,
     }, ensure_ascii=False).encode()
@@ -182,8 +194,8 @@ def main():
     port = uci_get("llm.port", "8095")
     model = uci_get("llm.model", "")
     keyfile = uci_get("llm.key_file", "")
-    mt = min(int(uci_get("llm.max_tokens", "320")), max(120, spc * 90))
-    tmo = int(uci_get("llm.timeout", "300"))
+    mt = min(int(uci_get("llm.max_tokens", "900")), max(360, spc * 180))
+    tmo = int(uci_get("llm.timeout", "1200"))
 
     if not model:
         try:
@@ -205,14 +217,17 @@ def main():
             break
         piece = ch[idx]
         prompt = ("小说片段（第 %d/%d 段，共 %d 字）：\n%s\n\n"
-                  "请按格式输出约 %d 个镜头。" % (idx + 1, len(ch), len(piece), piece, spc))
+                  "请严格按系统模板输出约 %d 个镜头，每个镜头 70~110 字，"
+                  "写清主体、动作、环境、镜头运动和光影风格，同一人物外貌服装保持一致。"
+                  % (idx + 1, len(ch), len(piece), piece, spc))
         shots = []
         try:
             out = llm(prompt, host, port, model, keyfile, mt, tmo, spc)
             shots = parse_shots(out)
             if len(shots) < max(1, spc // 2):
                 strict = (prompt + "\n\n注意：上一版格式不符合要求。必须输出 " + str(spc) +
-                          " 段，每段第一行形如 '# 镜头3 标题'，四行一组，段与段之间单独一行 ---。")
+                          " 段，每段第一行形如 '# 镜头3 标题'，四行一组，段与段之间单独一行 ---；"
+                          "每段画面描述不少于 60 个汉字，写清主体、动作、环境、镜头运动、光影和风格。")
                 out2 = llm(strict, host, port, model, keyfile, mt, tmo, spc)
                 s2 = parse_shots(out2)
                 if len(s2) >= len(shots):

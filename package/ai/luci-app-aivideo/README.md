@@ -37,6 +37,21 @@ CGI 不校验 session，设置也做在页面内（`op=set` 写 uci，`op=sess` 
 - 免费账号导出的片子右下角带「即梦AI」水印（`watermark_type=3`，`origin_video=null`），
   会员账号才会拿到无水印原片；代码已优先挑非水印地址，没有就退回
 
+## 弹窗登录即梦（自动截获 sessionid）
+
+- 「账号」页和 `/aivideo.htm` 第 4 段有「登录即梦（弹窗）」按钮：点击后新窗口打开
+  路由器反向代理的即梦登录页（`http://<板子IP>:8088/ai-tool/login`），在页面里正常用
+  手机验证码/即梦支持的登录方式登录即可
+- 代理脚本 `/usr/lib/aivideo/jmlogin_proxy.py`（标准库，HTTP→HTTPS）会把登录页里的
+  接口请求继续转发到 jimeng.jianying.com；上游响应的 `Set-Cookie` 中的 `sessionid`
+  在代理端截获并写入 `/tmp/aivideo/jmlogin/<token>.sid`（600），同时做 `document.cookie`
+  写入兜底捕获
+- 页面每 2.5 秒轮询 `op=jmlogin_poll`，拿到 sessionid 后自动校验积分、创建账号
+  （`/etc/aivideo/accounts/<id>.sess`），成功后自动关闭登录窗口并刷新账号列表
+- 代理默认监听 8088，空闲 15 分钟自动退出；再次点击会先停掉旧代理；弹窗被浏览器
+  拦截时页面会提示允许弹窗
+- 登录代理只用于登录，不代理出片接口；账号备注名取账号页上方「备注名（可选）」输入框
+
 ## 登录态（只在设备上，不进包）
 
 - 页面「设置 → 即梦 sessionid」粘贴，`op=sess` 写到 `/etc/aivideo/sessionid`（目录 700，文件 600）
@@ -60,7 +75,12 @@ CGI 不校验 session，设置也做在页面内（`op=set` 写 uci，`op=sess` 
   `timeout` 只能靠 python 自己的等待上限
 - 作业结果先写 `$ID.tmp` 再 `mv`，否则轮询读到空文件
 - `get_history_by_ids` 返回的 `data` 是 `{history_id: record}`，不是 `history_list`
-- 分镜 tokens 默认 320：4B 模型约 2 tok/s，320 大约 2 分钟内；实测 88 token / 46s
+- 分镜 tokens 默认 900：4B 模型约 2 tok/s，加上长系统提示词的预填充，约 8~12 分钟；旧默认 320 会把每个镜头的画面描述截得很短
+- 默认 `llm.timeout=1200` 秒：900 tokens + 长提示词预填充会超过旧的 300 秒超时；分镜作业不会再被 5 分钟掐断
+- 提示词模板：`/usr/lib/aivideo/idea_prompt.txt`（一句想法→分镜）和 `novel_prompt.txt`（小说→分镜），
+  要求每个镜头 110~170 字，写清主体/服装材质/表情、连续动作、环境层次、镜头景别+机位+运镜、光影色调、风格画质，
+  并锁定同一人物外貌服装和统一画风；不要字幕/文字/水印/解释
+- 小说默认每段 4 镜（`novel.shots_per_chunk`），配 900 tokens 时每镜约 180 token 预算，避免描述过短
 - 显式选 `llama`/`rkllm` 时用固定端口 8090/8095，`llm.port` 只在 `auto` 下作为首选候选
 
 ## HTML / 输入安全
@@ -100,9 +120,16 @@ CGI 不校验 session，设置也做在页面内（`op=set` 写 uci，`op=sess` 
 - 页面第 5 段：粘贴正文或选 `.txt`（浏览器本地读入，不上传服务器），填小说名/每段字数/每段镜头数/总镜头上限
 - 落盘：`/etc/aivideo/novels/<id>.txt`（600）、`<id>.json`（进度）、`<id>.script`（生成结果）
 - `/usr/lib/aivideo/novel.py` 按段落切块，**每次只送一个 chunk**（上限 `chunk_chars`，默认 800 字），
-  `max_tokens` 取 `min(llm.max_tokens, max(120, 每段镜头数*90))` —— 输入输出两头都卡死
-- 系统提示带 3 镜头示例，要求 `# 镜头N 标题 / @ratio / @duration / 描述`；解析出的镜头数不足时自动重试一次
+  `max_tokens` 取 `min(llm.max_tokens, max(360, 每段镜头数*180))` —— 输入输出两头都卡死，同时保证每个镜头的描述预算
+- 系统提示带完整 2 镜头示例，要求 `# 镜头N 标题 / @ratio / @duration / 110~170 字描述`；解析出的镜头数不足时自动重试一次
 - 断点续跑：进度写 `next_chunk`，设备重启/中断后点「继续转换」从断点接上
 - 编号跨段连续（`norm(shots, prev_shots)`），标题为空或只有「镜头N」时用描述前 6 字兜底
 - 时长预估：镜头数 × 5 秒；天数预估 = ceil(镜头数 / floor(daily_credits / cost_unit))
 - 生成好点「载入脚本」直接进第 3 段的分镜框，再点「本机出片」入队，就是全自动链路
+
+## 源码与账号数据分离
+
+- 源码、模板、README 和提示词文件不包含任何 sessionid、手机号、user_id、cookie 或账号文件；
+  账号只存在于设备运行时 `/etc/aivideo/`（`/etc/aivideo/accounts/*.sess`、可选 `/etc/aivideo/sessionid`）
+- 登录代理只在运行时 `/tmp/aivideo/jmlogin/` 写临时 sid 文件，轮询建号后立即删除
+- 打包前可 `find package/ai/luci-app-aivideo -name __pycache__ -prune -exec rm -rf {} +` 清理本地缓存

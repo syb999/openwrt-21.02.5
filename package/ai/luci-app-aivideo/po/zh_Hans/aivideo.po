@@ -1,0 +1,72 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Project-Id-Version: luci-app-aivideo\n"
+"Language: zh_Hans\n"
+
+msgid "Accounts (Jimeng)"
+msgstr "账号（即梦）"
+
+msgid "Each account is a Jimeng sessionid. The queue picks, for every shot, an account that has enough credits and has been idle the longest, so free daily credits of several accounts are used in turn."
+msgstr "每个账号对应一个即梦 sessionid。出片队列会在每个镜头前挑选余额足够、最久未使用的账号，让多个账号的每日免费积分自动轮换。"
+
+msgid "Stored at /etc/aivideo/accounts/<id>.sess (0600), never in uci or in the package."
+msgstr "登录态保存在 /etc/aivideo/accounts/<id>.sess（权限 600），不写入 uci，也不进软件包。"
+
+msgid "Remark (optional)"
+msgstr "备注名（可空）"
+
+msgid "Paste sessionid"
+msgstr "粘贴 sessionid"
+
+msgid "Add account"
+msgstr "添加账号"
+
+msgid "Login Jimeng (popup)"
+msgstr "登录即梦（弹窗）"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "No account yet. Generation will fall back to the single sessionid saved earlier."
+msgstr "还没有账号，出片会回退使用之前保存的单账号 sessionid。"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete this account?"
+msgstr "删除这个账号？"
+
+msgid "Failed to read accounts:"
+msgstr "读取账号失败："
+
+msgid "Paste the sessionid first"
+msgstr "请先粘贴 sessionid"
+
+msgid "Checking..."
+msgstr "校验中…"
+
+msgid "Failed:"
+msgstr "失败："
+
+msgid "Added, credits"
+msgstr "已添加，余额"
+
+msgid "Popup blocked; allow popups for this site."
+msgstr "弹窗被浏览器拦截，请允许本站弹出窗口。"
+
+msgid "Preparing Jimeng login page..."
+msgstr "正在准备即梦登录页…"
+
+msgid "Complete the Jimeng login in the new window. The account is captured automatically."
+msgstr "请在新窗口完成即梦登录，登录态会自动捕获并添加账号。"
+
+msgid "Login timed out"
+msgstr "登录超时"
+
+msgid "登录即梦（弹窗）"
+msgstr "登录即梦（弹窗）"

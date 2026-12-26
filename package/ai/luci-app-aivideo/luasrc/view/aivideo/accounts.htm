@@ -12,6 +12,7 @@
 		<input type="text" id="aName" placeholder="<%:Remark (optional)%>" style="width:140px;padding:5px 8px;border:1px solid #c6d3e6;border-radius:6px"/>
 		<input type="password" id="aSid" placeholder="<%:Paste sessionid%>" style="width:300px;padding:5px 8px;border:1px solid #c6d3e6;border-radius:6px"/>
 		<button class="cbi-button cbi-button-action" id="aAdd"><%:Add account%></button>
+		<button class="cbi-button cbi-button-positive" id="aLogin"><%:Login Jimeng (popup)%></button>
 		<button class="cbi-button" id="aReload"><%:Refresh%></button>
 		<span id="aHint" style="font-size:12px;color:#888"></span>
 	</div>
@@ -59,6 +60,31 @@
 			.catch(function(e){ $('aList').textContent='<%:Failed to read accounts:%> '+e.message });
 	}
 	$('aReload').onclick=load;
+	$('aLogin').onclick=function(){
+		var name=$('aName').value.trim();
+		var w=window.open('about:blank','jimeng_login','width=1120,height=780,resizable=yes,scrollbars=yes');
+		if(!w){ $('aHint').textContent='<%:Popup blocked; allow popups for this site.%>'; return }
+		$('aHint').textContent='<%:Preparing Jimeng login page...%>';
+		api('op=jmlogin_start').then(function(r){
+			if(!r.ok){ $('aHint').textContent='<%:Failed:%> '+(r.error||JSON.stringify(r)); try{w.close()}catch(e){}; return }
+			try{ w.location.href=r.url }catch(e){}
+			$('aHint').textContent='<%:Complete the Jimeng login in the new window. The account is captured automatically.%>';
+			var t0=Date.now();
+			var tm=setInterval(function(){
+				if(Date.now()-t0>240000){ clearInterval(tm); $('aHint').textContent='<%:Login timed out%>'; try{w.close()}catch(e){}; return }
+				api('op=jmlogin_poll&token='+encodeURIComponent(r.token)+'&name='+encodeURIComponent(name)).then(function(p){
+					if(p.ok){
+						clearInterval(tm); try{w.close()}catch(e){}
+						$('aHint').textContent='<%:Added, credits%> '+(p.balance>=0?p.balance:'?');
+						load();
+					}else if(p.error){
+						clearInterval(tm); try{w.close()}catch(e){}
+						$('aHint').textContent='<%:Failed:%> '+p.error;
+					}
+				}).catch(function(){});
+			},2500);
+		}).catch(function(e){ $('aHint').textContent='<%:Failed:%> '+e.message; try{w.close()}catch(e){} });
+	};
 	$('aAdd').onclick=function(){
 		var sid=$('aSid').value.trim();
 		if(!sid){ $('aHint').textContent='<%:Paste the sessionid first%>'; return }
