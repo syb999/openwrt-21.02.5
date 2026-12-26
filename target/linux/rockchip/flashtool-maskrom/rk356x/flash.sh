@@ -31,7 +31,24 @@ fi
 IMG=$1
 [ -f "$IMG" ] || die "镜像不存在: $IMG"
 case "$IMG" in
-*.gz)  log "  解压到 /tmp …"; gunzip -c "$IMG" > /tmp/rk356x-flash.img || die "解压失败"; IMG=/tmp/rk356x-flash.img ;;
+*.gz)
+		log "  解压到 /tmp …"
+		# OpenWrt 的 sysupgrade.img.gz 末尾带 append-metadata（JSON+签名），
+		# gzip 会报 "decompression OK, trailing garbage ignored" 并返回 2；
+		# 这不是解压失败，不能直接 || die。
+		err=$(mktemp /tmp/flash-gzip.XXXXXX)
+		gzip -dc "$IMG" > /tmp/rk356x-flash.img 2>"$err"
+		rc=$?
+		if [ "$rc" -ne 0 ]; then
+			if [ "$rc" -eq 2 ] && grep -q "trailing garbage ignored" "$err" && [ -s /tmp/rk356x-flash.img ]; then
+				log "  忽略镜像末尾的 OpenWrt 元数据（trailing garbage）"
+			else
+				cat "$err" >&2; rm -f "$err" /tmp/rk356x-flash.img; die "解压失败（gzip rc=$rc）"
+			fi
+		fi
+		rm -f "$err"
+		IMG=/tmp/rk356x-flash.img
+		;;
 *.xz)  log "  解压到 /tmp …"; xz -dc  "$IMG" > /tmp/rk356x-flash.img || die "解压失败"; IMG=/tmp/rk356x-flash.img ;;
 esac
 log "  镜像: $IMG（$(($(stat -c%s "$IMG")/1048576))MiB）"

@@ -31,8 +31,12 @@ PART_KERNEL=/dev/${EMMC}p8
 PART_VBMETA=/dev/${EMMC}p6
 PART_ROOTFS=/dev/${EMMC}p15
 
-# OpenWrt 标准 factory-reset 工具；stage2 切 ramfs 后还要能用
-RAMFS_COPY_BIN='jffs2reset'
+# 注意：镜像里 CONFIG_PACKAGE_gzip=y 时 /bin/zcat 是 -> /usr/libexec/zcat-gnu
+# （脚本内部 exec gzip -cd），stage2 默认只把 zcat 拷进 ramfs、不拷 gzip；
+# 结果 ramfs 里 get_image 调 zcat 因找不到 gzip 输出为空，dd 收到 0 字节却返回 0，
+# do_stage2 仍然打印 Upgrade completed 并重启 —— 旧固件没被写入。
+# 把 gzip 一起带进 ramfs 才能让 get_image 正常解压 .img.gz。
+RAMFS_COPY_BIN='gzip'
 
 rk3576_platform_check_image() {
 	local f="$1" m
@@ -229,21 +233,15 @@ generic_platform_do_upgrade() {
 	get_image "$@" | dd of="/dev/$diskdev" bs=1 skip=440 count=4 seek=440 conv=fsync
 }
 
-# ================= 升级前清理 overlay（OpenWrt 标准做法） =================
-# 标准 OpenWrt 在切 ramfs 之前调用 platform_pre_upgrade():
-#   - 不保留配置时，用 jffs2reset 清掉 rootfs_data/overlay
-#   - 保留配置时（UPGRADE_BACKUP 非空）不动
-# 这块板的 overlay 是 p15 后面的 loop f2fs；jffs2reset 是标准入口，
-# 比在 platform_do_upgrade 里自己清零/调 firstboot 可靠。
 platform_pre_upgrade() {
-	case "$(board_name)" in
-	rockchip,rk3576-test1-v10)
-		# 见 rk3576_clear_overlay 注释：不能在 cut-over 前清处于 upper 位置的 f2fs
-		return 0 ;;
-	esac
-	[ -n "${UPGRADE_BACKUP:-}" ] && return 0
-	jffs2reset -y >/dev/null 2>&1 || true
-	umount /overlay 2>/dev/null || true
+	# 不要在这里 jffs2reset 或 umount /overlay！
+	# stage2 紧接着要 switch_to_ramfs：从当前 overlayfs 根把 busybox/gzip 等
+	# 拷进 ramfs，再 pivot_root。提前清 overlay（jffs2reset 会擦 upper）或
+	# umount /overlay 都会破坏当前根，switch_to_ramfs 失败 → upgraded 直接
+	# reboot：旧固件重新启动、配置被清掉，新固件完全没写（“设备只是被重置了”）。
+	# 不保留配置时也不需要在这里清：整盘/分区镜像里的 rootfs 及其后的零填充
+	# 会覆盖旧 overlay，启动后 fstools 自动重建；保留配置则由 backup 恢复。
+	return 0
 }
 
 # ================= 分派 =================

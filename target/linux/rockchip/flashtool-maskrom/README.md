@@ -44,6 +44,7 @@ rk356x（panther-x2 / jp_tv）
 --------------------------------------------------------------
 cd rk356x
 ./flash.sh panther-x2.img
+./flash.sh panther-x2.img.gz     # 自动解压；OpenWrt img.gz 末尾带元数据，脚本已容忍 gzip rc=2
 
 手工：
 LD_LIBRARY_PATH=../lib ./rkdeveloptool ld
@@ -66,3 +67,12 @@ LD_LIBRARY_PATH=../lib ./rkdeveloptool db rk3528_loader_miniall.bin
 LD_LIBRARY_PATH=../lib ./rkdeveloptool rci
 LD_LIBRARY_PATH=../lib ./rkdeveloptool wl 0 h28k.img
 LD_LIBRARY_PATH=../lib ./rkdeveloptool rd
+
+注意（panther-x2 重新编译的 OpenWrt 镜像）：
+- openwrt-rockchip-armv8-panther_x2-squashfs-sysupgrade.img.gz 解压后约 1.7 GiB
+  （rootfs 分区 CONFIG_TARGET_ROOTFS_PARTSIZE=1600）。
+- 该 .img.gz 末尾有 append-metadata 的约 790 字节 JSON+签名，gzip 解压会报
+  "decompression OK, trailing garbage ignored" 且退出码为 2；旧 flash.sh 的
+  gunzip -c ... || die "解压失败" 会因此直接失败。已改为容忍 rc=2（输出非空）。
+- 想减小整盘镜像/加快 maskrom 写入：把 CONFIG_TARGET_ROOTFS_PARTSIZE 从 1600
+  改小（需大于 squashfs 实际大小，当前约 574 MiB），或改用 TF 卡启动。
