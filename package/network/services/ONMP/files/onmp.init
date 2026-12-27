@@ -14,10 +14,12 @@ NGINX_BIN=/usr/sbin/nginx
 onmp_config() {
 	. /lib/functions.sh
 	ONMP_PORT=81
+	ONMP_LISTEN=0.0.0.0
 	ONMP_ROOT=/www/onmp
 	ONMP_FPM=/var/run/php8-fpm.sock
 	config_load onmp
 	config_get ONMP_PORT main port 81
+	config_get ONMP_LISTEN main listen 0.0.0.0
 	config_get ONMP_ROOT main root /www/onmp
 	config_get ONMP_FPM main fpm_socket /var/run/php8-fpm.sock
 }
@@ -49,7 +51,8 @@ svc_running() {
 onmp_genconf() {
 	onmp_config
 	onmp_dirs
-	sed -e "s|@PORT@|$ONMP_PORT|g" \
+	sed -e "s|@LISTEN@|$ONMP_LISTEN|g" \
+	    -e "s|@PORT@|$ONMP_PORT|g" \
 	    -e "s|@ROOT@|$ONMP_ROOT|g" \
 	    -e "s|@FPM@|$ONMP_FPM|g" \
 	    "$ONMP_TEMPLATE" > "$ONMP_RUN_CONF"
@@ -65,7 +68,6 @@ start_service() {
 
 	for svc in php8-fpm mysqld redis; do
 		[ -x "/etc/init.d/$svc" ] || continue
-		svc_running "$svc" && continue
 		# wait for old instance to exit: mysqld needs ~2s to shut down,
 		# otherwise start aborts with "server is already running"
 		i=0
@@ -73,6 +75,7 @@ start_service() {
 			sleep 1
 			i=$((i + 1))
 		done
+		svc_running "$svc" && continue
 		# close procd's lock fd, else the daemon started by the called
 		# script inherits it and keeps procd_<name>.lock locked forever
 		"/etc/init.d/$svc" start > /dev/null 2>&1 1000<&- 1000>&-
@@ -91,7 +94,7 @@ start_service() {
 	procd_set_param limits nofile="4096 4096"
 	procd_close_instance
 
-	logger -t onmp "started, port $ONMP_PORT, root $ONMP_ROOT"
+	logger -t onmp "started, $ONMP_LISTEN:$ONMP_PORT, root $ONMP_ROOT"
 }
 
 stop_service() {

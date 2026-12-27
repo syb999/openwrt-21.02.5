@@ -33,6 +33,11 @@ tmpdir = /tmp
 sql_mode = "NO_ENGINE_SUBSTITUTION"
 EOF
 
+# --- Redis: rockchip aarch64 needs the ARM64-COW-BUG warning suppressed ---
+if [ -f /etc/redis.conf ] && ! grep -q '^ignore-warnings ARM64-COW-BUG' /etc/redis.conf; then
+	echo 'ignore-warnings ARM64-COW-BUG' >> /etc/redis.conf
+fi
+
 # --- PHP: doc_root, session dir, sockets, upload limits -------------------
 # php.ini ships doc_root = "/www"; php-fpm then refuses any script outside it
 sed -i 's|^doc_root *=.*|doc_root = ""|' /etc/php.ini
