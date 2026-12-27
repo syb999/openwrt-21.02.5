@@ -38,6 +38,11 @@ define Build/Prepare
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/004-enhanced-event-room.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/005-debug-commands.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/006-max-games-64.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/006-warp-select.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/007-world-players.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/008-resurrect-heal.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/010-bot-buy.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/011-corpse-level.patch
 endef
 
 define Build/Configure

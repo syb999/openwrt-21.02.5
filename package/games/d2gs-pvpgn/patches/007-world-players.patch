@@ -1,0 +1,15 @@
+--- a/Source/D2Game/Player/PlayerMsg.cpp
++++ b/Source/D2Game/Player/PlayerMsg.cpp
+@@ -2629,6 +2629,12 @@
+               }
+             }
+           }
++          for (uint32_t g=1; g<4096; ++g) {
++            ::UNIT *pu = UNIT::SUnit::FindUnitFromTable(pGame, (UNIT_TYPE)0, g);
++            if (!pu) continue;
++            POINT up; D2Common::Units::GetCoords(pu, &up);
++            fprintf(wf,"PLR g=%d c=%d x=%d y=%d mode=%u\n", g, (int)UnitGetClass(pu), (int)up.x, (int)up.y, (unsigned)UnitGetMode(pu));
++          }
+           fclose(wf);
+         }
+         return SERVERSTATUS_OK;

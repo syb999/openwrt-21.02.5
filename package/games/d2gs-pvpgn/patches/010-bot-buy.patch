@@ -1,0 +1,38 @@
+--- a/Source/D2Game/Player/PlayerMsg.cpp
++++ b/Source/D2Game/Player/PlayerMsg.cpp
+@@ -2639,6 +2639,35 @@
+         }
+         return SERVERSTATUS_OK;
+       }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botbuy ", 8) == 0) {
++        char pref[8] = {0}; int want = 1;
++        sscanf(sChatMsg.szMessage + 8, "%7s %d", pref, &want);
++        if (want < 1) want = 1; if (want > 12) want = 12;
++        ::UNIT *pNpc = UNIT::SUnit::GetInteractedNpc(pGame, pUnit);
++        int bought = 0;
++        if (pNpc && pNpc->pInventory && pref[0]) {
++          for (int tries = 0; tries < 40 && bought < want; ++tries) {
++            ::UNIT *pFound = nullptr;
++            for (::UNIT *pIt = D2Common::INVENTORY::Inventory::GetFirstItem(pNpc->pInventory); pIt; pIt = D2Common::INVENTORY::Inventory::GetNextItem(pIt)) {
++              D2ItemsTxt* it = D2Common::DATATBLS::ItemTbls::ItemsGetLine((uint32_t)UnitGetClass(pIt));
++              if (!it) continue;
++              char cb[5] = {0,0,0,0,0}; memcpy(cb, &it->dwCode, 4);
++              if (strncmp(cb, pref, 3) == 0) { pFound = pIt; break; }
++            }
++            if (!pFound) break;
++            int before = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
++            if (before <= 0) break;
++            int r = (int)UNIT::SUNITNPC::BuyItem(pGame, pUnit, pNpc, (uint32_t)D2Common::Units::GetGUIDInline(pFound), 0, 0, 0, 0);
++            int after = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
++            if (r == 0) break;
++            ++bought;
++            if (after == before) break;
++          }
++        }
++        FILE *bf = fopen("/tmp/cast.log", "a");
++        if (bf) { fprintf(bf, "botbuy %s pref=%s bought=%d\n", szDbgName, pref, bought); fclose(bf); }
++        return SERVERSTATUS_OK;
++      }
+       if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botinv") == 0) {
+         D2InventoryStrc* inv = pUnit->pInventory;
+         FILE *ivf = fopen(DbgSnapPath(szDbgName,"inv.log").c_str(), "w");

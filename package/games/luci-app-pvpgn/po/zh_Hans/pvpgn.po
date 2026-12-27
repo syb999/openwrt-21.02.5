@@ -2049,3 +2049,129 @@ msgstr "D2 自定义服务器脚本下载"
 
 msgid "On Windows, if Diablo II is installed under Program Files and writing is denied, run the command prompt or PowerShell as administrator."
 msgstr "Windows 下如果 Diablo II 安装在 Program Files 且没有写入权限，请以管理员身份运行命令提示符或 PowerShell。"
+
+msgid "Server backup & migration"
+msgstr "服务器备份与迁移"
+
+msgid "Player data summary"
+msgstr "玩家数据概况"
+
+msgid "Export backup"
+msgstr "导出备份"
+
+msgid "Exports all player accounts, characters (charinfo / charsave), ladders and clan/team/mail data as a .tar.gz file, for migrating to another device or keeping a backup."
+msgstr "把所有玩家账号、角色（charinfo / charsave）、天梯以及公会/战队/邮件数据导出为 .tar.gz 文件，用于迁移到另一台设备或留作备份。"
+
+msgid "Configuration files, MPQ data, logs and internal backups are not included. The archive contains account password hashes, so keep it private."
+msgstr "不包含配置文件、MPQ 数据、日志和内部备份。压缩包内含有账号密码哈希，请妥善保管。"
+
+msgid "Download backup (.tar.gz)"
+msgstr "下载备份 (.tar.gz)"
+
+msgid "The backup is read from the current data files. For the most complete character saves, export while no players are in a game."
+msgstr "备份直接读取当前数据文件；要获得最完整的角色存档，建议在没有玩家进行游戏时导出。"
+
+msgid "Import / restore backup"
+msgstr "导入 / 恢复备份"
+
+msgid "Backup file (.tar.gz)"
+msgstr "备份文件 (.tar.gz)"
+
+msgid "Import mode"
+msgstr "导入模式"
+
+msgid "Merge (recommended): skip existing accounts/characters"
+msgstr "合并导入（推荐）：跳过已有同名账号/角色"
+
+msgid "Replace all existing player data"
+msgstr "完整恢复：覆盖全部现有玩家数据"
+
+msgid "Start import"
+msgstr "开始导入"
+
+msgid "Merge mode adds accounts and characters that do not exist on this device, skips existing same-name accounts/characters, and reassigns conflicting account UIDs. Suitable for migrating players to a server that already has data."
+msgstr "合并模式只添加本设备上不存在的账号和角色，跳过已有同名账号/角色，并在账号 UID 冲突时重新分配 UID；适合把玩家迁移到已有数据的服务器。"
+
+msgid "Replace mode completely replaces the current accounts, characters, saves, ladders and clan/team/mail data. The current data is automatically saved under /opt/pvpgn/bak/pre-import-* first. Use this when restoring a backup onto a clean device."
+msgstr "完整恢复模式会用备份完全替换当前账号、角色、存档、天梯和公会/战队/邮件数据；当前数据会先自动保存到 /opt/pvpgn/bak/pre-import-*。适合在干净设备上恢复备份。"
+
+msgid "Importing stops pvpgn and d2gs-pvpgn, applies the backup, then starts them again; active games will be interrupted. Do not import while players are online."
+msgstr "导入会先停止 pvpgn 和 d2gs-pvpgn，应用备份后再启动；正在进行的游戏会中断。请不要在玩家在线时导入。"
+
+msgid "<span class=\"pvgn-pill ok\"> accounts </span>"
+msgstr "<span class=\"pvgn-pill ok\"> 账号 </span>"
+
+msgid "<span class=\"pvgn-pill ok\"> characters </span>"
+msgstr "<span class=\"pvgn-pill ok\"> 角色 </span>"
+
+msgid "<span class=\"pvgn-pill ok\"> saves </span>"
+msgstr "<span class=\"pvgn-pill ok\"> 存档 </span>"
+
+msgid "<span class=\"pvgn-pill ok\"> ladders </span>"
+msgstr "<span class=\"pvgn-pill ok\"> 天梯 </span>"
+
+msgid "<span class=\"pvgn-pill\"> total size </span>"
+msgstr "<span class=\"pvgn-pill\"> 总大小 </span>"
+
+msgid "Please select a backup file first"
+msgstr "请先选择备份文件"
+
+msgid "Replace ALL current accounts and characters with this backup? Current data will be saved to /opt/pvpgn/bak/pre-import-* first, then pvpgn and d2gs-pvpgn will be restarted. Continue?"
+msgstr "确定用此备份完全替换当前所有账号和角色吗？当前数据会先保存到 /opt/pvpgn/bak/pre-import-*，然后重启 pvpgn 和 d2gs-pvpgn。继续？"
+
+msgid "Merge this backup into the server? Existing same-name accounts/characters will be skipped and pvpgn + d2gs-pvpgn will be restarted. Continue?"
+msgstr "确定把此备份合并导入服务器吗？已有同名账号/角色会被跳过，pvpgn 和 d2gs-pvpgn 会重启。继续？"
+
+msgid "Importing backup: stopping services, applying data and restarting..."
+msgstr "正在导入备份：停止服务、应用数据并重新启动..."
+
+msgid "Import failed"
+msgstr "导入失败"
+
+msgid "Pre-import backup: "
+msgstr "导入前备份："
+
+msgid "Import complete"
+msgstr "导入完成"
+
+msgid "Mode: "
+msgstr "模式："
+
+msgid "Imported: "
+msgstr "已导入："
+
+msgid "accounts, "
+msgstr "个账号，"
+
+msgid "characters, "
+msgstr "个角色，"
+
+msgid "saves, "
+msgstr "个存档，"
+
+msgid "ladders"
+msgstr "个天梯记录"
+
+msgid "Skipped: "
+msgstr "已跳过："
+
+msgid "UIDs reassigned due to conflicts: "
+msgstr "因冲突重新分配 UID："
+
+msgid "Skipped accounts: "
+msgstr "已跳过的账号："
+
+msgid "Services: "
+msgstr "服务："
+
+msgid "Import finished."
+msgstr "导入完成。"
+
+msgid "Import failed: "
+msgstr "导入失败："
+
+msgid "Read failed: "
+msgstr "读取失败："
+
+msgid "Backup & Migration"
+msgstr "备份与迁移"

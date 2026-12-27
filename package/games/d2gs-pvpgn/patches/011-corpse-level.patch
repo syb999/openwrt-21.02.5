@@ -1,0 +1,13 @@
+--- a/Source/D2Game/Player/PlayerMsg.cpp
++++ b/Source/D2Game/Player/PlayerMsg.cpp
+@@ -2633,7 +2633,9 @@
+             ::UNIT *pu = UNIT::SUnit::FindUnitFromTable(pGame, (UNIT_TYPE)0, g);
+             if (!pu) continue;
+             POINT up; D2Common::Units::GetCoords(pu, &up);
+-            fprintf(wf,"PLR g=%d c=%d x=%d y=%d mode=%u\n", g, (int)UnitGetClass(pu), (int)up.x, (int)up.y, (unsigned)UnitGetMode(pu));
++            ::ROOM *ur = D2Common::Units::UnitGetRoom(pu);
++            int ulv = ur ? (int)D2Common::DUNGEON::Dungeon::DrlgRoomGetLevelIdFromRoom(ur) : -1;
++            fprintf(wf,"PLR g=%d c=%d x=%d y=%d mode=%u level=%d\n", g, (int)UnitGetClass(pu), (int)up.x, (int)up.y, (unsigned)UnitGetMode(pu), ulv);
+           }
+           fclose(wf);
+         }

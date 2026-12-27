@@ -1,0 +1,171 @@
+<%+header%>
+
+<style>
+.pvgn-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 12px; }
+.pvgn-msg { min-height:20px; margin:6px 0; font-size:13px; }
+.pvgn-msg.err { color:#c0392b; }
+.pvgn-form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:6px 0 4px; }
+.pvgn-field { display:flex; flex-direction:column; gap:4px; font-size:13px; min-width:180px; }
+.pvgn-field input, .pvgn-field select { width:100%; box-sizing:border-box; }
+.pvgn-note { opacity:.78; font-size:12px; margin:6px 0; line-height:1.6; }
+.pvgn-pill { display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:3px; font-size:12px; border:1px solid currentColor; }
+.pvgn-pill.ok { color:#2e8b57; }
+.pvgn-pill.bad { color:#c0392b; }
+</style>
+
+<div class="cbi-map">
+<h2 name="content"><%=translate([[Server backup & migration]])%></h2>
+<div id="pv-msg" class="pvgn-msg"></div>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Player data summary]])%></legend>
+  <div id="pv-info" class="pvgn-note"><%=translate([[Loading...]])%></div>
+  <button type="button" class="cbi-button cbi-button-reload" onclick="loadBackupInfo()"><%=translate([[Refresh]])%></button>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Export backup]])%></legend>
+  <div class="pvgn-note">
+    <%=translate([[Exports all player accounts, characters (charinfo / charsave), ladders and clan/team/mail data as a .tar.gz file, for migrating to another device or keeping a backup.]])%>
+    <br>
+    <%=translate([[Configuration files, MPQ data, logs and internal backups are not included. The archive contains account password hashes, so keep it private.]])%>
+  </div>
+  <div class="pvgn-toolbar">
+    <a class="cbi-button cbi-button-download" id="backup-download" href="<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "backupdl")%>"><%=translate([[Download backup (.tar.gz)]])%></a>
+  </div>
+  <div class="pvgn-note"><%=translate([[The backup is read from the current data files. For the most complete character saves, export while no players are in a game.]])%></div>
+</fieldset>
+
+<fieldset class="cbi-section">
+  <legend><%=translate([[Import / restore backup]])%></legend>
+  <div class="pvgn-form">
+    <label class="pvgn-field"><%=translate([[Backup file (.tar.gz)]])%>
+      <input type="file" class="cbi-input-file" id="backup-file" accept=".gz,.tgz,.tar.gz">
+    </label>
+    <label class="pvgn-field"><%=translate([[Import mode]])%>
+      <select class="cbi-input-select" id="backup-mode">
+        <option value="merge" selected><%=translate([[Merge (recommended): skip existing accounts/characters]])%></option>
+        <option value="replace"><%=translate([[Replace all existing player data]])%></option>
+      </select>
+    </label>
+    <button type="button" class="cbi-button cbi-button-apply" onclick="importBackup()"><%=translate([[Start import]])%></button>
+  </div>
+  <div class="pvgn-note">
+    <%=translate([[Merge mode adds accounts and characters that do not exist on this device, skips existing same-name accounts/characters, and reassigns conflicting account UIDs. Suitable for migrating players to a server that already has data.]])%>
+    <br>
+    <%=translate([[Replace mode completely replaces the current accounts, characters, saves, ladders and clan/team/mail data. The current data is automatically saved under /opt/pvpgn/bak/pre-import-* first. Use this when restoring a backup onto a clean device.]])%>
+    <br>
+    <%=translate([[Importing stops pvpgn and d2gs-pvpgn, applies the backup, then starts them again; active games will be interrupted. Do not import while players are online.]])%>
+  </div>
+  <div id="pv-import-result" class="pvgn-note"></div>
+</fieldset>
+</div>
+
+<script type="text/javascript">
+var PVGN_API = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "api")%>';
+var PV_BACKUP_IMPORT = '<%=luci.dispatcher.build_url("admin", "services", "pvpgn", "backupimport")%>';
+function pvgnEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function pvgnMsg(text, bad) {
+  var el = document.getElementById('pv-msg');
+  el.textContent = text || '';
+  el.className = 'pvgn-msg' + (bad ? ' err' : '');
+}
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+function loadBackupInfo() {
+  var info = document.getElementById('pv-info');
+  var body = new URLSearchParams();
+  body.append('do', 'backup-info');
+  fetch(PVGN_API, { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString() }).then(function(r) { return r.json(); }).then(function(j) {
+    if (!j || !j.ok) {
+      info.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Read failed]]))%>;
+      return;
+    }
+    info.innerHTML =
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> accounts </span>]]))%> + ' ' + (j.accounts || 0) + ' &nbsp; ' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> characters </span>]]))%> + ' ' + (j.characters || 0) + ' &nbsp; ' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> saves </span>]]))%> + ' ' + (j.charsaves || 0) + ' &nbsp; ' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> ladders </span>]]))%> + ' ' + (j.ladders || 0) + ' &nbsp; ' +
+      <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill"> total size </span>]]))%> + ' ' + fmtSize(j.total_bytes);
+  }).catch(function(e) {
+    info.textContent = <%=luci.jsonc.stringify(translate([[Read failed: ]]))%> + e.message;
+  });
+}
+function importBackup() {
+  var inp = document.getElementById('backup-file');
+  if (!inp.files || !inp.files.length) {
+    pvgnMsg(<%=luci.jsonc.stringify(translate([[Please select a backup file first]]))%>, true);
+    return;
+  }
+  var file = inp.files[0];
+  var mode = document.getElementById('backup-mode').value;
+  var question = mode === 'replace'
+    ? <%=luci.jsonc.stringify(translate([[Replace ALL current accounts and characters with this backup? Current data will be saved to /opt/pvpgn/bak/pre-import-* first, then pvpgn and d2gs-pvpgn will be restarted. Continue?]]))%>
+    : <%=luci.jsonc.stringify(translate([[Merge this backup into the server? Existing same-name accounts/characters will be skipped and pvpgn + d2gs-pvpgn will be restarted. Continue?]]))%>;
+  if (!confirm(question)) return;
+  var fd = new FormData();
+  fd.append('mode', mode);
+  fd.append('file', file, file.name);
+  pvgnMsg(<%=luci.jsonc.stringify(translate([[Importing backup: stopping services, applying data and restarting...]]))%>);
+  document.getElementById('pv-import-result').textContent = '';
+  fetch(PV_BACKUP_IMPORT, { method: 'POST', credentials: 'same-origin', body: fd })
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      if (!j || !j.ok) {
+        pvgnMsg((j && j.error) || <%=luci.jsonc.stringify(translate([[Import failed]]))%>, true);
+        if (j && j.pre_backup) {
+          document.getElementById('pv-import-result').textContent = <%=luci.jsonc.stringify(translate([[Pre-import backup: ]]))%> + j.pre_backup;
+        }
+        return;
+      }
+      var imp = j.imported || {}, sk = j.skipped || {};
+      var svc = j.services || {};
+      var h = '<b>' + <%=luci.jsonc.stringify(translate([[Import complete]]))%> + '</b><br>' +
+        <%=luci.jsonc.stringify(translate([[Mode: ]]))%> + pvgnEsc(j.mode) + '<br>' +
+        <%=luci.jsonc.stringify(translate([[Imported: ]]))%> + (imp.accounts || 0) + ' ' + <%=luci.jsonc.stringify(translate([[accounts, ]]))%> +
+        (imp.characters || 0) + ' ' + <%=luci.jsonc.stringify(translate([[characters, ]]))%> +
+        (imp.charsaves || 0) + ' ' + <%=luci.jsonc.stringify(translate([[saves, ]]))%> +
+        (imp.ladders || 0) + ' ' + <%=luci.jsonc.stringify(translate([[ladders]]))%> + '<br>' +
+        <%=luci.jsonc.stringify(translate([[Skipped: ]]))%> + (sk.accounts || 0) + ' ' + <%=luci.jsonc.stringify(translate([[accounts, ]]))%> +
+        (sk.characters || 0) + ' ' + <%=luci.jsonc.stringify(translate([[characters, ]]))%> +
+        (sk.charsaves || 0) + ' ' + <%=luci.jsonc.stringify(translate([[saves, ]]))%> +
+        (sk.ladders || 0) + ' ' + <%=luci.jsonc.stringify(translate([[ladders]]))%>;
+      if (j.uid_remapped && j.uid_remapped.length) {
+        h += '<br>' + <%=luci.jsonc.stringify(translate([[UIDs reassigned due to conflicts: ]]))%> + j.uid_remapped.length;
+      }
+      if (j.skipped && j.skipped.account_names && j.skipped.account_names.length) {
+        h += '<br>' + <%=luci.jsonc.stringify(translate([[Skipped accounts: ]]))%> + j.skipped.account_names.map(pvgnEsc).join(', ');
+      }
+      if (j.pre_backup) {
+        h += '<br>' + <%=luci.jsonc.stringify(translate([[Pre-import backup: ]]))%> + pvgnEsc(j.pre_backup);
+      }
+      if (svc && Object.keys(svc).length) {
+        h += '<br>' + <%=luci.jsonc.stringify(translate([[Services: ]]))%> +
+          ' bnetd ' + (svc.bnetd ? '<span class="pvgn-pill ok">running</span>' : '<span class="pvgn-pill bad">stopped</span>') +
+          ' d2cs ' + (svc.d2cs ? '<span class="pvgn-pill ok">running</span>' : '<span class="pvgn-pill bad">stopped</span>') +
+          ' d2dbs ' + (svc.d2dbs ? '<span class="pvgn-pill ok">running</span>' : '<span class="pvgn-pill bad">stopped</span>') +
+          ' d2gs ' + (svc.d2gs_pvpgn ? '<span class="pvgn-pill ok">running</span>' : '<span class="pvgn-pill bad">stopped</span>');
+      }
+      document.getElementById('pv-import-result').innerHTML = h;
+      pvgnMsg(<%=luci.jsonc.stringify(translate([[Import finished.]]))%>);
+      inp.value = '';
+      loadBackupInfo();
+    }).catch(function(e) {
+      pvgnMsg(<%=luci.jsonc.stringify(translate([[Import failed: ]]))%> + e.message, true);
+    });
+}
+document.addEventListener('DOMContentLoaded', function() { loadBackupInfo(); });
+</script>
+
+<%+pvpgn/menu_refresh%>
+<%+footer%>

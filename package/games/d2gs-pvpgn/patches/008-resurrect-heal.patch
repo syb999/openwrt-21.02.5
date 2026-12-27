@@ -1,0 +1,19 @@
+--- a/Source/D2Game/Player/PlayerMsg.cpp
++++ b/Source/D2Game/Player/PlayerMsg.cpp
+@@ -4525,6 +4525,16 @@
+     eLevelId = D2Common::DUNGEON::Dungeon::GetTownLevelIdFromActNo(nAct);
+     GAME::Level::InitLevel(pGame, pUnit, eLevelId, bArena);
+     PlayerModes::PlrModesMoveToLocation(pGame, pUnit, nullptr, PMODE_NEUTRAL, 0, 0, 1);
++    // InitLevel/切城镇会从尸体/存档重算血量，把复活后的血蓝体力重新写满并同步给客户端
++    nStatVal = D2Common::Stats::StatsEx::StatsGetCurrentMaxHP(pUnit);
++    nValue = D2Common::Stats::StatsEx::GetMaxManaFromUnit(pUnit);
++    nMaxStamina = D2Common::Stats::StatsEx::GetMaxStaminaFromUnit(pUnit);
++    D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_HITPOINTS, nStatVal, 0);
++    D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_MANA, nValue, 0);
++    D2Common::Stats::StatsEx::SetUnitStat(pUnit, STATS_STAMINA, nMaxStamina, 0);
++    SendAttributeUpdate(pUnit, 6, nStatVal, pUnit);
++    SendAttributeUpdate(pUnit, 8, nValue, pUnit);
++    SendAttributeUpdate(pUnit, 10, nMaxStamina, pUnit);
+     pSkill = D2Common::Units::GetLeftSkill(pUnit);
+     if (pSkill) {
+       nStatVal = D2Common::Skills::SkillsGetItemId(pSkill);

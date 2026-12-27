@@ -9,8 +9,10 @@ import base64
 import errno
 import fcntl
 import glob
+import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import signal
@@ -18,6 +20,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import random
@@ -3571,6 +3574,718 @@ def cmd_ad_clear(_args):
     return out({"ok": True, "restored_default": True, "restarted": True})
 
 
+
+# ---------------------------------------------------------------------------
+# server data backup / migration (accounts, characters, saves, ladders, clans)
+# ---------------------------------------------------------------------------
+
+BACKUP_FORMAT = "pvpgn-backup-v1"
+BACKUP_DATA_DIRS = ("users", "charinfo", "charsave", "ladders",
+                    "clans", "teams", "bnmail")
+BACKUP_WORK_DIR = "/tmp/pvpgn-backups"
+BACKUP_MAX_MEMBERS = 200000
+BACKUP_MAX_TOTAL_BYTES = 256 * 1024 * 1024
+BACKUP_PATH_COMP_RE = re.compile(r"^[A-Za-z0-9_.\-\[\]]+$")
+
+
+class _BackupError(Exception):
+    pass
+
+
+def _backup_fail(msg):
+    raise _BackupError(msg)
+
+
+def _backup_count_tree(path):
+    files = 0
+    size = 0
+    if not os.path.isdir(path):
+        return files, size
+    for root, dirs, names in os.walk(path):
+        dirs.sort()
+        for fn in sorted(names):
+            fp = os.path.join(root, fn)
+            if os.path.islink(fp) or not os.path.isfile(fp):
+                continue
+            files += 1
+            try:
+                size += os.path.getsize(fp)
+            except OSError:
+                pass
+    return files, size
+
+
+def _backup_dir_stats(base):
+    dirs = {}
+    for d in BACKUP_DATA_DIRS:
+        p = os.path.join(base, d)
+        files, size = _backup_count_tree(p)
+        dirs[d] = {"files": files, "bytes": size, "exists": os.path.isdir(p)}
+    charinfo_accts = 0
+    cbase = os.path.join(base, "charinfo")
+    if os.path.isdir(cbase):
+        try:
+            for n in os.listdir(cbase):
+                if os.path.isdir(os.path.join(cbase, n)):
+                    charinfo_accts += 1
+        except OSError:
+            pass
+    return {
+        "dirs": dirs,
+        "accounts": dirs["users"]["files"],
+        "charinfo_accounts": charinfo_accts,
+        "characters": dirs["charinfo"]["files"],
+        "charsaves": dirs["charsave"]["files"],
+        "ladders": dirs["ladders"]["files"],
+        "total_bytes": sum(v["bytes"] for v in dirs.values()),
+    }
+
+
+def cmd_backup_info(_args):
+    ensure_dirs()
+    st = _backup_dir_stats(DATA_DIR)
+    return out({
+        "ok": True,
+        "format": BACKUP_FORMAT,
+        "accounts": st["accounts"],
+        "charinfo_accounts": st["charinfo_accounts"],
+        "characters": st["characters"],
+        "charsaves": st["charsaves"],
+        "ladders": st["ladders"],
+        "total_bytes": st["total_bytes"],
+        "dirs": [{"name": n,
+                  "files": st["dirs"][n]["files"],
+                  "bytes": st["dirs"][n]["bytes"],
+                  "exists": st["dirs"][n]["exists"]}
+                 for n in BACKUP_DATA_DIRS],
+        "note": "包含账号、角色 charinfo/charsave、天梯、公会/战队/邮件数据；不包含配置、MPQ、日志和备份文件。",
+    })
+
+
+def _backup_cleanup_workdir():
+    try:
+        if not os.path.isdir(BACKUP_WORK_DIR):
+            return
+        files = [os.path.join(BACKUP_WORK_DIR, n)
+                 for n in os.listdir(BACKUP_WORK_DIR)
+                 if os.path.isfile(os.path.join(BACKUP_WORK_DIR, n))]
+        files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        # Keep the newest few and delete anything older than 24 hours.
+        now = time.time()
+        for i, fp in enumerate(files):
+            try:
+                if i >= 4 or (now - os.path.getmtime(fp)) > 86400:
+                    os.remove(fp)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def cmd_backup_export(args):
+    ensure_dirs()
+    ts = int(time.time())
+    default_name = time.strftime("pvpgn-backup-%Y%m%d-%H%M%S", time.localtime(ts)) + ".tar.gz"
+    fname = os.path.basename(str(args.get("filename") or default_name))
+    if not re.match(r"^[A-Za-z0-9_.-]+$", fname):
+        fname = default_name
+    outpath = args.get("file") or os.path.join(BACKUP_WORK_DIR, fname)
+    outpath = os.path.abspath(outpath)
+    outdir = os.path.dirname(outpath)
+    try:
+        os.makedirs(outdir, mode=0o700, exist_ok=True)
+    except OSError as e:
+        return out({"ok": False, "error": "无法创建备份目录: %s" % e}, 1)
+    st = _backup_dir_stats(DATA_DIR)
+    manifest = {
+        "format": BACKUP_FORMAT,
+        "created_at": ts,
+        "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)),
+        "accounts": st["accounts"],
+        "charinfo_accounts": st["charinfo_accounts"],
+        "characters": st["characters"],
+        "charsaves": st["charsaves"],
+        "ladders": st["ladders"],
+        "dirs": [n for n in BACKUP_DATA_DIRS if st["dirs"][n]["exists"]],
+        "note": "PvPGN player data backup; contains account password hashes, keep private.",
+    }
+    fd, tmppath = tempfile.mkstemp(prefix=".pvpgn-backup-", suffix=".tar.gz", dir=outdir)
+    os.close(fd)
+    try:
+        with tarfile.open(tmppath, "w:gz", compresslevel=6) as tf:
+            mdata = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+            ti = tarfile.TarInfo("manifest.json")
+            ti.size = len(mdata)
+            ti.mtime = ts
+            ti.mode = 0o600
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = "root"
+            tf.addfile(ti, io.BytesIO(mdata))
+            for d in BACKUP_DATA_DIRS:
+                base = os.path.join(DATA_DIR, d)
+                if not os.path.isdir(base):
+                    continue
+                for root, dirs, names in os.walk(base):
+                    dirs.sort()
+                    for fn in sorted(names):
+                        fp = os.path.join(root, fn)
+                        if os.path.islink(fp) or not os.path.isfile(fp):
+                            continue
+                        rel = os.path.relpath(fp, DATA_DIR).replace(os.sep, "/")
+                        parts = rel.split("/")
+                        if not parts or parts[0] not in BACKUP_DATA_DIRS:
+                            continue
+                        if any(not BACKUP_PATH_COMP_RE.match(p) for p in parts):
+                            continue
+                        try:
+                            stt = os.stat(fp)
+                        except OSError:
+                            continue
+                        ti = tarfile.TarInfo(rel)
+                        ti.size = stt.st_size
+                        ti.mtime = int(stt.st_mtime)
+                        ti.mode = 0o600 if d == "users" else 0o644
+                        ti.uid = ti.gid = 0
+                        ti.uname = ti.gname = "root"
+                        with open(fp, "rb") as src:
+                            tf.addfile(ti, src)
+        os.chmod(tmppath, 0o600)
+        os.replace(tmppath, outpath)
+        try:
+            os.chmod(outpath, 0o600)
+        except OSError:
+            pass
+        _backup_cleanup_workdir()
+    except Exception as e:
+        try:
+            os.remove(tmppath)
+        except OSError:
+            pass
+        return out({"ok": False, "error": "导出备份失败: %s" % e}, 1)
+    return out({
+        "ok": True,
+        "file": outpath,
+        "filename": fname,
+        "size": os.path.getsize(outpath),
+        "created_at": ts,
+        "accounts": st["accounts"],
+        "charinfo_accounts": st["charinfo_accounts"],
+        "characters": st["characters"],
+        "charsaves": st["charsaves"],
+        "ladders": st["ladders"],
+        "format": BACKUP_FORMAT,
+    })
+
+
+def _extract_backup_archive(tar_path, staging):
+    if not tar_path or not os.path.isfile(tar_path):
+        _backup_fail("备份文件不存在")
+    if os.path.getsize(tar_path) <= 0:
+        _backup_fail("备份文件为空")
+    members = []
+    total = 0
+    manifest_raw = None
+    try:
+        with tarfile.open(tar_path, "r:gz") as tf:
+            for m in tf.getmembers():
+                raw = m.name
+                if not raw:
+                    continue
+                if raw.startswith("/") or "\\" in raw or "\x00" in raw:
+                    _backup_fail("备份包含非法路径: %s" % raw)
+                norm = posixpath.normpath(raw)
+                if norm in (".", ""):
+                    continue
+                parts = norm.split("/")
+                if any(p in ("", ".", "..") for p in parts):
+                    _backup_fail("备份包含非法路径: %s" % raw)
+                if m.issym() or m.islnk() or m.ischr() or m.isblk() or m.isfifo():
+                    _backup_fail("备份包含不支持的条目类型: %s" % raw)
+                if m.isdir():
+                    if parts[0] not in BACKUP_DATA_DIRS:
+                        _backup_fail("备份包含未知目录: %s" % raw)
+                    continue
+                if not m.isfile():
+                    _backup_fail("备份包含不支持的条目: %s" % raw)
+                if norm == "manifest.json":
+                    if manifest_raw is not None:
+                        _backup_fail("备份包含重复的 manifest.json")
+                    fh = tf.extractfile(m)
+                    if fh is None:
+                        _backup_fail("无法读取备份 manifest.json")
+                    manifest_raw = fh.read(1024 * 1024)
+                    continue
+                if parts[0] not in BACKUP_DATA_DIRS:
+                    _backup_fail("备份包含未知数据目录: %s" % raw)
+                if len(parts) < 2:
+                    _backup_fail("备份包含无效文件路径: %s" % raw)
+                for comp in parts:
+                    if len(comp) > 128 or not BACKUP_PATH_COMP_RE.match(comp):
+                        _backup_fail("备份包含不安全文件名: %s" % raw)
+                if m.size < 0:
+                    _backup_fail("备份文件大小无效: %s" % raw)
+                if len(members) + 1 > BACKUP_MAX_MEMBERS:
+                    _backup_fail("备份文件数量过多")
+                total += m.size
+                if total > BACKUP_MAX_TOTAL_BYTES:
+                    _backup_fail("备份解压后体积过大")
+                members.append((norm, m))
+            if manifest_raw is None:
+                _backup_fail("不是有效的 PvPGN 备份文件：缺少 manifest.json")
+            try:
+                manifest = json.loads(manifest_raw.decode("utf-8", "replace"))
+            except Exception as e:
+                _backup_fail("备份 manifest.json 解析失败: %s" % e)
+            if not isinstance(manifest, dict):
+                _backup_fail("备份 manifest.json 格式无效")
+            if manifest.get("format") != BACKUP_FORMAT:
+                _backup_fail("不支持的备份格式: %s" % manifest.get("format", "unknown"))
+            os.makedirs(staging, mode=0o700, exist_ok=True)
+            for norm, m in members:
+                dest = os.path.join(staging, *norm.split("/"))
+                destdir = os.path.dirname(dest)
+                os.makedirs(destdir, mode=0o755, exist_ok=True)
+                fh = tf.extractfile(m)
+                if fh is None:
+                    _backup_fail("读取备份文件失败: %s" % norm)
+                with open(dest, "wb") as f:
+                    shutil.copyfileobj(fh, f)
+                    f.flush()
+                os.chmod(dest, 0o600 if norm.startswith("users/") else 0o644)
+            return manifest
+    except tarfile.TarError as e:
+        _backup_fail("无法读取备份压缩包: %s" % e)
+    except OSError as e:
+        _backup_fail("解压备份失败: %s" % e)
+
+
+def _copy_import_file(src, dst, mode):
+    d = os.path.dirname(dst)
+    os.makedirs(d, mode=0o755, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".pvpgn-import-", dir=d)
+    try:
+        with os.fdopen(fd, "wb") as f, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, dst)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _existing_char_names():
+    names = set()
+    if os.path.isdir(CHARSAVE_DIR):
+        try:
+            for fn in os.listdir(CHARSAVE_DIR):
+                if os.path.isfile(os.path.join(CHARSAVE_DIR, fn)):
+                    names.add(fn.lower())
+        except OSError:
+            pass
+    if os.path.isdir(CHARINFO_DIR):
+        for root, dirs, files in os.walk(CHARINFO_DIR):
+            for fn in files:
+                names.add(fn.lower())
+    return names
+
+
+def _apply_merge(staging, _stats):
+    res = {
+        "imported": {"accounts": 0, "characters": 0, "charsaves": 0, "ladders": 0, "other": 0},
+        "skipped": {"accounts": 0, "characters": 0, "charsaves": 0, "ladders": 0, "other": 0,
+                    "account_names": [], "character_names": []},
+        "uid_remapped": [],
+        "imported_account_names": [],
+    }
+    existing_names = set()
+    used_uids = set()
+    maxuid = 0
+    for a in all_accounts():
+        existing_names.add(a["username"].lower())
+        if a["uid"] > 0:
+            used_uids.add(a["uid"])
+            if a["uid"] > maxuid:
+                maxuid = a["uid"]
+    existing_chars = _existing_char_names()
+    existing_charsaves = set()
+    if os.path.isdir(CHARSAVE_DIR):
+        try:
+            for fn in os.listdir(CHARSAVE_DIR):
+                if os.path.isfile(os.path.join(CHARSAVE_DIR, fn)):
+                    existing_charsaves.add(fn.lower())
+        except OSError:
+            pass
+
+    imported_accounts = {}  # lowercase -> bool imported
+    charinfo_owners = {}    # lowercase char -> True if imported charinfo belongs to imported account
+    stage_users = os.path.join(staging, "users")
+    # Pre-scan UIDs so newly assigned UIDs never collide with a later-imported
+    # account and avoid cascading renumbering.
+    if os.path.isdir(stage_users):
+        for fn in os.listdir(stage_users):
+            fp = os.path.join(stage_users, fn)
+            if os.path.islink(fp) or not os.path.isfile(fp):
+                continue
+            a, _ = read_account_file(fp)
+            if not a:
+                continue
+            try:
+                u = int(a.get(K_UID, "0"))
+            except (ValueError, TypeError):
+                u = 0
+            if u > maxuid:
+                maxuid = u
+    if os.path.isdir(stage_users):
+        for fn in sorted(os.listdir(stage_users)):
+            fp = os.path.join(stage_users, fn)
+            if os.path.islink(fp) or not os.path.isfile(fp):
+                continue
+            attrs, order = read_account_file(fp)
+            if not attrs:
+                res["skipped"]["accounts"] += 1
+                continue
+            username = attrs.get(K_USER, "") or fn
+            low = username.lower()
+            if not _safe_account_name(username):
+                res["skipped"]["accounts"] += 1
+                continue
+            if low in imported_accounts:
+                res["skipped"]["accounts"] += 1
+                continue
+            if low in existing_names or account_path(username):
+                res["skipped"]["accounts"] += 1
+                if len(res["skipped"]["account_names"]) < 100:
+                    res["skipped"]["account_names"].append(username)
+                imported_accounts[low] = False
+                continue
+            uid = 0
+            try:
+                uid = int(attrs.get(K_UID, "0"))
+            except (ValueError, TypeError):
+                uid = 0
+            if uid <= 0 or uid in used_uids:
+                newuid = maxuid + 1
+                while newuid in used_uids:
+                    newuid += 1
+                olduid = attrs.get(K_UID, "")
+                attrs[K_UID] = str(newuid)
+                maxuid = newuid
+                used_uids.add(newuid)
+                res["uid_remapped"].append({"username": username, "old_uid": olduid, "new_uid": newuid})
+                uid = newuid
+            else:
+                used_uids.add(uid)
+                if uid > maxuid:
+                    maxuid = uid
+            target = os.path.join(USERS_DIR, fn)
+            if os.path.exists(target):
+                res["skipped"]["accounts"] += 1
+                if len(res["skipped"]["account_names"]) < 100:
+                    res["skipped"]["account_names"].append(username)
+                imported_accounts[low] = False
+                continue
+            write_account_file(target, attrs, order)
+            imported_accounts[low] = True
+            existing_names.add(low)
+            res["imported"]["accounts"] += 1
+            if len(res["imported_account_names"]) < 100:
+                res["imported_account_names"].append(username)
+
+    # Characters: charinfo/<account>/<char>, charsave/<char>
+    stage_charinfo = os.path.join(staging, "charinfo")
+    if os.path.isdir(stage_charinfo):
+        for acctdir in sorted(os.listdir(stage_charinfo)):
+            adir = os.path.join(stage_charinfo, acctdir)
+            if not os.path.isdir(adir) or os.path.islink(adir):
+                continue
+            acct_low = acctdir.lower()
+            allow_account = bool(imported_accounts.get(acct_low, False))
+            if not allow_account:
+                for fn in os.listdir(adir):
+                    if os.path.isfile(os.path.join(adir, fn)):
+                        res["skipped"]["characters"] += 1
+                continue
+            for fn in sorted(os.listdir(adir)):
+                src = os.path.join(adir, fn)
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
+                low = fn.lower()
+                if low in existing_chars:
+                    res["skipped"]["characters"] += 1
+                    if len(res["skipped"]["character_names"]) < 100:
+                        res["skipped"]["character_names"].append(fn)
+                    continue
+                target = os.path.join(CHARINFO_DIR, acctdir, fn)
+                if os.path.exists(target):
+                    res["skipped"]["characters"] += 1
+                    continue
+                _copy_import_file(src, target, 0o644)
+                existing_chars.add(low)
+                charinfo_owners[low] = True
+                res["imported"]["characters"] += 1
+
+    stage_charsave = os.path.join(staging, "charsave")
+    if os.path.isdir(stage_charsave):
+        for fn in sorted(os.listdir(stage_charsave)):
+            src = os.path.join(stage_charsave, fn)
+            if os.path.islink(src) or not os.path.isfile(src):
+                continue
+            low = fn.lower()
+            if low in existing_charsaves or not charinfo_owners.get(low, False):
+                res["skipped"]["charsaves"] += 1
+                continue
+            target = os.path.join(CHARSAVE_DIR, fn)
+            if os.path.exists(target):
+                res["skipped"]["charsaves"] += 1
+                continue
+            _copy_import_file(src, target, 0o644)
+            existing_charsaves.add(low)
+            res["imported"]["charsaves"] += 1
+
+    for d in ("ladders", "clans", "teams", "bnmail"):
+        base = os.path.join(staging, d)
+        target_base = os.path.join(DATA_DIR, d)
+        if not os.path.isdir(base):
+            continue
+        for root, dirs, names in os.walk(base):
+            dirs.sort()
+            for fn in sorted(names):
+                src = os.path.join(root, fn)
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
+                rel = os.path.relpath(src, base)
+                target = os.path.join(target_base, rel)
+                if os.path.exists(target):
+                    key = "ladders" if d == "ladders" else "other"
+                    res["skipped"][key] += 1
+                    continue
+                _copy_import_file(src, target, 0o644)
+                key = "ladders" if d == "ladders" else "other"
+                res["imported"][key] += 1
+    return res
+
+
+def _apply_replace(staging, stats):
+    for d in BACKUP_DATA_DIRS:
+        target = os.path.join(DATA_DIR, d)
+        src = os.path.join(staging, d)
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        os.makedirs(target, mode=0o755, exist_ok=True)
+        if os.path.isdir(src):
+            for root, dirs, names in os.walk(src):
+                dirs.sort()
+                for fn in sorted(names):
+                    sp = os.path.join(root, fn)
+                    if os.path.islink(sp) or not os.path.isfile(sp):
+                        continue
+                    rel = os.path.relpath(sp, src)
+                    dp = os.path.join(target, rel)
+                    _copy_import_file(sp, dp, 0o600 if d == "users" else 0o644)
+    res = {
+        "imported": {
+            "accounts": stats["accounts"],
+            "characters": stats["characters"],
+            "charsaves": stats["charsaves"],
+            "ladders": stats["ladders"],
+            "other": sum(stats["dirs"][d]["files"] for d in ("clans", "teams", "bnmail")),
+        },
+        "skipped": {"accounts": 0, "characters": 0, "charsaves": 0, "ladders": 0, "other": 0,
+                    "account_names": [], "character_names": []},
+        "uid_remapped": [],
+        "imported_account_names": [],
+    }
+    return res
+
+
+def _backup_make_pre_import():
+    ensure_dirs()
+    base = os.path.join(DATA_DIR, "bak")
+    os.makedirs(base, mode=0o755, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    dest = os.path.join(base, "pre-import-" + stamp)
+    n = 1
+    while os.path.exists(dest):
+        dest = os.path.join(base, "pre-import-%s-%d" % (stamp, n))
+        n += 1
+    os.makedirs(dest, mode=0o700, exist_ok=True)
+    for d in BACKUP_DATA_DIRS:
+        src = os.path.join(DATA_DIR, d)
+        dst = os.path.join(dest, d)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst)
+        else:
+            os.makedirs(dst, mode=0o755, exist_ok=True)
+    return dest
+
+
+def _backup_restore_pre_import(pre_dir):
+    for d in BACKUP_DATA_DIRS:
+        src = os.path.join(pre_dir, d)
+        target = os.path.join(DATA_DIR, d)
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        os.makedirs(target, mode=0o755, exist_ok=True)
+        if os.path.isdir(src):
+            for root, dirs, names in os.walk(src):
+                dirs.sort()
+                for fn in sorted(names):
+                    sp = os.path.join(root, fn)
+                    if os.path.islink(sp) or not os.path.isfile(sp):
+                        continue
+                    rel = os.path.relpath(sp, src)
+                    _copy_import_file(sp, os.path.join(target, rel),
+                                      0o600 if d == "users" else 0o644)
+
+
+def _pid_of(name):
+    try:
+        v = subprocess.check_output(["pidof", name],
+                                    stderr=subprocess.DEVNULL).decode().split()
+        return [int(x) for x in v if x.isdigit()]
+    except Exception:
+        return []
+
+
+def _service_any_pids():
+    return any(_pid_of(n) for n in ("bnetd", "d2cs", "d2dbs", "d2gs-pvpgn"))
+
+
+def _stop_all_services():
+    for script in ("/etc/init.d/d2gs-pvpgn", "/etc/init.d/pvpgn"):
+        if os.path.exists(script):
+            try:
+                subprocess.run([script, "stop"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=25)
+            except Exception:
+                pass
+    for _ in range(60):
+        if not _service_any_pids():
+            return True
+        time.sleep(0.2)
+    for name in ("d2gs-pvpgn", "bnetd", "d2cs", "d2dbs"):
+        try:
+            subprocess.call(["killall", "-9", name],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+    time.sleep(0.5)
+    return not _service_any_pids()
+
+
+def _start_all_services():
+    for script in ("/etc/init.d/pvpgn", "/etc/init.d/d2gs-pvpgn"):
+        if not os.path.exists(script):
+            continue
+        for _ in range(3):
+            try:
+                subprocess.run([script, "start"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=25)
+            except Exception:
+                pass
+            time.sleep(0.7)
+            if script.endswith("pvpgn") and not script.endswith("d2gs-pvpgn"):
+                if _pid_of("bnetd"):
+                    break
+            elif _pid_of("d2gs-pvpgn"):
+                break
+    time.sleep(1.5)
+    return {
+        "bnetd": bool(_pid_of("bnetd")),
+        "d2cs": bool(_pid_of("d2cs")),
+        "d2dbs": bool(_pid_of("d2dbs")),
+        "d2gs_pvpgn": bool(_pid_of("d2gs-pvpgn")),
+    }
+
+
+def cmd_backup_import(args):
+    mode = (args.get("mode") or "merge").strip().lower()
+    if mode not in ("merge", "replace"):
+        return out({"ok": False, "error": "无效的导入模式: %s" % mode}, 1)
+    tar_path = args.get("file") or ""
+    dry_run = str(args.get("dry_run") or "").lower() in ("1", "true", "yes", "on")
+    staging = tempfile.mkdtemp(prefix="pvpgn-import-", dir="/tmp")
+    stopped = False
+    pre_backup = None
+    err = None
+    result = None
+    manifest = None
+    stats = None
+    services = None
+    try:
+        try:
+            manifest = _extract_backup_archive(tar_path, staging)
+        except _BackupError as e:
+            return out({"ok": False, "error": str(e)}, 1)
+        stats = _backup_dir_stats(staging)
+        if dry_run:
+            return out({
+                "ok": True,
+                "dry_run": True,
+                "mode": mode,
+                "manifest": manifest,
+                "archive": {
+                    "accounts": stats["accounts"],
+                    "characters": stats["characters"],
+                    "charsaves": stats["charsaves"],
+                    "ladders": stats["ladders"],
+                    "dirs": stats["dirs"],
+                },
+            })
+        stopped = _stop_all_services()
+        if not stopped:
+            _backup_fail("无法停止 PvPGN/D2GS 服务，已取消导入")
+        try:
+            pre_backup = _backup_make_pre_import()
+        except Exception as e:
+            _backup_fail("创建导入前备份失败: %s" % e)
+        try:
+            if mode == "replace":
+                result = _apply_replace(staging, stats)
+            else:
+                result = _apply_merge(staging, stats)
+        except Exception as e:
+            err = "导入失败: %s" % e
+            if pre_backup:
+                try:
+                    _backup_restore_pre_import(pre_backup)
+                except Exception as re:
+                    err += "；回滚到导入前数据也失败: %s" % re
+    except _BackupError as e:
+        err = str(e)
+    except Exception as e:
+        err = "导入失败: %s" % e
+    finally:
+        if stopped:
+            services = _start_all_services()
+        try:
+            shutil.rmtree(staging, ignore_errors=True)
+        except Exception:
+            pass
+    if err:
+        return out({"ok": False, "error": err, "pre_backup": pre_backup,
+                    "services": services}, 1)
+    result.update({
+        "ok": True,
+        "dry_run": False,
+        "mode": mode,
+        "manifest": manifest,
+        "archive": {
+            "accounts": stats["accounts"],
+            "characters": stats["characters"],
+            "charsaves": stats["charsaves"],
+            "ladders": stats["ladders"],
+        },
+        "pre_backup": pre_backup,
+        "services": services,
+    })
+    return out(result)
+
 def parse_args(argv):
     # supports --key value and --flag (boolean true)
     args = {}
@@ -3634,6 +4349,9 @@ def main():
         "ad-get": cmd_ad_get,
         "ad-set": cmd_ad_set,
         "ad-clear": cmd_ad_clear,
+        "backup-info": cmd_backup_info,
+        "backup-export": cmd_backup_export,
+        "backup-import": cmd_backup_import,
     }
     fn = table.get(cmd)
     if not fn:
@@ -3644,7 +4362,7 @@ def main():
         "char-create", "char-delete", "char-update", "char-item-delete",
         "char-item-move", "char-item-socket", "belt-edit", "runes-add",
         "equip-add", "d2motd-set", "motd-set", "ad-set", "ad-clear",
-        "logs-clear",
+        "logs-clear", "backup-import",
     }
     lock_fd = _acquire_admin_lock() if cmd in mutating else None
     if lock_fd is not None:

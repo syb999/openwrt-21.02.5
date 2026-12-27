@@ -1,0 +1,11 @@
+--- a/Source/D2Common/Drlg/DrlgWarp.cpp	2026-12-27 09:58:47.077105770 +0800
++++ b/Source/D2Common/Drlg/DrlgWarp.cpp	2026-12-27 09:58:47.077105770 +0800
+@@ -184,6 +184,8 @@
+       GetWarpsIdInline(pDstLevel);
+       DRLG_ROOM* pSrcRoomEx = FindRoomExWithWarpSlotInline(pSrcLevel, nSrcVisSlot);
+       DRLG_ROOM* pDstRoomEx = FindRoomExWithWarpSlotInline(pDstLevel, nDstVisSlot);
++      UpdateWarpRoomExSelect(pSrcRoomEx, eLevelTarget);
++      UpdateWarpRoomExSelect(pDstRoomEx, eLevel);
+       DUNGEON::Dungeon::InitRoomEx(pSrcRoomEx);
+       DUNGEON::Dungeon::InitRoomEx(pDstRoomEx);
+       DRLGROOMEX_FindWarpPresetUnitInline(pSrcRoomEx);

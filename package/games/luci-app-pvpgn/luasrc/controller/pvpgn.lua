@@ -9,6 +9,7 @@ function index()
 	entry({"admin", "services", "pvpgn", "serverstatus"}, template("pvpgn/serverstatus"), _("Server Status"), 15).leaf = true
 	entry({"admin", "services", "pvpgn", "accounts"}, template("pvpgn/accounts"), _("Account Management"), 20).leaf = true
 	entry({"admin", "services", "pvpgn", "characters"}, template("pvpgn/characters"), _("Character Management"), 30).leaf = true
+	entry({"admin", "services", "pvpgn", "backup"}, template("pvpgn/backup"), _("Backup & Migration"), 32).leaf = true
 	entry({"admin", "services", "pvpgn", "games"}, template("pvpgn/games"), _("Supported Games"), 35).leaf = true
 	entry({"admin", "services", "pvpgn", "logs"}, template("pvpgn/logs"), _("Log Viewer"), 40).leaf = true
 	entry({"admin", "services", "pvpgn", "content"}, template("pvpgn/content"), _("Daily Note & Ad Banner"), 42).leaf = true
@@ -18,6 +19,8 @@ function index()
 	entry({"admin", "services", "pvpgn", "d2patchdl"}, call("d2patch_download")).leaf = true
 	entry({"admin", "services", "pvpgn", "d2gateway"}, call("d2linux_download")).leaf = true
 	entry({"admin", "services", "pvpgn", "adfile"}, call("adfile")).leaf = true
+	entry({"admin", "services", "pvpgn", "backupdl"}, call("backup_download")).leaf = true
+	entry({"admin", "services", "pvpgn", "backupimport"}, call("backup_import")).leaf = true
 	entry({"admin", "services", "pvpgn", "api"}, call("api")).leaf = true
 end
 
@@ -83,6 +86,89 @@ function adfile()
 	http.header("Content-Disposition", 'inline; filename="' .. name .. '"')
 	http.header("Cache-Control", "no-store")
 	http.write(data)
+end
+
+function backup_download()
+	local ts = os.date("%Y%m%d-%H%M%S")
+	local fname = "pvpgn-backup-" .. ts .. ".tar.gz"
+	local path = "/tmp/" .. fname
+	local cmd = "/usr/libexec/pvpgn/pvpgn-admin.py backup-export --file " .. shquote(path) ..
+		" --filename " .. shquote(fname) .. " 2>/dev/null"
+	local ok, out = pcall(sys.exec, cmd)
+	local f = io.open(path, "rb")
+	if not ok or not f then
+		http.prepare_content("text/plain; charset=utf-8")
+		http.write("failed to create backup\n")
+		if f then f:close() end
+		pcall(os.remove, path)
+		return
+	end
+	local size = f:seek("end") or 0
+	f:seek("set", 0)
+	http.prepare_content("application/gzip")
+	http.header("Content-Disposition", 'attachment; filename="' .. fname .. '"')
+	http.header("Content-Length", tostring(size))
+	http.header("Cache-Control", "no-store")
+	while true do
+		local chunk = f:read(65536)
+		if not chunk then break end
+		http.write(chunk)
+	end
+	f:close()
+	pcall(os.remove, path)
+end
+
+function backup_import()
+	local upload = {path = nil, filename = nil, size = 0, too_big = false}
+	local max_size = 64 * 1024 * 1024
+	if http.setfilehandler then
+		http.setfilehandler(function(meta, chunk, eof)
+			if not meta or not meta.file then return end
+			if meta.name ~= "file" then return end
+			if not upload.path then
+				upload.filename = meta.file or meta.filename or "pvpgn-backup.tar.gz"
+				upload.path = "/tmp/pvpgn-backup-upload-" .. tostring(os.time()) ..
+					"-" .. tostring(math.random(1000000)) .. ".tar.gz"
+			end
+			if chunk and #chunk > 0 then
+				upload.size = upload.size + #chunk
+				if upload.size > max_size then
+					upload.too_big = true
+				elseif not upload.too_big then
+					local f = io.open(upload.path, "ab")
+					if f then f:write(chunk); f:close() end
+				end
+			end
+		end)
+	end
+	local mode = http.formvalue("mode") or "merge"
+	if type(mode) == "table" then mode = mode[#mode] or "merge" end
+	if mode ~= "merge" and mode ~= "replace" then
+		if upload.path then pcall(os.remove, upload.path) end
+		http.prepare_content("application/json")
+		http.write('{"ok":false,"error":"invalid import mode"}')
+		return
+	end
+	if not upload.path or upload.size == 0 or upload.too_big then
+		if upload.path then pcall(os.remove, upload.path) end
+		http.prepare_content("application/json")
+		if upload.too_big then
+			http.write('{"ok":false,"error":"backup file too large (max 64MB)"}')
+		else
+			http.write('{"ok":false,"error":"no backup file uploaded"}')
+		end
+		return
+	end
+	local cmd = "/usr/libexec/pvpgn/pvpgn-admin.py backup-import --file " ..
+		shquote(upload.path) .. " --mode " .. shquote(mode) .. " 2>/dev/null"
+	local ok, out = pcall(sys.exec, cmd)
+	pcall(os.remove, upload.path)
+	http.prepare_content("application/json")
+	if not ok or not out or out == "" then
+		http.write('{"ok":false,"error":"pvpgn helper failed"}')
+		return
+	end
+	http.write(out)
 end
 
 function api()
@@ -294,6 +380,8 @@ function api()
 		addopt(args, "name", fv("name"))
 		addopt(args, "mode", fv("mode"))
 		addopt(args, "code", fv("code"))
+	elseif action == "backup-info" then
+		args = { "backup-info" }
 	elseif action == "logs" then
 		args = { "logs" }
 		addopt(args, "file", fv("file"))
