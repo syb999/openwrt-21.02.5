@@ -215,7 +215,7 @@ def refine_rows(mask, pad=4, frac=0.30, min_px=10, rgb=None):
 # 3 秒/帧；256 宽约 0.1 秒/帧）。判据：亮白 + 低色度 + 邻近黑描边 → 小连
 # 通域 + 深色外环过滤，再在包围盒内沿白色笔画补全。白衣服/白机体大面积块
 # 会被过滤，压在亮背景上的字幕也能检出。
-def subtitle_glyph_mask(rgb_s, band_frac=0.70):
+def _glyph_mask_pass(rgb_s, band_frac, mode):
     H, W = rgb_s.shape[:2]
     R = rgb_s[..., 0].astype(np.int32)
     G = rgb_s[..., 1].astype(np.int32)
@@ -224,6 +224,10 @@ def subtitle_glyph_mask(rgb_s, band_frac=0.70):
     mx = np.maximum(np.maximum(R, G), B)
     mn = np.minimum(np.minimum(R, G), B)
     white = (Y >= 170) & ((mx - mn) <= 45)
+    if mode == 'strict':
+        # 白字压在米白/白衣服上时，普通白色阈值会和背景连成超大块；
+        # 用更严格的“纯白 + 低色度”分离出字形内部。
+        white = (Y >= 225) & ((mx - mn) <= 15)
     dark = (Y < 100)
     ii = np.zeros((H + 1, W + 1), np.int32)
     ii[1:, 1:] = np.cumsum(np.cumsum(dark.astype(np.int32), 0), 1)
@@ -236,6 +240,11 @@ def subtitle_glyph_mask(rgb_s, band_frac=0.70):
     bs = int(H * band_frac)
     cand = white & (dc >= 1)
     cand[:bs, :] = False
+    expand = cand
+    if mode == 'strict':
+        # 严格模式只负责定位字形；展开时仍用普通白色候选，把抗锯齿边缘补回来。
+        expand = ((Y >= 170) & ((mx - mn) <= 45)) & (dc >= 1)
+        expand[:bs, :] = False
     nz = np.nonzero(cand)
     pts = set((nz[0] * W + nz[1]).tolist())
     if not pts:
@@ -367,8 +376,17 @@ def subtitle_glyph_mask(rgb_s, band_frac=0.70):
             if mm[a:b + 1].sum() >= 8:
                 band[max(0, a - 2):min(H, b + 3)] = True
         if band.any():
-            mm = mm | (cand & band[:, None])
+            mm = mm | (expand & band[:, None])
     return mm
+
+
+def subtitle_glyph_mask(rgb_s, band_frac=0.70):
+    m = _glyph_mask_pass(rgb_s, band_frac, 'normal')
+    if m.any():
+        return m
+    # 兜底：整个字幕都压在白色/米白背景上时普通模式一个连通域都留不下
+    # （本片“好快”前几帧），改用严格纯白检测。
+    return _glyph_mask_pass(rgb_s, band_frac, 'strict')
 
 
 def erode(mask, radius):

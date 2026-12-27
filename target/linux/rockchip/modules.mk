@@ -20,14 +20,20 @@ define KernelPackage/rk-vcodec-rk3566
   KCONFIG:=CONFIG_ROCKCHIP_MPP_SERVICE=m \
 	CONFIG_ROCKCHIP_MPP_RKVDEC2=m \
 	CONFIG_ROCKCHIP_MPP_RKVENC=m \
-	CONFIG_ROCKCHIP_MPP_RKVENC2=n
+	CONFIG_ROCKCHIP_MPP_RKVENC2=n \
+	CONFIG_ROCKCHIP_MPP_VDPU2=m \
+	CONFIG_ROCKCHIP_MPP_VEPU2=m \
+	CONFIG_ROCKCHIP_MPP_JPGDEC=m \
+	CONFIG_ROCKCHIP_MPP_JPGENC=n \
+	CONFIG_ROCKCHIP_MPP_VDPP=n
   FILES:=$(LINUX_DIR)/drivers/video/rockchip/mpp/rk_vcodec.ko
   AUTOLOAD:=$(call AutoLoad,90,rk_vcodec)
 endef
 
 define KernelPackage/rk-vcodec-rk3566/description
- Rockchip MPP video codec service for RK3566/RK3568: rkvdec2 decoder plus
- rkv-encoder-v1 (mpp_rkvenc) hardware H.264/H.265 encoder.
+ Rockchip MPP video codec service for RK3566/RK3568: rkvdec2 decoder,
+ rkv-encoder-v1 (mpp_rkvenc) hardware H.264/H.265 encoder, plus the
+ VDPU2/VEPU2/JPEG decoder blocks that MPP userspace expects on these SoCs.
 endef
 
 define KernelPackage/rk-vcodec-rk3576
@@ -37,14 +43,20 @@ define KernelPackage/rk-vcodec-rk3576
   KCONFIG:=CONFIG_ROCKCHIP_MPP_SERVICE=m \
 	CONFIG_ROCKCHIP_MPP_RKVDEC2=m \
 	CONFIG_ROCKCHIP_MPP_RKVENC=n \
-	CONFIG_ROCKCHIP_MPP_RKVENC2=m
+	CONFIG_ROCKCHIP_MPP_RKVENC2=m \
+	CONFIG_ROCKCHIP_MPP_VDPU2=n \
+	CONFIG_ROCKCHIP_MPP_VEPU2=n \
+	CONFIG_ROCKCHIP_MPP_JPGDEC=m \
+	CONFIG_ROCKCHIP_MPP_JPGENC=m \
+	CONFIG_ROCKCHIP_MPP_VDPP=n
   FILES:=$(LINUX_DIR)/drivers/video/rockchip/mpp/rk_vcodec.ko
   AUTOLOAD:=$(call AutoLoad,90,rk_vcodec)
 endef
 
 define KernelPackage/rk-vcodec-rk3576/description
- Rockchip MPP video codec service for RK3576: rkvdec2 decoder plus
- rkv-encoder-v2 (mpp_rkvenc2) hardware H.264/H.265 encoder.
+ Rockchip MPP video codec service for RK3576: rkvdec2 decoder,
+ rkv-encoder-v2 (mpp_rkvenc2) hardware H.264/H.265 encoder, plus JPEG
+ decoder/encoder blocks expected by MPP userspace.
 endef
 
 $(eval $(call KernelPackage,rk-vcodec-rk3566))

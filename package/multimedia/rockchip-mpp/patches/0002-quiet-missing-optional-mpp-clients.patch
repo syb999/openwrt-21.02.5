@@ -1,0 +1,9 @@
+--- a/osal/mpp_platform.c
++++ b/osal/mpp_platform.c
+@@ -151,5 +151,5 @@
+                 sys_dbg_platform("confliction found at client_type %d\n", client_type);
+ 
+                 if (srv->soc_info->vcodec_type & mask) {
+-                    mpp_err("client %d driver is not ready!\n", client_type);
++                    sys_dbg_platform("client %d driver is not ready\n", client_type);
+                 } else {
