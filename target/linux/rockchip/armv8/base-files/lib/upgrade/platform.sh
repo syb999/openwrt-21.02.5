@@ -146,10 +146,46 @@ rk3576_platform_do_upgrade() {
 }
 
 # ================= 上游通用实现（其它 rockchip 板子） =================
+# 通用流程原先只靠 export_bootdevice 把 cmdline 的 PARTUUID 和当前 MBR 磁盘标识
+# 比较来定位启动盘。75_grow_rootfs 用 parted 扩容后 MBR 磁盘标识可能被改写
+# （老固件就是这样），导致 sysupgrade 报 "Unable to determine upgrade device" /
+# LuCI 提示“文件不支持格式”，同时 platform_copy_config 也找不到 kernel 分区。
+# 这里保留原逻辑，失败时回退到当前根文件系统挂载的块设备，反查其父磁盘。
+_rockchip_bootdevice() {
+	if export_bootdevice; then
+		return 0
+	fi
+
+	local majmin link disk key val major minor
+	majmin="$(awk '$5 == "/rom" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)"
+	[ -n "$majmin" ] || majmin="$(awk '$5 == "/overlay" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)"
+	[ -n "$majmin" ] || return 1
+	link="$(readlink -f "/sys/dev/block/$majmin" 2>/dev/null)"
+	[ -n "$link" ] || return 1
+	if [ -r "$link/partition" ]; then
+		disk="$(basename "$(dirname "$link")")"
+	else
+		disk="$(basename "$link")"
+	fi
+	[ -r "/sys/class/block/$disk/uevent" ] || return 1
+	major=""
+	minor=""
+	while IFS='=' read -r key val; do
+		case "$key" in
+			MAJOR) major="$val" ;;
+			MINOR) minor="$val" ;;
+		esac
+	done < "/sys/class/block/$disk/uevent"
+	[ -n "$major" ] && [ -n "$minor" ] || return 1
+	export BOOTDEV_MAJOR="$major"
+	export BOOTDEV_MINOR="$minor"
+	return 0
+}
+
 generic_platform_check_image() {
 	local diskdev partdev diff
 
-	export_bootdevice && export_partdevice diskdev 0 || {
+	_rockchip_bootdevice && export_partdevice diskdev 0 || {
 		echo "Unable to determine upgrade device"
 		return 1
 	}
@@ -176,6 +212,7 @@ generic_platform_check_image() {
 platform_copy_config() {
 	local partdev
 
+	_rockchip_bootdevice >/dev/null 2>&1 || true
 	if export_partdevice partdev 1; then
 		mount -o rw,noatime "/dev/$partdev" /mnt
 		cp -af "$UPGRADE_BACKUP" "/mnt/$BACKUP_FILE"
@@ -186,7 +223,7 @@ platform_copy_config() {
 generic_platform_do_upgrade() {
 	local diskdev partdev diff
 
-	export_bootdevice && export_partdevice diskdev 0 || {
+	_rockchip_bootdevice && export_partdevice diskdev 0 || {
 		echo "Unable to determine upgrade device"
 		return 1
 	}
