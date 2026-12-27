@@ -418,18 +418,18 @@ CONFIG_ROCKCHIP_IOMMU=y
 CONFIG_ROCKCHIP_MBOX=y
 # CONFIG_ROCKCHIP_MPP_DEVFREQ is not set
 # CONFIG_ROCKCHIP_MPP_PROC_FS is not set
-# CONFIG_ROCKCHIP_MPP_RKVENC is not set
 # CONFIG_ROCKCHIP_MPP_VDPU2 is not set
 # CONFIG_ROCKCHIP_MPP_VEPU2 is not set
 # CONFIG_ROCKCHIP_MPP_JPGDEC is not set
 # CONFIG_ROCKCHIP_MPP_JPGENC is not set
 # CONFIG_ROCKCHIP_MPP_VDPP is not set
-# Rockchip vendor video codec (MPP) stack: all symbols are tristate and get
-# forced to =m by kmod-rk-vcodec (target/linux/rockchip/modules.mk), which only
-# panther_x2 selects via DEVICE_PACKAGES.  No CONFIG_ROCKCHIP_MPP_* line is
-# listed in this fragment on purpose: fragment entries only set y/n, and an
-# explicit "is not set" here would block the package from forcing the symbol
-# to =m, which broke rk3566 before.
+# Rockchip vendor video codec (MPP) stack: the shared rk_vcodec.ko is built by
+# the SoC-specific kmods in target/linux/rockchip/modules.mk:
+#   kmod-rk-vcodec-rk3566 -> RKVDEC2 + RKVENC  (rk3566/rk3568 rkv-encoder-v1)
+#   kmod-rk-vcodec-rk3576 -> RKVDEC2 + RKVENC2 (rk3576 rkv-encoder-v2)
+# Only the device profile's chosen kmod sets its encoder symbol =m; keep the
+# unused MPP blocks explicitly off here (do NOT add RKVENC/RKVENC2 "is not set"
+# lines: that would block the per-SoC kmod from forcing its own encoder on).
 # RK806/regulator 必须内置：它给全板供电，做成模块时 rk806 在 7.3s 才加载，
 # 而 wifi(SDIO) 在 6.8s 就枚举了 → brcmf_sdio_htclk: HT Avail timeout，wifi 起不来。
 # 内置后 ~0.2s 就绪；对其它 rockchip 板只是多几十 KB 不 probe 的死代码。
