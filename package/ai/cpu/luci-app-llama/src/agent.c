@@ -1078,7 +1078,11 @@ static const route_t ROUTES[] = {
     {"sysmon","监控|巡检|告警|阈值|采样"},
     {"voice", "语音|朗读|念出来|读出来|配音|播报|TTS|tts|转语音|文字转语音|"
               "会议记录|会议纪要|录音|转写|语音转文字|听写|速记|minutes|meeting"},
-    {"image", "修复图片|图片修复|放大图片|图片放大|变清晰|模糊照片|老照片|清晰度|超分图片"},
+    {"image", "修复图片|图片修复|放大图片|图片放大|变清晰|模糊照片|老照片|清晰度|超分图片|"
+              "抠图|扣图|去背景|去掉背景|移除背景|删除背景|透明背景|背景透明|背景去掉|换背景|"
+              "图片转视频|照片转视频|单图转视频|图片生成视频|照片生成视频|图生视频|"
+              "生成7秒视频|7秒视频|七秒视频|动态图|动图|让图片动|让照片动|照片动起来|"
+              "cutout|matting|removebg|remove_bg|animate|img2video|i2v"},
     /* 抓包类：必须单独一项，否则这句话在 3B 眼里就是个知识问答
      * （实测直接答"你可以用 Wireshark"）。命中后只提供 netcap 一个插件，
      * 模型没有别的可挑，选对的概率高得多。 */
@@ -1209,6 +1213,8 @@ static const char *op_to_plugin(const char *js, const char *op) {
         {"fix","image"}, {"upscale","image"}, {"enhance","image"},  /* 图片修复/放大 */
         {"whiten","image"}, {"scan","image"}, {"deshadow","image"}, /* 去阴影/背景取白 */
         {"moire","image"}, {"screen","image"},                      /* 去摩尔纹（拍屏幕） */
+        {"matting","image"}, {"cutout","image"}, {"removebg","image"}, /* 抠图/透明背景 */
+        {"animate","image"}, {"avi","image"}, {"gif","image"}, {"img2video","image"}, {"i2v","image"}, /* 单图转视频 */
         {"snapshot","sysmon"},
         {"start","sysmon-auto"}, {"stop","sysmon-auto"}, {"status","sysmon-auto"},
         {NULL, NULL}
@@ -3602,7 +3608,7 @@ int main(int argc, char **argv) {
          "\"path\":\"/opt/mp4/01.mp4\"}\n"},
         {"netcap", "urls flows stats（抓包：DNS / TLS SNI / 明文 URL）",
          "用户：抓5秒流量，看看访问了什么\n→ {\"tool\":\"netcap\",\"op\":\"urls\",\"secs\":5}\n"},
-        {"image", "fix whiten moire status（图片超分/去阴影/去摩尔纹）", ""},
+        {"image", "fix whiten moire matting animate status（图片超分/去阴影/去摩尔纹/抠图/单图转7秒视频）", ""},
         {"voice", "tts asr probe models model_install model_status model_remove minutes minutes_status minutes_cancel（会议记录：录音→转写→纪要）", ""},
         {"sysmon", "snapshot（负载/内存/温度快照）", ""},
         {"batch", "split merge（大任务分片）", ""},

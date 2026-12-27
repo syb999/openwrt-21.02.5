@@ -67,6 +67,22 @@ static int jget_int(const char *js, const char *key, int def) {
     return n ? atoi(buf) : def;
 }
 
+static float jget_float(const char *js, const char *key, float def) {
+    char k[128], buf[32];
+    snprintf(k, sizeof(k), "\"%s\"", key);
+    const char *p = strstr(js, k);
+    if (!p) return def;
+    p = strchr(p + strlen(k), ':');
+    if (!p) return def;
+    p++;
+    while (*p == ' ') p++;
+    size_t n = 0;
+    while (*p && (isdigit((unsigned char)*p) || *p == '-' || *p == '+' || *p == '.') && n + 1 < sizeof(buf))
+        buf[n++] = *p++;
+    buf[n] = 0;
+    return n ? (float)atof(buf) : def;
+}
+
 static void jesc(const char *src, char *dst, size_t cap);
 
 static char *jerr(const char *msg) {
@@ -451,19 +467,245 @@ static char *run_moire(const char *json_in) {
     return o;
 }
 
+/* ---------- 抠图（透明背景 PNG）----------
+ * 主路径：U2NetP (RK3566 RKNPU) 显著主体分割；脚本 /opt/llama/agent/matting.py
+ *         负责预处理、调用 /opt/llama/matting/matting_rknn（glibc loader）、
+ *         后处理和 RGBA PNG 合成。NPU 模型/程序缺失或 mode=color 时退回纯 CPU
+ *         的边缘取样 + 连通泛洪（适合纯色/简单背景）。
+ */
+static void log_reason(const char *logf, char *reason, size_t cap) {
+    reason[0] = 0;
+    FILE *lf = fopen(logf, "r");
+    if (!lf) return;
+    size_t n = fread(reason, 1, cap - 1, lf);
+    fclose(lf);
+    for (size_t i = 0; i < n; i++)
+        if (reason[i] == '\n' || reason[i] == '\r' || reason[i] == '\t') reason[i] = ' ';
+    while (n > 0 && reason[n - 1] == ' ') n--;
+    if (n > 0 && ((unsigned char)reason[n - 1] & 0x80)) {
+        size_t st = n;
+        while (st > 0 && n - st < 4 && ((unsigned char)reason[st - 1] & 0xC0) == 0x80) st--;
+        if (st > 0) st--;
+        unsigned char lead = (unsigned char)reason[st];
+        int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (n - st < (size_t)need) n = st;
+    }
+    reason[n] = 0;
+}
+
+static char *run_matting(const char *json_in) {
+    char path[600] = {0};
+    if (jget(json_in, "path", path, sizeof(path)) != 0 || !path[0])
+        return jerr("要给 path=图片路径（jpg/png/bmp/webp）");
+    if (!ext_ok(path)) return jerr("只支持 jpg / png / bmp / webp");
+
+    char mode[32] = "auto";
+    jget(json_in, "mode", mode, sizeof(mode));
+    if (!mode[0]) snprintf(mode, sizeof(mode), "auto");
+    if (!strcasecmp(mode, "npu")) snprintf(mode, sizeof(mode), "ai");
+    else if (!strcasecmp(mode, "classic")) snprintf(mode, sizeof(mode), "color");
+    if (strcasecmp(mode, "ai") && strcasecmp(mode, "color") && strcasecmp(mode, "auto"))
+        snprintf(mode, sizeof(mode), "auto");
+    int trim = jget_int(json_in, "trim", 0) ? 1 : 0;
+
+    char *memerr = need_mem(700, "AI 抠图（U2NetP on RKNPU + 图像内存）");
+    if (memerr) return memerr;
+    if (access("/opt/llama/agent/matting.py", R_OK) != 0)
+        return jerr("缺少 /opt/llama/agent/matting.py（luci-app-llama 包未更新完整）");
+
+    char out[900], stem[400];
+    const char *bn = strrchr(path, '/');
+    bn = bn ? bn + 1 : path;
+    snprintf(stem, sizeof(stem), "%s", bn);
+    char *dot = strrchr(stem, '.');
+    if (dot && dot != stem) *dot = 0;
+    snprintf(out, sizeof(out), WORK_DIR "/gen/matting_%ld_%s.png", (long)time(NULL), stem);
+    mkdir(WORK_DIR "/gen", 0777);
+
+    char logf[900];
+    snprintf(logf, sizeof(logf), WORK_DIR "/gen/matting_%ld_%d.log", (long)time(NULL), (int)getpid());
+    char cmd[4000];
+    snprintf(cmd, sizeof(cmd),
+             "python3 /opt/llama/agent/matting.py '%s' '%s' %s %d >%s 2>&1",
+             path, out, mode, trim, logf);
+    int rc = system(cmd);
+    char logbuf[600] = {0};
+    log_reason(logf, logbuf, sizeof(logbuf));
+    unlink(logf);
+
+    if (rc != 0) {
+        unlink(out);
+        char m[700];
+        if (logbuf[0]) snprintf(m, sizeof(m), "抠图失败：%s", logbuf);
+        else snprintf(m, sizeof(m), "抠图失败：matting.py 退出码 %d", rc);
+        return jerr(m);
+    }
+    struct stat st;
+    if (stat(out, &st) != 0 || st.st_size < 100) { unlink(out); return jerr("没生成抠图输出文件"); }
+
+    char used[16] = "auto";
+    float cov = -1.0f;
+    int ow = 0, oh = 0;
+    if (logbuf[0]) {
+        char tmp[600];
+        snprintf(tmp, sizeof(tmp), "%s", logbuf);
+        if (sscanf(tmp, "mode=%15s coverage=%f size=%dx%d", used, &cov, &ow, &oh) < 1) {
+            snprintf(used, sizeof(used), "auto");
+        }
+    }
+    int is_ai = !strcasecmp(used, "ai");
+
+    char esc[1800], eout[1800];
+    jesc(path, esc, sizeof(esc));
+    jesc(out, eout, sizeof(eout));
+    char *o = malloc(6000);
+    if (!o) return NULL;
+    char covbuf[64] = "";
+    if (cov >= 0.0f) snprintf(covbuf, sizeof(covbuf), "主体占画面 %d%%，", (int)(cov * 100.0f + 0.5f));
+    if (ow > 0 && oh > 0) {
+        snprintf(o, 6000,
+            "{\"ok\":1,\"file\":\"%s\",\"src\":\"%s\",\"mode\":\"%s\",\"trim\":%d,"
+            "\"coverage\":%.3f,\"w\":%d,\"h\":%d,\"bytes\":%ld,"
+            "\"engine\":\"%s\","
+            "\"answer\":\"已抠图，输出透明背景 PNG（%s%d×%d，%ld KB，%s）\"}",
+            eout, esc, used, trim, cov >= 0 ? cov : 0.0, ow, oh, (long)st.st_size,
+            is_ai ? "U2NetP（RKNPU）" : "边缘取样泛洪（CPU）",
+            covbuf, ow, oh, (long)(st.st_size / 1024),
+            is_ai ? "AI 主体识别" : "简单背景模式");
+    } else {
+        snprintf(o, 6000,
+            "{\"ok\":1,\"file\":\"%s\",\"src\":\"%s\",\"mode\":\"%s\",\"trim\":%d,"
+            "\"bytes\":%ld,\"engine\":\"%s\","
+            "\"answer\":\"已抠图，输出透明背景 PNG（%ld KB，%s）\"}",
+            eout, esc, used, trim, (long)st.st_size,
+            is_ai ? "U2NetP（RKNPU）" : "边缘取样泛洪（CPU）",
+            (long)(st.st_size / 1024), is_ai ? "AI 主体识别" : "简单背景模式");
+    }
+    return o;
+}
+
+/* ---------- 单图转 7 秒视频（img2video.py：Ken Burns 推拉/平移，AVI/GIF/MP4） ---------- */
+static char *run_animate(const char *json_in) {
+    char path[600] = {0};
+    if (jget(json_in, "path", path, sizeof(path)) != 0 || !path[0])
+        return jerr("要给 path=图片路径（jpg/png/bmp/webp）");
+    if (!ext_ok(path)) return jerr("只支持 jpg / png / bmp / webp");
+
+    char fmt[16] = "avi";
+    jget(json_in, "format", fmt, sizeof(fmt));
+    if (!fmt[0]) snprintf(fmt, sizeof(fmt), "avi");
+    for (char *q = fmt; *q; q++) *q = (char)tolower((unsigned char)*q);
+    if (strcmp(fmt, "av") == 0) snprintf(fmt, sizeof(fmt), "avi");
+    if (strcmp(fmt, "avi") && strcmp(fmt, "gif") && strcmp(fmt, "mp4"))
+        snprintf(fmt, sizeof(fmt), "avi");
+
+    int w = jget_int(json_in, "w", 0);
+    if (w <= 0) w = jget_int(json_in, "width", 640);
+    int h = jget_int(json_in, "h", 0);
+    if (h <= 0) h = jget_int(json_in, "height", 360);
+    if (w < 16) w = 16;
+    if (h < 16) h = 16;
+    if (w > 3840) w = 3840;
+    if (h > 2160) h = 2160;
+    if ((long)w * h > 3840L * 2160L) return jerr("分辨率太大（最大 3840x2160 / 824 万像素）");
+    int fps = jget_int(json_in, "fps", 12);
+    if (fps < 2) fps = 2;
+    if (fps > 30) fps = 30;
+    float dur = jget_float(json_in, "duration", 7.0f);
+    if (dur < 1.0f) dur = 1.0f;
+    if (dur > 15.0f) dur = 15.0f;
+    float motion = jget_float(json_in, "motion", 1.0f);
+    if (motion < 0.0f) motion = 0.0f;
+    if (motion > 2.0f) motion = 2.0f;
+
+    char *memerr = need_mem(300, "单图转视频（ffmpeg + Python 图像处理）");
+    if (memerr) return memerr;
+    if (access("/opt/llama/agent/img2video.py", R_OK) != 0)
+        return jerr("缺少 /opt/llama/agent/img2video.py（luci-app-llama 包未更新完整）");
+
+    char out[900], stem[400];
+    const char *bn = strrchr(path, '/');
+    bn = bn ? bn + 1 : path;
+    snprintf(stem, sizeof(stem), "%s", bn);
+    char *dot = strrchr(stem, '.');
+    if (dot && dot != stem) *dot = 0;
+    snprintf(out, sizeof(out), WORK_DIR "/gen/vid_%ld_%s.%s", (long)time(NULL), stem, fmt);
+    mkdir(WORK_DIR "/gen", 0777);
+
+    char logf[900];
+    snprintf(logf, sizeof(logf), WORK_DIR "/gen/vid_%ld_%d.log", (long)time(NULL), (int)getpid());
+    char cmd[4000];
+    snprintf(cmd, sizeof(cmd),
+             "python3 /opt/llama/agent/img2video.py '%s' '%s' %d %d %d %.2f %.3f >%s 2>&1",
+             path, out, w, h, fps, (double)dur, (double)motion, logf);
+    int rc = system(cmd);
+    char logbuf[600] = {0};
+    log_reason(logf, logbuf, sizeof(logbuf));
+    unlink(logf);
+
+    if (rc != 0) {
+        unlink(out);
+        char m[700];
+        if (logbuf[0]) snprintf(m, sizeof(m), "生成视频失败：%s", logbuf);
+        else snprintf(m, sizeof(m), "生成视频失败：img2video.py 退出码 %d", rc);
+        return jerr(m);
+    }
+    struct stat st;
+    if (stat(out, &st) != 0 || st.st_size < 100) { unlink(out); return jerr("没生成视频输出文件"); }
+
+    char used[15] = "avi";
+    int ow = w, oh = h, ofps = fps, oframes = 0;
+    float odur = dur;
+    long obytes = (long)st.st_size;
+    if (logbuf[0]) {
+        char tmp[600];
+        snprintf(tmp, sizeof(tmp), "%s", logbuf);
+        float sdur = 0;
+        if (sscanf(tmp, "ok format=%15s w=%d h=%d fps=%d frames=%d duration=%f bytes=%ld",
+                   used, &ow, &oh, &ofps, &oframes, &sdur, &obytes) >= 4) {
+            odur = sdur;
+        }
+    }
+
+    char esc[1800], eout[1800];
+    jesc(path, esc, sizeof(esc));
+    jesc(out, eout, sizeof(eout));
+    char *o = malloc(5000);
+    if (!o) return NULL;
+    const char *fmt_label = !strcmp(used, "gif") ? "GIF 动图" : (!strcmp(used, "mp4") ? "MP4 视频" : "AVI 视频");
+    snprintf(o, 5000,
+        "{\"ok\":1,\"file\":\"%s\",\"src\":\"%s\",\"format\":\"%s\",\"w\":%d,\"h\":%d,"
+        "\"fps\":%d,\"frames\":%d,\"duration\":%.2f,\"bytes\":%ld,"
+        "\"engine\":\"单图转视频（Ken Burns 推拉/平移，无 AI 模型）\","
+        "\"answer\":\"已生成%s（%d×%d，%d 帧，%d fps，%.1f 秒，%ld KB）\"}",
+        eout, esc, used, ow, oh, ofps, oframes, (double)odur, obytes,
+        fmt_label, ow, oh, oframes, ofps, (double)odur, (long)(obytes / 1024));
+    return o;
+}
+
 static char *run_status(const char *json_in) {
     (void)json_in;
     int bin = access("/opt/realesrgan/sr_img", X_OK) == 0;
     int m1 = access("/opt/realesrgan/models/realesr-general-x4v3_640x360.rknn", R_OK) == 0;
     int m2 = access("/opt/realesrgan/models/realesr-general-x4v3_384x384.rknn", R_OK) == 0;
     int m3 = access("/opt/realesrgan/models/realesr-general-x4v3_192x192.rknn", R_OK) == 0;
-    char *o = malloc(700);
+    int mbin = access("/opt/llama/matting/matting_rknn", X_OK) == 0;
+    int mmod = access("/opt/llama/matting/u2netp_rk3566.rknn", R_OK) == 0;
+    int mready = (mbin && mmod);
+    int vscript = access("/opt/llama/agent/img2video.py", R_OK) == 0;
+    int vff = access("/usr/bin/ffmpeg", X_OK) == 0 || access("/usr/bin/ffmpeg-rkrga", X_OK) == 0;
+    int vready = (vscript && vff);
+    char *o = malloc(1600);
     if (!o) return NULL;
-    snprintf(o, 700,
+    snprintf(o, 1600,
         "{\"ok\":1,\"binary\":%d,\"models\":{\"640x360\":%d,\"384x384\":%d,\"192x192\":%d},"
-        "\"answer\":\"图片修复：%s\"}",
-        bin, m1, m2, m3,
-        (bin && m1) ? "就绪（Real-ESRGAN general-x4v3 on NPU）" : "未就绪：缺 realesrgan-rk3566 或模型");
+        "\"matting\":{\"binary\":%d,\"model\":%d,\"ready\":%d},"
+        "\"animate\":{\"binary\":%d,\"model\":%d,\"ready\":%d},"
+        "\"answer\":\"图片修复：%s；抠图：%s；单图转视频：%s\"}",
+        bin, m1, m2, m3, mbin, mmod, mready, vscript, vff, vready,
+        (bin && m1) ? "就绪（Real-ESRGAN general-x4v3 on NPU）" : "未就绪：缺 realesrgan-rk3566 或模型",
+        mready ? "就绪（U2NetP on RKNPU）" : "仅简单背景模式（缺 NPU 模型/程序）",
+        vready ? "就绪（默认 7 秒，AVI/MP4/GIF，可自定义分辨率）" : "未就绪：缺 img2video.py 或 ffmpeg");
     return o;
 }
 
@@ -478,17 +720,30 @@ static char *run(const char *json_in) {
         || !strcmp(op, "screen")) return run_moire(json_in);
     if (!strcmp(op, "whiten") || !strcmp(op, "scan") || !strcmp(op, "去阴影")
         || !strcmp(op, "背景取白") || !strcmp(op, "deshadow")) return run_whiten(json_in);
-    return jerr("支持的 op：fix（修复/放大，path+scale=2|4）、status（查就绪）");
+    if (!strcmp(op, "matting") || !strcmp(op, "cutout") || !strcmp(op, "removebg")
+        || !strcmp(op, "remove_bg") || !strcmp(op, "bgremove") 
+        || !strcmp(op, "抠图") || !strcmp(op, "去背景") || !strcmp(op, "扣图")
+        || !strcmp(op, "透明背景") || !strcmp(op, "换背景")) return run_matting(json_in);
+    if (!strcmp(op, "animate") || !strcmp(op, "img2video") || !strcmp(op, "i2v")
+        || !strcmp(op, "gif") || !strcmp(op, "avi") || !strcmp(op, "mp4")
+        || !strcmp(op, "动态图") || !strcmp(op, "动图")
+        || !strcmp(op, "图片转视频") || !strcmp(op, "照片转视频")
+        || !strcmp(op, "图生视频") || !strcmp(op, "7秒视频") || !strcmp(op, "七秒视频"))
+        return run_animate(json_in);
+    return jerr("支持的 op：fix（修复/放大，path+scale=2|4）、whiten（去阴影/背景取白）、"
+                "moire（去摩尔纹）、matting（抠图/透明背景，path+mode=ai|color|auto）、"
+                "animate（单图转 7 秒视频：path+format=avi|mp4|gif+w+h+fps+duration）、status（查就绪）");
 }
 
 static plugin_desc_t desc = {
     PLUGIN_API_VERSION,
     "image",
-    "图片修复/放大（Real-ESRGAN general-x4v3 跑 RKNPU int8）：模糊照片、压缩截图、老图放大变清晰。"
-    "单张图不受帧率限制，可以直接出 4 倍。需要独立包 realesrgan-rk3566。"
+    "图片处理：Real-ESRGAN 超分放大（RKNPU）、去阴影/背景取白、去摩尔纹、"
+    "U2NetP 抠图（主体识别，透明背景 PNG，RKNPU），以及单图转 7 秒视频"
+    "（Ken Burns 推拉/平移，无 AI 模型，AVI/MP4/GIF，可自定义分辨率）。"
     "本插件不做谱面识别：拍的乐谱（五线谱 / 简谱）先用 whiten 去阴影或 fix 放大，"
     "再交给 music 插件的 omr（五线谱）/ jianpu（简谱）转成 MIDI。",
-    "{\"op\":\"fix\",\"path\":\"/tmp/old.jpg\",\"scale\":4} 放大；{\"op\":\"whiten\",\"path\":\"/tmp/paper.jpg\",\"strength\":50} 去阴影/背景取白；{\"op\":\"moire\",\"path\":\"/tmp/screen.jpg\",\"strength\":2} 去摩尔纹；op=status 查就绪",
+    "{\"op\":\"fix\",\"path\":\"/tmp/old.jpg\",\"scale\":4} 放大；{\"op\":\"whiten\",\"path\":\"/tmp/paper.jpg\",\"strength\":50} 去阴影/背景取白；{\"op\":\"animate\",\"path\":\"/tmp/photo.jpg\",\"format\":\"avi\",\"w\":640,\"h\":360,\"fps\":12,\"duration\":7} 单图转 7 秒视频；{\"op\":\"matting\",\"path\":\"/tmp/photo.jpg\",\"mode\":\"ai\",\"trim\":0} 抠图；op=status 查就绪",
     run,
     NULL
 };

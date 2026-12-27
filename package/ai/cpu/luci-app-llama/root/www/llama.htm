@@ -635,7 +635,7 @@
     </div>
   </main>
 
-  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.220</span></div>
+  <div class="hint">本地推理 · 纯 CPU<span id="ver"> · v3.1.225</span></div>
 
   <div class="envpanel" id="envpanel">
     <h4>底层运行时</h4>
@@ -1493,6 +1493,14 @@
     else if (a.getAttribute('data-omr')) txt = '{"op":"omr","path":"' + p + '"}';
     else if (a.getAttribute('data-jp')) txt = '{"op":"jianpu","path":"' + p + '"}';
     else if (a.getAttribute('data-ocr')) txt = '{"op":"ocr","path":"' + p + '"}';
+    else if (a.getAttribute('data-mt')) txt = '{"op":"matting","path":"' + p + '","mode":"ai","trim":0}';
+    else if (a.getAttribute('data-av')) {
+      var avs = window.prompt('7 秒视频输出分辨率（宽x高；PvPGN 横幅填 468x60，例如 468x60 / 640x360 / 1280x720）', '640x360');
+      if (!avs) return;
+      var avm = String(avs).replace(/×/g, 'x').replace(/\*/g, 'x').replace(/X/g, 'x').match(/(\d+)\s*x\s*(\d+)/);
+      var avw = avm ? parseInt(avm[1], 10) : 640, avh = avm ? parseInt(avm[2], 10) : 360;
+      txt = '{"op":"animate","path":"' + p + '","format":"avi","w":' + avw + ',"h":' + avh + ',"fps":12,"duration":7}';
+    }
     else if (a.getAttribute('data-w')) txt = '{"op":"whiten","path":"' + p + '","strength":50}';
     else if (a.getAttribute('data-m')) txt = '{"op":"moire","path":"' + p + '","strength":' + (a.getAttribute('data-m') || 2) + '}';
     else if (a.getAttribute('data-asr')) {
@@ -2072,13 +2080,15 @@
     var p = esc(j.path || "");
     return '<div class="fixcard">'
       + '<div class="fixt">这张图还能处理</div>'
-      + '<div class="fixd">放大变清晰（NPU）、去阴影取白底（拍照的 A4 纸）、去摩尔纹（拍屏幕）、识别文字、乐谱转 MIDI</div>'
+      + '<div class="fixd">放大变清晰（NPU）、抠图（透明背景）、单图转 7 秒视频（AVI/MP4/GIF，可自定义分辨率）、去阴影取白底（拍照的 A4 纸）、去摩尔纹（拍屏幕）、识别文字、乐谱转 MIDI</div>'
       + '<div class="fixb">'
       + '<a href="javascript:void 0" class="fixlink" data-p="' + p + '" data-s="4">🪄 修复 4 倍</a>'
       + '<a href="javascript:void 0" class="fixlink ghost" data-p="' + p + '" data-s="2">2 倍（更平滑）</a>'
       + '<a href="javascript:void 0" class="fixlink alt" data-w="1" data-p="' + p + '">☀ 去阴影 / 背景取白</a>'
       + '<a href="javascript:void 0" class="fixlink ghost" data-ocr="1" data-p="' + p + '">🔍 识别文字</a>'
       + '<a href="javascript:void 0" class="fixlink alt2" data-m="2" data-p="' + p + '">📺 去摩尔纹</a>'
+      + '<a href="javascript:void 0" class="fixlink" data-mt="1" data-p="' + p + '">✂ 一键抠图</a>'
+      + '<a href="javascript:void 0" class="fixlink" data-av="1" data-p="' + p + '">🎬 生成视频(7秒)</a>'
       + '<a href="javascript:void 0" class="fixlink alt" data-omr="1" data-p="' + p + '">🎼 五线谱转 MIDI</a>'
       + '<a href="javascript:void 0" class="fixlink alt" data-jp="1" data-p="' + p + '">🎵 简谱转 MIDI</a>'
       + '</div></div>';
@@ -3295,8 +3305,8 @@
       note: "只处理文本表格。xlsx 先用 doc 插件读出来，或者直接用 doc 处理。"
     },
     image: {
-      what: "图片处理四合一：超分放大、去阴影/背景取白（拍 A4 纸）、去摩尔纹（拍屏幕）、OCR 认字。"
-          + "超分用 Real-ESRGAN general-x4v3 跑 RKNPU（int8）；另外三个是纯 CPU 算法。"
+      what: "图片处理六合一：超分放大、一键抠图（主体识别，透明背景 PNG）、单图转 7 秒视频（Ken Burns 缓慢推近/平移，首尾平滑循环，输出 AVI/GIF/MP4，可自定义分辨率）、去阴影/背景取白（拍 A4 纸）、去摩尔纹（拍屏幕）、OCR 认字。"
+          + "超分用 Real-ESRGAN general-x4v3 跑 RKNPU（int8）；抠图用 U2NetP 跑 RKNPU（模型缺失/指定 mode=color 时退回 CPU 边缘泛洪）；单图转视频纯 CPU（PIL + ffmpeg，无 AI 模型，默认 7 秒）；另外两个是纯 CPU 算法。"
           + "模型在独立包 realesrgan-rk3566 里，和视频超分 sr-rk3566 分开装、分开跑。"
           + "本插件只做图像处理，不做谱面识别；拍的乐谱（五线谱 / 简谱）先用这里的「去阴影」「修复 4 倍」处理好，"
           + "再交给 music 插件的 omr（五线谱）/ jianpu（简谱）转 MIDI。",
@@ -3305,15 +3315,22 @@
          c: '{"op":"fix","path":"/tmp/old.jpg","scale":4}'},
         {n: "whiten", d: "去阴影 / 背景取白：纸面有阴影时把背景压成纯白、字保持黑。strength 0~100（默认 50，越大越白）",
          c: '{"op":"whiten","path":"/tmp/paper.jpg","strength":50}'},
+        {n: "matting", d: "抠图：自动识别主体，输出透明背景 PNG。mode=ai（默认，U2NetP NPU）/ color（纯色背景 CPU 泛洪）/ auto；trim=1 按主体裁掉四周空白，默认 0 保留原尺寸",
+         c: '{"op":"matting","path":"/tmp/photo.jpg","mode":"ai","trim":0}'},
+        {n: "animate", d: "单图转 7 秒视频：Ken Burns 缓慢推近 + 轻微平移，首尾平滑循环，无 AI 模型。format=avi（默认，MPEG-4 AVI）/ gif（循环 GIF）/ mp4；w/h 自定义分辨率（16..3840，默认 640x360；PvPGN 横幅传 468x60）；fps=2..30（默认 12）；duration=1..15 秒（默认 7）；motion=0..2（默认 1，运动幅度）",
+         c: '{"op":"animate","path":"/tmp/photo.jpg","format":"avi","w":468,"h":60,"fps":12,"duration":7}'},
         {n: "moire", d: "去摩尔纹：手机拍显示器的彩色波浪条纹。strength=1 轻 / 2 默认(FFT陷波) / 3 重(降采样+锐化)",
          c: '{"op":"moire","path":"/tmp/screen.jpg","strength":2}'},
         {n: "status", d: "查底层程序与模型是否就绪", c: '{"op":"status"}'}
       ],
       sample: '这张纸拍出来有阴影，帮我去掉阴影、背景取白',
-      note: "上传图片后气泡里直接有七个按钮：「🪄 修复 4 倍」「2 倍（更平滑）」「☀ 去阴影/背景取白」"
-          + "「📺 去摩尔纹」「🔍 识别文字」「🎼 五线谱转 MIDI」「🎵 简谱转 MIDI」。前四个走本插件，"
+      note: "上传图片后气泡里直接有九个按钮：「🪄 修复 4 倍」「2 倍（更平滑）」「☀ 去阴影/背景取白」"
+          + "「📺 去摩尔纹」「✂ 一键抠图」「🎬 生成视频(7秒)」「🔍 识别文字」「🎼 五线谱转 MIDI」「🎵 简谱转 MIDI」。"
+          + "修复/去阴影/去摩尔纹/抠图/生成视频走本插件，"
           + "OCR 走 doc 插件（正文显示在气泡里），最后两个走 music 插件（omr / jianpu）—— "
           + "拍歪、有阴影的谱子先用前四个处理干净再转，曲谱识别不出来会明确报错，不会硬造旋律。"
+          + "抠图输出 RGBA 透明背景 PNG，默认保留原图尺寸、主体位置不变；"
+          + "生成视频点按钮会提示输入分辨率（如 468x60（PvPGN 横幅）、640x360、1280x720），默认输出 7 秒 AVI；也可以聊天里指定 format=gif/mp4、fps、duration、motion；生成结果可直接上传到 PvPGN 频道横幅（后台会自动转成 .smk）；"
           + "产物在 /tmp/llama_agent/gen/。限制：去摩尔纹对整幅静止的规则条纹有效，"
           + "对随位置漂移的拍屏条纹只能减弱。内存不足时会直接拒绝，避免把 3B 模型挤掉。"
     },

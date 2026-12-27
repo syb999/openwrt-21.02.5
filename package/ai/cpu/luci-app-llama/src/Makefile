@@ -68,6 +68,8 @@ install: all
 	install -m 755 $(PLUGINS:%=plugins/%.so) $(DESTDIR)/opt/llama/agent/plugins/
 	install -m 755 memstat.sh $(DESTDIR)/opt/llama/agent/
 	install -m 755 demoire.py $(DESTDIR)/opt/llama/agent/demoire.py
+	install -m 755 matting.py $(DESTDIR)/opt/llama/agent/matting.py
+	install -m 755 img2video.py $(DESTDIR)/opt/llama/agent/img2video.py
 	install -m 755 meeting_minutes.py $(DESTDIR)/opt/llama/agent/meeting_minutes.py
 	install -m 755 curl_loop.py $(DESTDIR)/opt/llama/agent/curl_loop.py
 	install -m 755 minutes_run.sh $(DESTDIR)/opt/llama/agent/minutes_run.sh

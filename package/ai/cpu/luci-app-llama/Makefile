@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-llama
-PKG_VERSION:=3.1.221
+PKG_VERSION:=3.1.225
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=local
@@ -21,6 +21,10 @@ MAKE_FLAGS += \
 	CFLAGS="$(TARGET_CFLAGS) -I. -D_FORTIFY_SOURCE=0" \
 	LDFLAGS=""
 
+define Package/luci-app-llama/conffiles
+/etc/config/llama
+endef
+
 include $(TOPDIR)/feeds/luci/luci.mk
 
 define Package/luci-app-llama/postinst
@@ -30,9 +34,6 @@ rm -rf /tmp/luci-modulecache 2>/dev/null
 exit 0
 endef
 
-define Package/luci-app-llama/conffiles
-/etc/config/llama
-endef
 
 # call BuildPackage - OpenWrt buildroot signature
 
