@@ -347,7 +347,28 @@ def subtitle_glyph_mask(rgb_s, band_frac=0.70):
         if qy < H - 1:
             n = q + W
             if not m[n] and allow_flat[n] and white_flat[n]: m[n] = 1; st.append(n)
-    return np.frombuffer(bytes(m), np.uint8).reshape(H, W) > 0
+    mm = np.frombuffer(bytes(m), np.uint8).reshape(H, W) > 0
+    # 白字压在白色/米白衣服上时会和背景连成大片，连通域因超过 maxh/maxarea 被丢弃
+    # （本片“等”“这”两字整字漏掉）；细横笔画“一”也会被 h>=4/fill<=0.92 拒绝。
+    # 已确认的字形行带内，把所有“白 + 邻近黑描边”候选像素并入掩码，兜住这些漏字。
+    rows = mm.sum(1)
+    idx = np.where(rows > 0)[0]
+    if len(idx):
+        segs = []
+        a = prev = idx[0]
+        for y in idx[1:]:
+            if y - prev <= 3:
+                prev = y
+            else:
+                segs.append((a, prev)); a = prev = y
+        segs.append((a, prev))
+        band = np.zeros(H, bool)
+        for a, b in segs:
+            if mm[a:b + 1].sum() >= 8:
+                band[max(0, a - 2):min(H, b + 3)] = True
+        if band.any():
+            mm = mm | (cand & band[:, None])
+    return mm
 
 
 def erode(mask, radius):
@@ -966,12 +987,9 @@ def main():
     tail = ['-t', '%.3f' % (n / fps)] if (a.frames and fps > 0) else ['-shortest']
     last = None
     ok = False
-    # RK3566 的 MPP 编码器（vepu541）与 ffmpeg-rkrga 的 rk3576 hal 不兼容，
-    # h264_rkmpp 会初始化失败；而 ffmpeg-rkrga 本身不带 libx264，前两次失败后
-    # 第三次还在用 ffmpeg-rkrga 就一定 "Unknown encoder 'libx264'"。所以软件
-    # 编码必须显式换用 stock /usr/bin/ffmpeg（带 libx264）。
-    enc_cands = [(a.ffmpeg, 'h264_rkmpp', 'nv12'),
-                 (a.ffmpeg, 'h264_v4l2m2m', 'nv12'),
+    # 默认优先用硬件编码（RK3566 rkv-encoder-v1 / rk3576 RKVENC2 由各自的
+    # kmod-rk-vcodec-* 提供）；只有硬件不可用时才回退 stock ffmpeg 的 libx264。
+    enc_cands = [('/usr/bin/ffmpeg-rkrga', 'h264_rkmpp', 'nv12'),
                  ('/usr/bin/ffmpeg', 'libx264', 'yuv420p')]
     for ffbin, enc, pf in enc_cands:
         if not (os.path.exists(ffbin) or ffbin == a.ffmpeg):

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=desub-rk3566
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=3
+PKG_RELEASE:=5
 
 PKG_LICENSE:=MIT
 
@@ -12,7 +12,7 @@ define Package/desub-rk3566
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=NPU subtitle removal for RK3566 (MI-GAN on RKNPU)
-  DEPENDS:=@TARGET_rockchip +python3-light +python3-numpy +ffmpeg-rkrga +rk35xx-npu-runtime
+  DEPENDS:=@TARGET_rockchip +python3-light +python3-numpy +ffmpeg +ffmpeg-rkrga +rk35xx-npu-runtime
 endef
 
 define Package/desub-rk3566/description

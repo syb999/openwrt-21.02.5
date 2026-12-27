@@ -316,8 +316,17 @@ static char g_src_path[512];      /* 当前处理的源文件，用来在结果�
 static const char *g_cur_kind = "video";      /* 任务种类 id */
 static const char *g_cur_label = "视频处理";    /* 给人看的名字 */   /* 当前 op 的入参 JSON，异步分支要用 */          /* 1 = 这个 op 只能用软件 ffmpeg */
 
+static const char *ff_sw_path(void) {
+    static const char *cands[] = {"/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", NULL};
+    for (int i = 0; cands[i]; i++) if (access(cands[i], X_OK) == 0) return cands[i];
+    return "ffmpeg";
+}
 static const char *ff_path(void) {
-    static const char *cands[] = {"/usr/bin/ffmpeg", "/usr/bin/ffmpeg-rkrga", "/usr/local/bin/ffmpeg", NULL};
+    /* 普通视频功能默认用 stock ffmpeg 软件处理（软解+libx264 软编），
+     * 不走 rkmpp/RGA，避免硬解+滤镜绿色横纹。需要硬件加速的 AI 去字幕 /
+     * AI 画面优化由各自脚本显式调用 ffmpeg-rkrga + h264_rkmpp。 */
+    static const char *cands[] = {"/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg",
+                                  "/usr/bin/ffmpeg-rkrga", "/usr/local/bin/ffmpeg-rkrga", NULL};
     for (int i = 0; cands[i]; i++) if (access(cands[i], X_OK) == 0) return cands[i];
     return "ffmpeg";
 }
@@ -612,7 +621,7 @@ static char *encode_with(const char *in, const char *out, const char *vf_complex
     int hw = hw_ok() && !g_force_sw;
     argv_t a;
     av_init(&a, 60);
-    av_add(&a, hw ? ff_hw_path() : ff_path());
+    av_add(&a, hw ? ff_hw_path() : ff_sw_path());
     av_add(&a, "-hide_banner");
     av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
@@ -718,7 +727,7 @@ static char *op_portrait(const char *json) {
         int hw = hw_ok() && !g_force_sw;
         argv_t a;
         av_init(&a, 60);
-        av_add(&a, hw ? ff_hw_path() : ff_path());
+        av_add(&a, hw ? ff_hw_path() : ff_sw_path());
         av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
         av_add(&a, "-nostats");
         av_add(&a, "-progress"); av_add(&a, prog);
@@ -970,10 +979,10 @@ static char *op_trim(const char *json) {
     snprintf(ss, sizeof(ss), "%.2f", start);
     snprintf(tt, sizeof(tt), "%.2f", dur);
 
-    int hw = hw_ok();
+    int hw = hw_ok() && !g_force_sw;
     argv_t a;
     av_init(&a, 40);
-    av_add(&a, hw ? ff_hw_path() : ff_path());
+    av_add(&a, hw ? ff_hw_path() : ff_sw_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     av_add(&a, "-ss"); av_add(&a, ss);
@@ -1022,6 +1031,7 @@ static char *op_thumb(const char *json) {
 
     argv_t a;
     av_init(&a, 30);
+    if (scale[0]) g_no_hwdec = 1;   /* 硬件解码 + 软件滤镜会出绿色横纹 */
     av_add(&a, ff_hw_path() ? ff_hw_path() : ff_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
@@ -1029,7 +1039,7 @@ static char *op_thumb(const char *json) {
     add_dec(&a, path);
     av_add(&a, "-i"); av_add(&a, path);
     av_add(&a, "-frames:v"); av_add(&a, "1");
-    if (scale[0]) { g_no_hwdec = 1; av_add(&a, "-vf"); av_add(&a, scale); }
+    if (scale[0]) { av_add(&a, "-vf"); av_add(&a, scale); }
     av_add(&a, out);
     char err[700];
     int rc = run_argv(&a, err, sizeof(err));
@@ -1245,7 +1255,7 @@ static char *job_start(const char *kind, const char *in, const char *out, const 
 
     argv_t a;
     av_init(&a, 80);
-    av_add(&a, ff_path());
+    av_add(&a, ff_sw_path());
     av_add(&a, "-hide_banner");
     av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-nostats");
@@ -1382,19 +1392,19 @@ static char *op_compress(const char *json) {
     out_name(path, "small", "mp4", out, sizeof(out));
 
     if (vf[0]) g_no_hwdec = 1;
-    int hw = hw_ok();
+    int hw = hw_ok() && !g_force_sw;
     char codec[16] = {0};
     jget(json, "codec", codec, sizeof(codec));
     int hevc = !strcasecmp(codec, "hevc") || !strcasecmp(codec, "h265");
     argv_t a;
     av_init(&a, 50);
-    av_add(&a, hw ? ff_hw_path() : ff_path());
+    av_add(&a, hw ? ff_hw_path() : ff_sw_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     add_dec(&a, path);
     av_add(&a, "-i"); av_add(&a, path);
     if (vf[0]) { av_add(&a, "-vf"); av_add(&a, vf); }
-    add_enc_codec(&a, hw_ok(), "2M", hevc);
+    add_enc_codec(&a, hw, "2M", hevc);
     av_add(&a, "-c:a"); av_add(&a, "aac");
     av_add(&a, "-b:a"); av_add(&a, "96k");
     av_add(&a, "-movflags"); av_add(&a, "+faststart");
@@ -1446,7 +1456,7 @@ static char *op_audio(const char *json) {
         out_name(path, mute ? "mute" : "vol", "mp4", out, sizeof(out));
         argv_t a;
         av_init(&a, 40);
-        av_add(&a, ff_path());
+        av_add(&a, ff_sw_path());
         av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
         av_add(&a, "-y"); av_add(&a, "-i"); av_add(&a, path);
         av_add(&a, "-c:v"); av_add(&a, "copy");
@@ -1466,7 +1476,7 @@ static char *op_audio(const char *json) {
         out_name(path, "audio", ext, out, sizeof(out));
         argv_t a;
         av_init(&a, 40);
-        av_add(&a, ff_path());
+        av_add(&a, ff_sw_path());
         av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
         av_add(&a, "-y"); av_add(&a, "-i"); av_add(&a, path);
         av_add(&a, "-vn"); av_add(&a, "-c:a"); av_add(&a, codec);
@@ -1562,16 +1572,17 @@ static char *op_watermark(const char *json) {
 
     argv_t a;
     av_init(&a, 50);
-    av_add(&a, ff_path());
+    /* 水印用 filter_complex：必须软件解码（rkmpp 硬解 + 软件滤镜会绿纹），
+     * 只在编码侧用 h264_rkmpp。 */
+    g_no_hwdec = 1;
+    int hw = hw_ok() && !g_force_sw;
+    av_add(&a, hw ? ff_hw_path() : ff_sw_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     av_add(&a, "-i"); av_add(&a, path);
     av_add(&a, "-i"); av_add(&a, lpath);
     av_add(&a, "-filter_complex"); av_add(&a, fc);
-    av_add(&a, "-c:v"); av_add(&a, "libx264");
-    av_add(&a, "-preset"); av_add(&a, "ultrafast");
-    av_add(&a, "-crf"); av_add(&a, "24");
-    av_add(&a, "-pix_fmt"); av_add(&a, "yuv420p");
+    add_enc(&a, hw, "3M");
     av_add(&a, "-c:a"); av_add(&a, "copy");
     av_add(&a, "-movflags"); av_add(&a, "+faststart");
     av_add(&a, out);
@@ -1668,14 +1679,14 @@ static char *op_crop_scale(const char *json) {
 
     argv_t a;
     av_init(&a, 40);
-    av_add(&a, ff_path());
+    /* crop/scale 走软件滤镜：软件解码 + 硬件编码，避免 rkmpp 硬解+滤镜绿纹。 */
+    g_no_hwdec = 1;
+    int hw = hw_ok() && !g_force_sw;
+    av_add(&a, hw ? ff_hw_path() : ff_sw_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y"); av_add(&a, "-i"); av_add(&a, path);
     av_add(&a, "-vf"); av_add(&a, vf);
-    av_add(&a, "-c:v"); av_add(&a, "libx264");
-    av_add(&a, "-preset"); av_add(&a, "ultrafast");
-    av_add(&a, "-crf"); av_add(&a, "23");
-    av_add(&a, "-pix_fmt"); av_add(&a, "yuv420p");
+    add_enc(&a, hw, "3M");
     av_add(&a, "-c:a"); av_add(&a, "copy");
     av_add(&a, "-movflags"); av_add(&a, "+faststart");
     av_add(&a, out);
@@ -1753,7 +1764,7 @@ static char *op_concat(const char *json) {
     int reencoded = 0;
     if (rc != 0) {                                  /* 参数不一致 → 重编 */
         av_init(&a, 50);
-        av_add(&a, ff_path());
+        av_add(&a, ff_sw_path());
         av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
         av_add(&a, "-y");
         av_add(&a, "-f"); av_add(&a, "concat");
@@ -1915,13 +1926,13 @@ static char *op_convert(const char *json) {
     char out[900];
     out_name(path, "conv", ext, out, sizeof(out));
 
-    int hw = hw_ok();
+    int hw = hw_ok() && !g_force_sw;
     char codec[16] = {0};
     jget(json, "codec", codec, sizeof(codec));
     int hevc = !strcasecmp(codec, "hevc") || !strcasecmp(codec, "h265");
     argv_t a;
     av_init(&a, 40);
-    av_add(&a, hw ? ff_hw_path() : ff_path());
+    av_add(&a, hw ? ff_hw_path() : ff_sw_path());
     av_add(&a, "-hide_banner"); av_add(&a, "-loglevel"); av_add(&a, "error");
     av_add(&a, "-y");
     add_dec(&a, path);
@@ -1931,7 +1942,7 @@ static char *op_convert(const char *json) {
         return errf("webm 需要 libvpx，这个 ffmpeg 构建没有。"
                     "改用 mkv（同样是通用封装）：{\"op\":\"convert\",\"to\":\"mkv\"} %s%s", "", "");
     }
-    add_enc_codec(&a, hw_ok(), "3M", hevc);
+    add_enc_codec(&a, hw, "3M", hevc);
     av_add(&a, "-c:a"); av_add(&a, "aac");
     if (!strcmp(ext, "mp4") || !strcmp(ext, "mov")) {
         av_add(&a, "-movflags"); av_add(&a, "+faststart");
@@ -2175,7 +2186,7 @@ static char *op_desub_shot(const char *json) {
     /* desub_shot 的两遍管道里编码器用软件 libx264：rkmpp 对 pipe:0
        的 rawvideo 输入支持不稳定，容易出现 0 字节输出。 */
     int hw = 0;
-    const char *enc = ff_path();
+    const char *enc = ff_sw_path();
     char cmd[7000];
     snprintf(cmd, sizeof(cmd),
         "%s -hide_banner -loglevel error -i \"%s\" -f rawvideo -pix_fmt yuv420p - "
@@ -2334,7 +2345,7 @@ static char *op_desub(const char *json) {
 
         /* 同样是 pipe:0 rawvideo：rkmpp 编码不稳定，强制软件 libx264。 */
         int hw = 0;
-        const char *enc = ff_path();
+        const char *enc = ff_sw_path();
         char cmd[3000];
         snprintf(cmd, sizeof(cmd),
             "%s -hide_banner -loglevel error -i \"%s\" -f rawvideo -pix_fmt yuv420p - "
@@ -2780,6 +2791,17 @@ static char *run(const char *json_in) {
     jget(json_in, "path", g_src_path, sizeof(g_src_path));
     jget(json_in, "op", op, sizeof(op));
     if (!op[0]) snprintf(op, sizeof(op), "info");
+
+    /* 只有 AI 去字幕 / AI 高清修复（sr）使用硬件加速；其余视频功能一律
+     * 软件解码 + 软件编码（stock ffmpeg/libx264），避免 rkmpp 硬解 +
+     * 软件滤镜出绿色横纹，也避免 RK3566/RK3576 编码器差异影响日常功能。 */
+    int ai_hw = (!strcmp(op, "sr") || !strcmp(op, "upscale") ||
+                 !strcmp(op, "enhance") || !strcmp(op, "qingxi") || !strcmp(op, "sr2x") ||
+                 !strcmp(op, "desub") || !strcmp(op, "delogo") || !strcmp(op, "nsub"));
+    if (!ai_hw) {
+        g_force_sw = 1;
+        g_no_hwdec = 1;
+    }
 
     /* 只读操作不占闸 */
     if (strcmp(op, "hw") && strcmp(op, "caps") && strcmp(op, "info") && strcmp(op, "probe")
