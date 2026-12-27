@@ -986,15 +986,15 @@
 };
 
 /*
- * NPU 走 IOMMU。
+ * NPU 必须走 non-iommu 模式。
  *
- * 之前关掉 iommus 的原因是"本树没有厂商的 rknpu_iommu.c，只有 DMA 层映射
- * 不够"——那个前提已经不成立：files/drivers/rknpu/rknpu_iommu.c 是厂商 6.1
- * 的实现移植到 5.4 的版本（Makefile 里无条件编译），配套还要
- *   patches-5.4/475-dma-iommu-large-np2-iova.patch   非 2 的幂 IOVA 对齐
- *   patches-5.4/478-rknpu-explicit-iommu-pm.patch    PD -> MMU 上下电顺序
- *   patches-5.4/473-dma-heap-system-scattered-pages   散页 + 范围同步
- * 之后 NPU 用 IOVA 寻址，缓冲不再要求物理连续。
+ * 本 5.4 内核移植的 rknpu 驱动 + IOMMU 模式在 RK3566 上实测不可用：
+ * 每一个模型（realesrgan、omr、rknn-demo、u2netp）都会在硬件里卡死，
+ * 驱动打印 "job timeout" / "task counter: 0" / raw status 0x10000，
+ * NPU IRQ 不增长，rknn_run 返回错误并 soft reset。这与 Panther X2 上
+ * 的结论一致（见 rk3566-panther-x2.dts 的同类注释）。
+ * 删掉 iommus 并关掉 rknpu_mmu 后驱动进入 non-iommu 模式（CMA/dma-heap
+ * 物理连续内存），模型推理正常。
  *
  * DVFS 仍然不做（本内核没有 vendor 的 OPP/leakage/pvtpll 框架）。
  */
@@ -1004,10 +1004,11 @@
 };
 
 &rknpu_mmu {
-	status = "okay";
+	status = "disabled";
 };
 
 &rknpu {
+	/delete-property/ iommus;
 	/delete-property/ operating-points-v2;
 	power-domains = <&power RK3568_PD_NPU>;
 	clocks = <&cru CLK_NPU>, <&cru ACLK_NPU>, <&cru HCLK_NPU>;
