@@ -65,8 +65,8 @@
 #define D2GS_DATA_PORTRAIT 0x02
 
 #define MAX_GAMES RD_ENGINE_MAX_GAMES
-#define MAX_JOGS 128
-#define MAX_JOBS 128
+#define MAX_JOGS 512
+#define MAX_JOBS 512
 
 typedef struct {
     uint8_t *p;
@@ -273,7 +273,7 @@ static struct {
     .d2dbs_port = 6114,
     .realm = "D2CS",
     .listen_port = 4000,
-    .max_games = 16,
+    .max_games = 64,
     .pandemonium_event = 1,
     .event_prefix = "EVENT",
     .log_level = 2,
@@ -1349,7 +1349,7 @@ static int32_t RD_CALL cb_on_player_chat(void *user, const rd_player_info *p,
         char buf[160];
         snprintf(buf, sizeof(buf), "POS %d %d %d %u", p->x, p->y, (int)p->act, (unsigned)p->area);
         rd_player_message(g_server, p->char_name, NULL, buf);
-        blog("chat !where %s -> %s", p->char_name, buf);
+        if (cfg.log_level >= 3) blog("chat !where %s -> %s", p->char_name, buf);
         return 1;
     }
     return 0;
@@ -1383,6 +1383,29 @@ static int32_t RD_CALL cb_on_tick(void *user) {
                 blog("rd_game_close(%u) -> %s", close_ids[i], rd_result_string(rc));
                 games_remove(close_ids[i]);
             }
+        }
+        static time_t last_stats = 0;
+        if (now - last_stats >= 10) {
+            rd_server_stats st;
+            memset(&st, 0, sizeof(st));
+            st.struct_size = sizeof(st);
+            if (rd_server_get_stats(g_server, &st) == RD_OK) {
+                long rss_kb = 0;
+                FILE *sf = fopen("/proc/self/statm", "r");
+                if (sf) {
+                    unsigned long sz = 0, res = 0;
+                    if (fscanf(sf, "%lu %lu", &sz, &res) == 2) {
+                        long ps = sysconf(_SC_PAGESIZE);
+                        if (ps > 0) rss_kb = (long)(res * (unsigned long)ps / 1024UL);
+                    }
+                    fclose(sf);
+                }
+                blog("engine stats: pools=%u/%u passes=%llu busy=%llu last=%uus max=%uus rss=%ldkB",
+                     st.pool_managers_in_use, st.pool_managers_total,
+                     (unsigned long long)st.passes, (unsigned long long)st.busy_passes,
+                     st.last_pass_us, st.max_pass_us, rss_kb);
+            }
+            last_stats = now;
         }
     }
     return g_stop ? 1 : 0;
@@ -1498,7 +1521,7 @@ static void usage(void) {
             "  --d2dbs HOST:PORT    PvPGN d2dbs address (default 10.80.1.125:6114)\n"
             "  --realm NAME         realm name for d2dbs (default D2CS)\n"
             "  --listen-port PORT   game server listen port (default 4000)\n"
-            "  --max-games N        concurrent games (1..32, default 16)\n"
+            "  --max-games N        concurrent games (1..64, default 64)\n"
             "  --pandemonium-event N  1: enable Pandemonium Event / Uber Tristram (default 1), 0: off\n"
             "  --event-prefix STR  enhanced event room name prefix (default EVENT; empty disables)\n"
             "  --log-level N        0 error .. 3 debug (default 2)\n");

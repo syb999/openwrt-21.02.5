@@ -1143,6 +1143,9 @@ msgstr "是"
 msgid "You can also upload an existing 468x60 .smk; Warcraft III supports PNG/MNG (SMK/AVI is not supported)."
 msgstr "也可以直接上传已有的 468x60 .smk；Warcraft III 可用 PNG/MNG（不支持 SMK/AVI）。"
 
+msgid "accounts per page"
+msgstr " 个账号，每页 "
+
 msgid "accounts,"
 msgstr "账号数、"
 
@@ -1938,6 +1941,12 @@ msgstr "此文本是 PvPGN 登录/服务器欢迎说明（bnmotd.txt）；暗黑
 
 msgid "Convert Simplified to Traditional Chinese (zhTW client font, avoids ?)"
 msgstr "自动将简体转为繁体中文（适用于 zhTW 客户端字体，避免显示 ?）"
+
+msgid "Concurrent game rooms (1-64). The patched Redivivus engine has 65 Fog memory-pool systems (1 global + 64 games). Default is 64; lower it if RAM/CPU is limited."
+msgstr "同时运行的游戏房间数（1-64）。已打补丁的 Redivivus 引擎有 65 个 Fog 内存池系统（1 个全局 + 64 个房间）。默认 64；内存/CPU 紧张时可调低。"
+
+msgid "Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). Default is 32; lower it if RAM/CPU is limited."
+msgstr "同时运行的游戏房间数（1-32）。已打补丁的 Redivivus 引擎有 33 个 Fog 内存池系统（1 个全局 + 32 个房间）。默认 32；内存/CPU 紧张时可调低。"
 
 msgid "Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). 16 is a safe default on RK3566; raise to 32 only if RAM/CPU allow."
 msgstr "并发房间数（1-32）。已修改的 Redivivus 引擎有 33 个 Fog 内存池系统（1 个全局 + 32 个游戏）。RK3566 上建议默认 16，只有内存和 CPU 充足时才调到 32。"

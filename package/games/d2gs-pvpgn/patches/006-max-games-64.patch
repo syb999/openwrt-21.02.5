@@ -1,0 +1,37 @@
+--- a/Redivivus/Server/include/redivivus/server.h
++++ b/Redivivus/Server/include/redivivus/server.h
+@@ -120,8 +120,8 @@
+ 
+ /* Games one process can run at once. Fog keeps D2POOL_MAX_SYSTEMS memory-pool managers,
+  * one of them the global one, and every game takes one. Raised from the original 8
+- * (7 games) to 33 systems (32 games). */
+-#define RD_ENGINE_MAX_GAMES   32
++ * (7 games) to 65 systems (64 games). */
++#define RD_ENGINE_MAX_GAMES   64
+ 
+ /* Log levels, most severe first. */
+ #define RD_LOG_ERROR 0
+--- a/Source/D2Headers/D2OriginalLimits.h
++++ b/Source/D2Headers/D2OriginalLimits.h
+@@ -45,7 +45,7 @@
+     CS_RECV_ACTDATA = 2,
+     D2NET_MAX_MESSAGE_SIZE = 0x200,
+     D2POOL_MAX_POOLS = 40,
+-    D2POOL_MAX_SYSTEMS = 33,
++    D2POOL_MAX_SYSTEMS = 65,
+     DEBUG_MAGIC_TAG = 0x1020304,
+     DECOMPRESSION_BUFFER_SIZE = 0x10000,
+     DIALOG_HIGHLIGHT_COLOR = 1,
+--- a/Redivivus/Server/ServerRealm.cpp
++++ b/Redivivus/Server/ServerRealm.cpp
+@@ -55,8 +55,8 @@
+ // the client (the game vanished) never reaches the leave that would end its session, so when
+ // every slot is taken the oldest is reused. The engine seats at most 8 players in each of at
+ // most RD_ENGINE_MAX_GAMES games.
+-constexpr size_t kMaxSessions = 256;
+-constexpr size_t kMaxPendingLoads = 256;
++constexpr size_t kMaxSessions = RD_ENGINE_MAX_GAMES * 8;
++constexpr size_t kMaxPendingLoads = RD_ENGINE_MAX_GAMES * 8;
+ 
+ Lock gRealmLock;  // guards everything below
+ Session gaSessions[kMaxSessions];

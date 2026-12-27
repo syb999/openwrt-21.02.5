@@ -81,7 +81,7 @@ o.description = translate("Corresponds to war3_ladder_update_secs of bnetd.conf"
 
 o = s:option(Value, "max_connections", translate("Maximum number of connections"))
 o.datatype = "uinteger"
-o.default = "200"
+o.default = "600"
 o.description = translate("Minimum 32")
 
 o = s:option(Value, "max_conns_per_ip", translate("Maximum connections per IP"))
@@ -189,10 +189,10 @@ o.rmempty = false
 o.description = translate("Game clients connect to this port; keep it open in the firewall. Do not share it with WOLv1 when both are enabled.")
 
 o = s:option(Value, "d2gs_native_max_games", translate("Native D2GS maximum games"))
-o.datatype = "range(1,32)"
-o.default = "16"
+o.datatype = "range(1,64)"
+o.default = "64"
 o.rmempty = false
-o.description = translate("Concurrent game rooms (1-32). The patched Redivivus engine has 33 Fog memory-pool systems (1 global + 32 games). 16 is a safe default on RK3566; raise to 32 only if RAM/CPU allow.")
+o.description = translate("Concurrent game rooms (1-64). The patched Redivivus engine has 65 Fog memory-pool systems (1 global + 64 games). Default is 64; lower it if RAM/CPU is limited.")
 
 o = s:option(Flag, "d2gs_native_pandemonium", translate("Enable Pandemonium Event (Uber Tristram)"))
 o.default = "1"

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=d2gs-pvpgn
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=13
+PKG_RELEASE:=16
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -37,6 +37,7 @@ define Build/Prepare
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/003-max-pool-systems.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/004-enhanced-event-room.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/005-debug-commands.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/006-max-games-64.patch
 endef
 
 define Build/Configure

@@ -153,6 +153,8 @@ def _safe_char_name(name):
 
 
 def _acquire_admin_lock():
+    if os.environ.get("PVPGN_ADMIN_LOCK_HELD") == "1":
+        return None
     try:
         flags = (os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) |
                  getattr(os, "O_NOFOLLOW", 0))
@@ -392,10 +394,29 @@ def resume_after_edit(was):
         time.sleep(0.3)
 
 
-def cmd_accounts_list(_args):
+def cmd_accounts_list(args):
     items = [account_public(a) for a in all_accounts()]
     items.sort(key=lambda x: x["username"].lower())
-    return out({"ok": True, "accounts": items})
+    try:
+        page = int(args.get("page") or 1)
+    except (ValueError, TypeError):
+        page = 1
+    try:
+        per_page = int(args.get("per_page") or 50)
+    except (ValueError, TypeError):
+        per_page = 50
+    if page < 1:
+        page = 1
+    per_page = max(10, min(200, per_page))
+    total = len(items)
+    pages = max(1, (total + per_page - 1) // per_page)
+    if page > pages:
+        page = pages
+    start = (page - 1) * per_page
+    return out({"ok": True,
+                "accounts": items[start:start + per_page],
+                "total": total, "page": page, "pages": pages,
+                "per_page": per_page})
 
 
 def cmd_account_create(args):
@@ -2275,7 +2296,7 @@ def cmd_render(_args):
     wgameres_port = intopt("wgameres_port", 4807)
     apireg_port = intopt("apireg_port", 5400)
     w3_ladder_secs = max(0, intopt("w3_ladder_secs", 300))
-    maxconn = max(32, intopt("max_connections", 200))
+    maxconn = max(32, intopt("max_connections", 600))
     maxperip = intopt("max_conns_per_ip", 0)
     maxlogins = intopt("max_concurrent_logins", 0)
     new_accounts = uci_bool("new_accounts", True)
@@ -2362,7 +2383,7 @@ def cmd_render(_args):
         _conf_set(d2cs, "lod_realm", lod)
         _conf_set(d2cs, "hide_pass_games", "false")
         _conf_set(d2cs, "gamelist_showall", "1")
-        _conf_set(d2cs, "maxgamelist", "50")
+        _conf_set(d2cs, "maxgamelist", "100")
         _conf_set(d2cs, "motd", q(_d2cs_motd_clean(uci("d2cs_motd", D2CS_MOTD_DEFAULT))))
         _conf_set(d2cs, "logfile", q(DATA_DIR + "/d2cs.log"))
         _conf_set(d2cs, "shutdown_delay", "0")
@@ -2412,7 +2433,7 @@ def cmd_render(_args):
                 "d2_chat_encoding": d2_chat_encoding,
                 "d2gs_native_enabled": uci_bool("d2gs_native_enabled", True),
                 "d2gs_native_port": int(uci("d2gs_native_port", "4000") or 4000),
-                "d2gs_native_max_games": int(uci("d2gs_native_max_games", "16") or 16),
+                "d2gs_native_max_games": int(uci("d2gs_native_max_games", "64") or 64),
                 "d2gs_native_log_level": int(uci("d2gs_native_log_level", "2") or 2),
                 "d2gs_mpq_dir": uci("d2gs_mpq_dir", os.path.join(DATA_DIR, "d2data")) or os.path.join(DATA_DIR, "d2data")})
 
@@ -2440,7 +2461,7 @@ def d2gs_native_info():
             return default
 
     port = _int("d2gs_native_port", 4000)
-    max_games = max(1, min(32, _int("d2gs_native_max_games", 16)))
+    max_games = max(1, min(64, _int("d2gs_native_max_games", 64)))
     mpq_dir = uci("d2gs_mpq_dir", os.path.join(DATA_DIR, "d2data")) or os.path.join(DATA_DIR, "d2data")
     log = uci("d2gs_native_log", os.path.join(DATA_DIR, "d2gs.log")) or os.path.join(DATA_DIR, "d2gs.log")
     pids = _pidof("d2gs-pvpgn")
@@ -3626,6 +3647,11 @@ def main():
         "logs-clear",
     }
     lock_fd = _acquire_admin_lock() if cmd in mutating else None
+    if lock_fd is not None:
+        # init scripts call "pvpgn-admin.py render" in a child process.  Without
+        # this marker that child blocks on the same flock while this process
+        # waits for the init script -> stop/start and account edits deadlock.
+        os.environ["PVPGN_ADMIN_LOCK_HELD"] = "1"
     try:
         return fn(args)
     finally:

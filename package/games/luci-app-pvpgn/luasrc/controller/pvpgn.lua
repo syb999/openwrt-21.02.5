@@ -118,8 +118,12 @@ function api()
 	end
 	local cmd = "/usr/libexec/pvpgn/pvpgn-admin.py "
 
-	if action == "status" or action == "accounts" or action == "games" or action == "serverstatus" then
+	if action == "status" or action == "games" or action == "serverstatus" then
 		args = { action == "serverstatus" and "server-status" or action }
+	elseif action == "accounts" then
+		args = { "accounts" }
+		addopt(args, "page", fv("page"))
+		addopt(args, "per_page", fv("per_page"))
 	elseif action == "motd-get" then
 		args = { "motd-get", "--lang", shquote(fv("lang") or "zhTW") }
 	elseif action == "motd-set" then

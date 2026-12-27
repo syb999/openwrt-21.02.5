@@ -45,6 +45,20 @@
 
 <fieldset class="cbi-section">
   <legend><%=translate([[Account list]])%></legend>
+  <div id="pv-acct-page-bar" class="pvgn-form" style="margin-top:8px;align-items:center;">
+    <span id="pv-acct-total" class="pvgn-note" style="margin:0;"><%=translate([[Loading...]])%></span>
+    <button type="button" class="cbi-button cbi-button-action" id="pv-acct-prev" onclick="gotoAcctPage(PV_ACCT_PAGE-1)"><%=translate([[Previous]])%></button>
+    <span id="pv-acct-page-info" class="pvgn-note" style="margin:0;">- / -</span>
+    <button type="button" class="cbi-button cbi-button-action" id="pv-acct-next" onclick="gotoAcctPage(PV_ACCT_PAGE+1)"><%=translate([[Next]])%></button>
+    <label class="pvgn-field" style="min-width:110px;"><%=translate([[Items per page]])%>
+      <select class="cbi-input-select" id="pv-acct-perpage" onchange="PV_ACCT_PAGE=1;loadAccounts()">
+        <option value="20">20</option>
+        <option value="50" selected>50</option>
+        <option value="100">100</option>
+        <option value="200">200</option>
+      </select>
+    </label>
+  </div>
   <table class="table cbi-section-table" id="pv-accounts">
     <thead><tr class="tr"><th class="th"><%=translate([[Account]])%></th><th class="th">UID</th><th class="th"><%=translate([[Role]])%></th><th class="th"><%=translate([[Status]])%></th><th class="th"><%=translate([[Character]])%></th><th class="th"><%=translate([[Created]])%></th><th class="th"><%=translate([[Last login]])%></th><th class="th"><%=translate([[Actions]])%></th></tr></thead>
     <tbody><tr class="tr"><td class="td" colspan="8"><%=translate([[Loading...]])%></td></tr></tbody>
@@ -105,10 +119,24 @@ function service(action) {
     setTimeout(function(){ loadStatus(); loadAccounts(); }, 1200);
   }).catch(function(e) { pvgnMsg(<%=luci.jsonc.stringify(translate([[Request failed: ]]))%> + e.message, true); });
 }
+var PV_ACCT_PAGE = 1;
+var PV_ACCT_PAGES = 1;
+function gotoAcctPage(p) {
+  if (p < 1 || p > PV_ACCT_PAGES) return;
+  PV_ACCT_PAGE = p;
+  loadAccounts();
+}
 function loadAccounts() {
   var tb = document.querySelector('#pv-accounts tbody');
-  pvgnApi('accounts').then(function(j) {
+  var per = document.getElementById('pv-acct-perpage').value;
+  pvgnApi('accounts', { page: PV_ACCT_PAGE, per_page: per }).then(function(j) {
     if (!j || !j.ok) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="8"> read failed</td></tr>]]))%>; return; }
+    PV_ACCT_PAGE = j.page || 1;
+    PV_ACCT_PAGES = j.pages || 1;
+    document.getElementById('pv-acct-total').textContent = <%=luci.jsonc.stringify(translate([[common ]]))%> + (j.total || 0) + <%=luci.jsonc.stringify(translate([[accounts per page]]))%> + j.per_page;
+    document.getElementById('pv-acct-page-info').textContent = PV_ACCT_PAGE + ' / ' + PV_ACCT_PAGES;
+    document.getElementById('pv-acct-prev').disabled = (PV_ACCT_PAGE <= 1);
+    document.getElementById('pv-acct-next').disabled = (PV_ACCT_PAGE >= PV_ACCT_PAGES);
     if (!j.accounts.length) { tb.innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="8"> doesn’t have an account yet, please create one above. </td></tr>]]))%>; loadStatus(); return; }
     var h = '';
     j.accounts.forEach(function(a) {
