@@ -183,7 +183,7 @@ function api()
 		end
 		if chunk and #chunk > 0 then
 			upload.size = upload.size + #chunk
-			if upload.size > 4 * 1024 * 1024 then
+			if upload.size > 16 * 1024 * 1024 then
 				upload.too_big = true
 			elseif not upload.too_big then
 				local f = io.open(upload.path, "ab")
@@ -250,7 +250,7 @@ function api()
 			if upload.path then os.remove(upload.path) end
 			http.prepare_content("application/json")
 			http.write('{"ok":false,"error":"' ..
-				(upload.too_big and "file too large (max 4MB)" or "no file uploaded") .. '"}')
+				(upload.too_big and "file too large (max 16MB)" or "no file uploaded") .. '"}')
 			return
 		end
 		local fname = fv("filename") or ""

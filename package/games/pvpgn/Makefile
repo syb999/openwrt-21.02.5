@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pvpgn
 PKG_VERSION:=1.99.8.0.1
-PKG_RELEASE:=53
+PKG_RELEASE:=59
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -21,7 +21,7 @@ define Package/pvpgn
   SECTION:=games
   CATEGORY:=Games
   TITLE:=PvPGN Battle.net / Westwood Online server
-  DEPENDS:=+libcurl +zlib +libstdcpp +libiconv-full +python3-light +avi2smk
+  DEPENDS:=+libcurl +zlib +libstdcpp +libiconv-full +python3-light +avi2smk +ffmpeg
   URL:=https://github.com/pvpgn/pvpgn-server
 endef
 
@@ -83,6 +83,8 @@ define Package/pvpgn/install
 	$(INSTALL_DATA) ./files/d2-gateway.py $(1)/usr/libexec/pvpgn/d2-gateway.py
 	$(INSTALL_BIN) ./files/d2-headless-test.py $(1)/usr/libexec/pvpgn/d2-headless-test.py
 	$(INSTALL_BIN) ./files/d2-headless-test.py $(1)/usr/bin/d2-headless-test
+	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+	$(INSTALL_DATA) ./files/pvpgn.keep $(1)/lib/upgrade/keep.d/pvpgn
 endef
 
 define Package/pvpgn/postinst

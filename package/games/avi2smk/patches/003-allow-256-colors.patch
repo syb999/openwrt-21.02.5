@@ -1,0 +1,16 @@
+--- a/lib/smk/encoder.cpp	2026-12-27 19:52:23.813656046 +0800
++++ b/lib/smk/encoder.cpp	2026-12-27 19:52:23.813656046 +0800
+@@ -89,11 +89,11 @@
+                 }
+ 
+                 if (!found) {
+-                    palette[color_count++] = { frame[n], frame[n + 1], frame[n + 2] };
+-
+                     if (color_count >= 256) {
+                         throw std::runtime_error("Too many colors");
+                     }
++
++                    palette[color_count++] = { frame[n], frame[n + 1], frame[n + 2] };
+                 }
+             }
+         }

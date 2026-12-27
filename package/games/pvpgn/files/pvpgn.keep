@@ -1,0 +1,13 @@
+# Preserve player data and PvPGN configuration across sysupgrade.
+# (MPQ data is installed in the rootfs by d2data-pvpgn and is not copied here.)
+/opt/pvpgn/users
+/opt/pvpgn/charinfo
+/opt/pvpgn/charsave
+/opt/pvpgn/ladders
+/opt/pvpgn/clans
+/opt/pvpgn/teams
+/opt/pvpgn/bnmail
+/opt/pvpgn/files
+/etc/pvpgn/
+/etc/config/pvpgn
+/etc/config/d2gs-pvpgn

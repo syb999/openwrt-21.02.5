@@ -1,6 +1,6 @@
 --- a/Source/D2Game/Player/PlayerMsg.cpp
 +++ b/Source/D2Game/Player/PlayerMsg.cpp
-@@ -2639,6 +2639,35 @@
+@@ -2639,6 +2639,56 @@
          }
          return SERVERSTATUS_OK;
        }
@@ -9,28 +9,49 @@
 +        sscanf(sChatMsg.szMessage + 8, "%7s %d", pref, &want);
 +        if (want < 1) want = 1; if (want > 12) want = 12;
 +        ::UNIT *pNpc = UNIT::SUnit::GetInteractedNpc(pGame, pUnit);
-+        int bought = 0;
-+        if (pNpc && pNpc->pInventory && pref[0]) {
-+          for (int tries = 0; tries < 40 && bought < want; ++tries) {
++        int bought = 0; int src_items = 0;
++        int r = -1, before = 0, after = 0, cost = -1, qty = 0;
++        char foundcode[5] = {0,0,0,0,0};
++        if (pNpc && pref[0]) {
++          // 不依赖客户端打开商店窗口：主动让服务端生成一次 NPC 商店，并同时扫描 NPC 背包 + 本玩家代理库存
++          UNIT::SUNITNPC::ProcessNpcAction(pGame, pUnit, pNpc, 0);
++          D2InventoryStrc *pProxyInv = UNIT::sunitproxy::GetPlayerProxyInventory(pGame, pUnit, pNpc);
++          const size_t pfxlen = strlen(pref);
++          auto find_item = [&](const char *pfx) -> ::UNIT* {
 +            ::UNIT *pFound = nullptr;
-+            for (::UNIT *pIt = D2Common::INVENTORY::Inventory::GetFirstItem(pNpc->pInventory); pIt; pIt = D2Common::INVENTORY::Inventory::GetNextItem(pIt)) {
++            if (pNpc->pInventory) for (::UNIT *pIt = D2Common::INVENTORY::Inventory::GetFirstItem(pNpc->pInventory); pIt; pIt = D2Common::INVENTORY::Inventory::GetNextItem(pIt)) {
++              ++src_items;
 +              D2ItemsTxt* it = D2Common::DATATBLS::ItemTbls::ItemsGetLine((uint32_t)UnitGetClass(pIt));
 +              if (!it) continue;
 +              char cb[5] = {0,0,0,0,0}; memcpy(cb, &it->dwCode, 4);
-+              if (strncmp(cb, pref, 3) == 0) { pFound = pIt; break; }
++              if (strncmp(cb, pfx, pfxlen) == 0) { pFound = pIt; break; }
 +            }
++            if (!pFound && pProxyInv) for (::UNIT *pIt = D2Common::INVENTORY::Inventory::GetFirstItem(pProxyInv); pIt; pIt = D2Common::INVENTORY::Inventory::GetNextItem(pIt)) {
++              D2ItemsTxt* it = D2Common::DATATBLS::ItemTbls::ItemsGetLine((uint32_t)UnitGetClass(pIt));
++              if (!it) continue;
++              char cb[5] = {0,0,0,0,0}; memcpy(cb, &it->dwCode, 4);
++              if (strncmp(cb, pfx, pfxlen) == 0) { pFound = pIt; break; }
++            }
++            return pFound;
++          };
++          for (int tries = 0; tries < 40 && bought < want; ++tries) {
++            ::UNIT *pFound = find_item(pref);
 +            if (!pFound) break;
-+            int before = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
++            before = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
 +            if (before <= 0) break;
-+            int r = (int)UNIT::SUNITNPC::BuyItem(pGame, pUnit, pNpc, (uint32_t)D2Common::Units::GetGUIDInline(pFound), 0, 0, 0, 0);
-+            int after = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
-+            if (r == 0) break;
++            D2ItemsTxt* fit = D2Common::DATATBLS::ItemTbls::ItemsGetLine((uint32_t)UnitGetClass(pFound));
++            if (fit) memcpy(foundcode, &fit->dwCode, 4);
++            qty = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pFound, STATS_QUANTITY, 0);
++            cost = (int)D2Common::ITEMS::Items::CalcTransactionCostThunk(pUnit, pFound, pGame->bDifficultyLevel, Quests::QUESTS::GetQuestBitBuffer(pGame, pUnit), UnitGetClass(pNpc), 0);
++            r = (int)UNIT::SUNITNPC::BuyItem(pGame, pUnit, pNpc, (uint32_t)D2Common::Units::GetGUIDInline(pFound), 0, 0, 0, 0);
++            after = (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_GOLD, 0);
++            // BuyItem 成功也常返回 0（放好物品后走 bBought 分支 return 0），用金币是否减少判断成交
++            if (after >= before) break;
 +            ++bought;
-+            if (after == before) break;
 +          }
 +        }
 +        FILE *bf = fopen("/tmp/cast.log", "a");
-+        if (bf) { fprintf(bf, "botbuy %s pref=%s bought=%d\n", szDbgName, pref, bought); fclose(bf); }
++        if (bf) { fprintf(bf, "botbuy %s pref=%s bought=%d items=%d r=%d gold=%d->%d cost=%d qty=%d code=%s\n", szDbgName, pref, bought, src_items, r, before, after, cost, qty, foundcode); fclose(bf); }
 +        return SERVERSTATUS_OK;
 +      }
        if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botinv") == 0) {

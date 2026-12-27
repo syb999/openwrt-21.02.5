@@ -359,7 +359,7 @@ diff -ruN a/Source/D2Game/Player/PlayerMsg.cpp b/Source/D2Game/Player/PlayerMsg.
 +            if (!pr) continue;
 +            int nm=0;
 +            for (::UNIT *u = pr->pUnitList; u; u = u->ptRoomNext) if ((int)UnitGetType(u)==1) ++nm;
-+            if (nm==0) { UNIT::SUnit::SpawnPresetUnitsForRoom(pGame, pr); ++spawned; }
++            // 已移除强制提前刷怪：在未激活房间调用 SpawnPresetUnitsForRoom 会让 D2 引擎 assert 004a810c 崩溃；改为由玩家走进房间自然激活刷怪
 +            int nm2=0;
 +            for (::UNIT *u = pr->pUnitList; u; u = u->ptRoomNext) if ((int)UnitGetType(u)==1) ++nm2;
 +            POINT fpt; fpt.x = pre->sCoords.WorldPosition.x*5 + pre->sCoords.nSizeTileX*5/2; fpt.y = pre->sCoords.WorldPosition.y*5 + pre->sCoords.nSizeTileY*5/2;

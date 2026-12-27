@@ -6,9 +6,6 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-msgid "\">Download</a>"
-msgstr "\">下载</a>"
-
 msgid "# Or restore manually:"
 msgstr "# 或手动还原："
 
@@ -108,9 +105,6 @@ msgstr "<span class=\"pvgn-note\">当前服务器：<b>"
 msgid "<span class=\"pvgn-pill bad\"> has locked </span>"
 msgstr "<span class=\"pvgn-pill bad\">已锁定</span>"
 
-msgid "<span class=\"pvgn-pill bad\"> is missing</span>"
-msgstr "<span class=\"pvgn-pill bad\">缺失</span>"
-
 msgid "<span class=\"pvgn-pill bad\"> is not listening </span>"
 msgstr "<span class=\"pvgn-pill bad\">未监听</span>"
 
@@ -119,9 +113,6 @@ msgstr "<span class=\"pvgn-pill bad\">PvPGN 未运行</span>"
 
 msgid "<span class=\"pvgn-pill bad\">bnetd is not running </span>"
 msgstr "<span class=\"pvgn-pill bad\">bnetd 未运行</span>"
-
-msgid "<span class=\"pvgn-pill ok\"> is currently using a custom banner </span>"
-msgstr "<span class=\"pvgn-pill ok\">当前使用自定义横幅</span>"
 
 msgid "<span class=\"pvgn-pill ok\"> is monitoring </span>"
 msgstr "<span class=\"pvgn-pill ok\">监听中</span>"
@@ -137,9 +128,6 @@ msgstr "<span class=\"pvgn-pill ok\">d2cs/d2dbs 运行中</span>"
 
 msgid "<span class=\"pvgn-pill\"> allows clients to:"
 msgstr "<span class=\"pvgn-pill\">允许客户端: "
-
-msgid "<span class=\"pvgn-pill\"> currently uses the default banner </span>"
-msgstr "<span class=\"pvgn-pill\">当前使用默认横幅</span>"
 
 msgid "<span class=\"pvgn-pill\">Admin</span>"
 msgstr "<span class=\"pvgn-pill\">管理员</span>"
@@ -195,8 +183,8 @@ msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"9\">没有匹配的角色</t
 msgid "A Steam/Proton prefix or other directory can be set with"
 msgstr "Steam/Proton 前缀或其它目录可用"
 
-msgid "AVI requirements: 468 x 60, 24-bit uncompressed RGB/BGR (rawvideo), and width divisible by 4. Use ffmpeg to create an AVI from an image or video:"
-msgstr "AVI 要求：468x60、24 位未压缩 RGB/BGR（rawvideo），宽度能被 4 整除。可用 ffmpeg 把图片或视频做成 AVI："
+msgid "AVI upload: any normal AVI is accepted (compressed or uncompressed, up to 16MB); the backend automatically scales/pads it to 468x60, reduces colors to a palette, and converts it to .smk with ffmpeg + avi2smk."
+msgstr "AVI 上传：常见 AVI 均可（压缩或未压缩，最大 16MB）；后台会自动缩放/补边到 468x60、转成 256 色以内，再用 ffmpeg + avi2smk 转成 .smk。"
 
 msgid "Account"
 msgstr "账号"
@@ -551,9 +539,6 @@ msgstr "对外/局域网 IP"
 
 msgid "Failed to read status"
 msgstr "读取状态失败"
-
-msgid "File:<code>"
-msgstr "文件：<code>"
 
 msgid "Filter / Create character"
 msgstr "筛选 / 创建角色"
@@ -1011,9 +996,6 @@ msgstr "账号文件保存在 /opt/pvpgn/users，修改账号后会自动重启 
 msgid "The client local echo;"
 msgstr "的客户端本地回显；"
 
-msgid "The file <span class=\"pvgn-pill ok\"> exists in </span>"
-msgstr "<span class=\"pvgn-pill ok\">文件存在</span>"
-
 msgid "The first run backs up the original file as"
 msgstr "首次打补丁会自动备份原文件为"
 
@@ -1031,9 +1013,6 @@ msgstr "玩家登录/进入频道时看到的欢迎说明，保存后下个连�
 
 msgid "There is no D2GS game server for Linux. Character list/create character is available. To enter the game, you need to configure D2GS separately."
 msgstr "Linux 没有 D2GS 游戏服，角色列表/建角色可用，进入游戏需要另配 D2GS"
-
-msgid "There is no advertising entry in <tr class=\"tr\"><td class=\"td\" colspan=\"7\">ad.json</td></tr>"
-msgstr "<tr class=\"tr\"><td class=\"td\" colspan=\"7\">ad.json 中没有广告条目</td></tr>"
 
 msgid "This character is a 1.08 new-character stub (header only, no stats area). Saving will expand it to a full 1.08 character save and write the level and stats above."
 msgstr "当前角色是 1.08 新建存根（只有文件头、没有属性区）。保存时会自动扩展为完整的 1.08 角色存档并写入上面的等级和属性。"
@@ -1071,7 +1050,7 @@ msgstr "修改失败"
 msgid "Updated character"
 msgstr "已更新角色 "
 
-msgid "Upload & apply banner"
+msgid "Upload and apply banner"
 msgstr "上传并应用横幅"
 
 msgid "Upload banner file (Diablo II: .smk or .avi; W3: .png/.mng)"
@@ -1470,7 +1449,6 @@ msgstr "<span class=\"pvgn-pill off\">原生 D2GS 已禁用</span>"
 msgid "gameservlist: "
 msgstr "gameservlist："
 
-
 msgid "Equipment / inventory / stash"
 msgstr "装备 / 背包 / 仓库"
 
@@ -1605,7 +1583,6 @@ msgstr "总计添加："
 
 msgid "Batch rune add finished"
 msgstr "批量添加神符完成"
-
 
 msgid "Add equipment"
 msgstr "添加装备"
@@ -1748,7 +1725,6 @@ msgstr "飞刀"
 msgid "Throwing Axe"
 msgstr "飞斧"
 
-
 msgid "Category"
 msgstr "类别"
 
@@ -1787,7 +1763,6 @@ msgstr "打孔失败"
 
 msgid "Sockets set: "
 msgstr "已设置孔数："
-
 
 msgid "Basic stats"
 msgstr "基础属性"
@@ -1879,10 +1854,8 @@ msgstr "已清空腰带物品数："
 msgid "Change sockets"
 msgstr "改孔"
 
-
 msgid "Concurrent game rooms (1-7). 7 is the Redivivus engine maximum (Fog has 8 memory pools: 1 global + 7 games)."
 msgstr "并发房间数（1-7）。7 是 Redivivus 引擎的硬上限（Fog 只有 8 个内存池：1 个全局 + 7 个游戏）。"
-
 
 msgid "Base stats, level and name are saved with this button. Equipment, inventory, stash, rune and belt edits are written to the save file immediately."
 msgstr "基础属性、等级和名字需点击此按钮保存；装备、背包、仓库、神符和腰带修改会立即写入存档。"
@@ -1898,7 +1871,6 @@ msgstr "已保存角色基础数据；物品修改已实时写入存档。"
 
 msgid " (written to the save file)"
 msgstr "（已写入存档）"
-
 
 msgid "Required level range"
 msgstr "前置等级范围"
@@ -2175,3 +2147,21 @@ msgstr "读取失败："
 
 msgid "Backup & Migration"
 msgstr "备份与迁移"
+
+msgid "File:"
+msgstr "文件："
+
+msgid "Download"
+msgstr "下载"
+
+msgid "No ad entries in ad.json"
+msgstr "ad.json 中没有广告条目"
+
+msgid "Custom banner is in use"
+msgstr "当前使用自定义横幅"
+
+msgid "Default banner is in use"
+msgstr "当前使用默认横幅"
+
+msgid "Leaving the target URL empty uses http://pvpgn.pro; Diablo II may freeze when clicking a banner with an empty URL."
+msgstr "目标链接留空时默认使用 http://pvpgn.pro；链接为空时在 Diablo II 里点击横幅可能导致客户端卡死。"

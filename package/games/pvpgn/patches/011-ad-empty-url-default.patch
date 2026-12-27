@@ -1,0 +1,26 @@
+--- a/src/bnetd/handle_bnet.cpp
++++ b/src/bnetd/handle_bnet.cpp
+@@ -3393,7 +3393,10 @@
+ 			bn_int_set(&rpacket->u.server_adreply.extensiontag, ad->get_extension_tag());
+ 			file_to_mod_time(c, ad->get_filename().c_str(), &rpacket->u.server_adreply.timestamp);
+ 			packet_append_string(rpacket, ad->get_filename().c_str());
+-			packet_append_string(rpacket, ad->get_url().c_str());
++			std::string ad_url = ad->get_url();
++			if (ad_url.empty())
++				ad_url = "http://pvpgn.pro";
++			packet_append_string(rpacket, ad_url.c_str());
+ 			conn_push_outqueue(c, rpacket);
+ 			packet_del_ref(rpacket);
+ 
+@@ -3455,7 +3458,10 @@
+ 			packet_set_size(rpacket, sizeof(t_server_adclickreply2));
+ 			packet_set_type(rpacket, SERVER_ADCLICKREPLY2);
+ 			bn_int_set(&rpacket->u.server_adclickreply2.adid, ad->get_id());
+-			packet_append_string(rpacket, ad->get_url().c_str());
++			std::string ad_url = ad->get_url();
++			if (ad_url.empty())
++				ad_url = "http://pvpgn.pro";
++			packet_append_string(rpacket, ad_url.c_str());
+ 			conn_push_outqueue(c, rpacket);
+ 			packet_del_ref(rpacket);
+ 

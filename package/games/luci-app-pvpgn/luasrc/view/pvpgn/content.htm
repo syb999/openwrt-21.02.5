@@ -74,30 +74,28 @@ textarea.pvgn-d2motd { width:100%; box-sizing:border-box; min-height:58px; font-
       <input type="file" class="cbi-input-file" id="ad-file" accept=".smk,.avi,.pcx,.png,.mng">
     </label>
     <label class="pvgn-field"><%=translate([[Target URL (optional)]])%>
-      <input type="text" class="cbi-input-text" id="ad-url" placeholder="https://example.com">
+      <input type="text" class="cbi-input-text" id="ad-url" placeholder="http://pvpgn.pro">
     </label>
     <label class="pvgn-field"><%=translate([[Client]])%>
       <select class="cbi-input-select" id="ad-client">
+        <option value="NULL"><%=translate([[All clients (NULL)]])%></option>
         <option value="D2XP">Diablo II: LoD (D2XP)</option>
         <option value="D2DV">Diablo II Classic (D2DV)</option>
-        <option value="NULL"><%=translate([[All clients (NULL)]])%></option>
         <option value="W3XP">Warcraft III: TFT (W3XP)</option>
         <option value="WAR3">Warcraft III: RoC (WAR3)</option>
       </select>
     </label>
-    <button type="button" class="cbi-button cbi-button-apply" onclick="uploadAd()"><%=translate([[Upload & apply banner]])%></button>
+    <button type="button" class="cbi-button cbi-button-apply" onclick="uploadAd()"><%=translate([[Upload and apply banner]])%></button>
     <button type="button" class="cbi-button cbi-button-reset" onclick="clearAd()"><%=translate([[Restore default banner]])%></button>
   </div>
   <div class="pvgn-note">
     <%=translate([[Diablo II channel top bar uses a Smacker (.smk) animation; the size must be 468 x 60 pixels.]])%>
     <%=translate([[This page supports two upload types: .smk is applied directly; .avi is automatically converted to .smk by avi2smk in the background.]])%>
     <br>
-    <%=translate([[AVI requirements: 468 x 60, 24-bit uncompressed RGB/BGR (rawvideo), and width divisible by 4. Use ffmpeg to create an AVI from an image or video:]])%>
-    <div class="pvgn-code">ffmpeg -loop 1 -i banner.png -t 6 -r 10 \
-  -vf "scale=468:60:force_original_aspect_ratio=decrease,pad=468:60:(ow-iw)/2:(oh-ih)/2" \
-  -c:v rawvideo -pix_fmt bgr24 banner.avi</div>
+    <%=translate([[AVI upload: any normal AVI is accepted (compressed or uncompressed, up to 16MB); the backend automatically scales/pads it to 468x60, reduces colors to a palette, and converts it to .smk with ffmpeg + avi2smk.]])%>
     <%=translate([[You can also upload an existing 468x60 .smk; Warcraft III supports PNG/MNG (SMK/AVI is not supported).]])%>
     <%=translate([[After a successful upload, it becomes the only custom banner and PvPGN is restarted to apply it.]])%>
+    <%=translate([[Leaving the target URL empty uses http://pvpgn.pro; Diablo II may freeze when clicking a banner with an empty URL.]])%>
   </div>
 </fieldset>
 </div>
@@ -140,7 +138,7 @@ function loadMotd() {
   pvgnApi('motd-get', { lang: lang }).then(function(j) {
     if (!j || !j.ok) { info.textContent = (j && j.error) || <%=luci.jsonc.stringify(translate([[Read failed]]))%>; return; }
     document.getElementById('motd-text').value = j.text || '';
-    info.innerHTML = <%=luci.jsonc.stringify(translate([[File:<code>]]))%> + pvgnEsc(j.path) + '</code> ' + (j.exists ? <%=luci.jsonc.stringify(translate([[Exists]]))%> : <%=luci.jsonc.stringify(translate([[Does not exist (general description is displayed and will be created after saving)]]))%>);
+    info.innerHTML = <%=luci.jsonc.stringify(translate([[File:]]))%> + '<code>' + pvgnEsc(j.path) + '</code> ' + (j.exists ? <%=luci.jsonc.stringify(translate([[Exists]]))%> : <%=luci.jsonc.stringify(translate([[Does not exist (general description is displayed and will be created after saving)]]))%>);
     pvgnMsg('');
   }).catch(function(e) { info.textContent = <%=luci.jsonc.stringify(translate([[Read failed: ]]))%> + e.message; });
 }
@@ -176,7 +174,7 @@ function saveD2Motd() {
 }
 function loadAd() {
   pvgnApi('ad-get').then(function(j) {
-    if (!j || !j.ok) { document.getElementById('ad-list').innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="7"> read failed</td></tr>]]))%>; return; }
+    if (!j || !j.ok) { document.getElementById('ad-list').innerHTML = '<tr class="tr"><td class="td" colspan="7">' + <%=luci.jsonc.stringify(translate([[Read failed]]))%> + '</td></tr>'; return; }
     var rows = '';
     (j.ads || []).forEach(function(a) {
       var dim = (a.width && a.height) ? (a.width + ' x ' + a.height) : '-';
@@ -186,14 +184,14 @@ function loadAd() {
         '<td class="td">' + (a.url ? pvgnEsc(a.url) : '-') + '</td>' +
         '<td class="td">' + fmtSize(a.size) + '</td>' +
         '<td class="td">' + pvgnEsc(dim) + '</td>' +
-        '<td class="td">' + (a.exists ? <%=luci.jsonc.stringify(translate([[The file <span class="pvgn-pill ok"> exists in </span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill bad"> is missing</span>]]))%>) + '</td>' +
-        '<td class="td">' + (a.exists ? '<a class="cbi-button cbi-button-download" href="' + PVGN_ADDOWN + '?name=' + encodeURIComponent(a.filename) + <%=luci.jsonc.stringify(translate([[">Download</a>]]))%> : '-') + '</td></tr>';
+        '<td class="td">' + (a.exists ? '<span class="pvgn-pill ok">' + <%=luci.jsonc.stringify(translate([[Exists]]))%> + '</span>' : '<span class="pvgn-pill bad">' + <%=luci.jsonc.stringify(translate([[Missing]]))%> + '</span>') + '</td>' +
+        '<td class="td">' + (a.exists ? '<a class="cbi-button cbi-button-download" href="' + PVGN_ADDOWN + '?name=' + encodeURIComponent(a.filename) + '">' + <%=luci.jsonc.stringify(translate([[Download]]))%> + '</a>' : '-') + '</td></tr>';
     });
-    document.getElementById('ad-list').innerHTML = rows || <%=luci.jsonc.stringify(translate([[There is no advertising entry in <tr class="tr"><td class="td" colspan="7">ad.json</td></tr>]]))%>;
+    document.getElementById('ad-list').innerHTML = rows || '<tr class="tr"><td class="td" colspan="7">' + <%=luci.jsonc.stringify(translate([[No ad entries in ad.json]]))%> + '</td></tr>';
     document.getElementById('ad-current').innerHTML =
-      (j.custom ? <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill ok"> is currently using a custom banner </span>]]))%> : <%=luci.jsonc.stringify(translate([[<span class="pvgn-pill"> currently uses the default banner </span>]]))%>) +
-      <%=luci.jsonc.stringify(translate([[Configuration: ]]))%> + '<code>' + pvgnEsc(j.path) + '</code>';
-  }).catch(function(e) { document.getElementById('ad-list').innerHTML = <%=luci.jsonc.stringify(translate([[<tr class="tr"><td class="td" colspan="7"> read failed: ]]))%> + pvgnEsc(e.message) + '</td></tr>'; });
+      (j.custom ? '<span class="pvgn-pill ok">' + <%=luci.jsonc.stringify(translate([[Custom banner is in use]]))%> + '</span>' : '<span class="pvgn-pill">' + <%=luci.jsonc.stringify(translate([[Default banner is in use]]))%> + '</span>') + ' ' +
+      <%=luci.jsonc.stringify(translate([[Configuration:]]))%> + ' <code>' + pvgnEsc(j.path) + '</code>';
+  }).catch(function(e) { document.getElementById('ad-list').innerHTML = '<tr class="tr"><td class="td" colspan="7">' + <%=luci.jsonc.stringify(translate([[Read failed:]]))%> + ' ' + pvgnEsc(e.message) + '</td></tr>'; });
 }
 function uploadAd() {
   var inp = document.getElementById('ad-file');

@@ -3375,12 +3375,21 @@ AD_JSON = "/etc/pvpgn/ad.json"
 AD_FILES_DIR = FILES_DIR
 AD_DEFAULT = {
     "ads": [
-        {"filename": "ad000001.smk", "url": "http://pvpgn.pro", "client": "NULL", "lang": "NULL"},
-        {"filename": "ad000002.smk", "url": "http://pvpgn.pro", "client": "NULL", "lang": "NULL"},
         {"filename": "ad000001.png", "url": "http://pvpgn.pro", "client": "W3XP", "lang": "NULL"},
         {"filename": "ad000002.mng", "url": "http://pvpgn.pro", "client": "W3XP", "lang": "NULL"},
+        {"filename": "ad000001.smk", "url": "http://pvpgn.pro", "client": "NULL", "lang": "NULL"},
+        {"filename": "ad000002.smk", "url": "http://pvpgn.pro", "client": "NULL", "lang": "NULL"},
     ]
 }
+# Diablo II 客户端只可靠地下载 12 字符的 adNNNNNN.smk 文件名（默认 ad000001.smk）；
+# 使用 "custom-ad.smk" 时客户端不会请求文件（bnetd 日志无 file_send）。
+# 另外自定义横幅保留 ad.json 前面的 W3 条目，使 SMK 的广告 id 为 3（与默认配置一致）。
+# Diablo II 客户端每次切换频道/从游戏返回频道会轮换请求两个 SMK 广告
+# （默认 ad000001.smk 和 ad000002.smk）；只配置一个条目时第二次请求会返回相同
+# ad id，客户端不重绘，表现为登录时有 logo、进出游戏后 logo 消失。
+AD_CUSTOM_SMKS = ("ad000001.smk", "ad000002.smk")
+AD_CUSTOM_SMK = AD_CUSTOM_SMKS[0]
+AD_DEFAULT_URL = "http://pvpgn.pro"
 AD_CLIENTS = ("NULL", "D2DV", "D2XP", "WAR3", "W3XP", "STAR", "SEXP",
               "DRTL", "DSHR", "W2BN", "RAL2", "YURI", "TSUN", "TSXP")
 
@@ -3414,6 +3423,33 @@ def _ad_file_info(name):
     return info
 
 
+def _ad_smk_backup_path(name):
+    return os.path.join(AD_FILES_DIR, name + ".default")
+
+
+def _ad_backup_smk_if_needed():
+    for name in AD_CUSTOM_SMKS:
+        bp = _ad_smk_backup_path(name)
+        if os.path.isfile(bp):
+            continue
+        src = os.path.join(AD_FILES_DIR, name)
+        if os.path.isfile(src):
+            try:
+                shutil.copyfile(src, bp)
+                os.chmod(bp, 0o644)
+            except OSError:
+                pass
+
+
+def _ad_ads_with_w3(url, client):
+    ads = [dict(a) for a in AD_DEFAULT["ads"]
+           if (a.get("client") or "") in ("W3XP", "WAR3")]
+    for name in AD_CUSTOM_SMKS:
+        ads.append({"filename": name, "url": url,
+                    "client": client, "lang": "NULL"})
+    return ads
+
+
 def cmd_ad_get(_args):
     ads = _ad_load()
     entries = []
@@ -3424,10 +3460,13 @@ def cmd_ad_get(_args):
         row = dict(a)
         row.update(_ad_file_info(fn))
         entries.append(row)
+    custom = any(os.path.isfile(_ad_smk_backup_path(n))
+                 for n in AD_CUSTOM_SMKS) or any(
+        (a.get("filename") or "").startswith("custom-ad.")
+        for a in ads if isinstance(a, dict))
     return out({"ok": True, "path": AD_JSON, "ads": entries,
                 "clients": list(AD_CLIENTS),
-                "custom": any((a.get("filename") or "").startswith("custom-ad.")
-                              for a in ads if isinstance(a, dict)),
+                "custom": custom,
                 "note": "Diablo II 横幅必须是 468x60 的 Smacker(.smk) 文件；"
                         "Warcraft III 支持 .png/.mng，其他游戏支持 .pcx/.smk。"})
 
@@ -3453,6 +3492,61 @@ def _ad_write_json(ads):
     _atomic_write(AD_JSON, body, 0o644)
 
 
+def _ffmpeg_bin():
+    for cand in ("/usr/bin/ffmpeg", "/usr/bin/ffmpeg-rkrga"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _convert_avi_to_smk(src, tmpdir):
+    exe = "/usr/bin/avi2smk"
+    if not os.path.isfile(exe) or not os.access(exe, os.X_OK):
+        raise RuntimeError("系统未安装 avi2smk（请安装 avi2smk 包）")
+    ff = _ffmpeg_bin()
+    if not ff:
+        raise RuntimeError("系统未安装 ffmpeg（请安装 ffmpeg 包）")
+    inp = os.path.join(tmpdir, "input.avi")
+    gif = os.path.join(tmpdir, "palette.gif")
+    raw = os.path.join(tmpdir, "raw.avi")
+    shutil.copyfile(src, inp)
+    # avi2smk 只接受 24bit 未压缩 RGB、最多 256 色的 AVI；先经 GIF 归一化：
+    # 任意 AVI 编码 -> 468x60/10fps/<=256 色 GIF -> rawvideo rgb24 AVI -> SMK。
+    vf = ("fps=10,scale=468:60:force_original_aspect_ratio=decrease,"
+          "pad=468:60:(ow-iw)/2:(oh-ih)/2:color=black,format=rgb24")
+    cmds = [
+        [ff, "-v", "error", "-y", "-i", inp, "-an", "-vf", vf, "-f", "gif", gif],
+        [ff, "-v", "error", "-y", "-i", gif, "-an", "-c:v", "rawvideo",
+         "-pix_fmt", "rgb24", "-f", "avi", raw],
+    ]
+    for cmd in cmds:
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("ffmpeg 预处理超时")
+        if r.returncode != 0 or not os.path.isfile(cmd[-1]) or os.path.getsize(cmd[-1]) == 0:
+            err = (r.stderr or b"").decode("utf-8", "replace").strip()
+            if len(err) > 300:
+                err = err[-300:]
+            raise RuntimeError("ffmpeg 预处理失败%s" %
+                               ((": " + err) if err else "（退出码 %d）" % r.returncode))
+    outsmk = os.path.join(tmpdir, "output.smk")
+    try:
+        r = subprocess.run([exe, "raw.avi"], cwd=tmpdir,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("avi2smk 转换超时（帧数太多）")
+    if r.returncode != 0 or not os.path.isfile(outsmk):
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        if len(err) > 300:
+            err = err[-300:]
+        if not err:
+            err = (r.stdout or b"").decode("utf-8", "replace").strip()[-300:]
+        raise RuntimeError("avi2smk 转换失败%s" %
+                           ((": " + err) if err else "（退出码 %d）" % r.returncode))
+    return outsmk
+
+
 def cmd_ad_set(args):
     src = args.get("file") or ""
     if not src or not os.path.isfile(src):
@@ -3472,59 +3566,51 @@ def cmd_ad_set(args):
     with open(src, "rb") as f:
         head = f.read(64)
     url = str(args.get("url") or "").strip()
-    if url and (not re.match(r"^https?://", url, re.I) or len(url) > 512 or
-                any(ord(c) < 32 or ord(c) == 127 for c in url)):
+    if not url:
+        # 空 URL 会让 Diablo II 点击横幅时卡死；默认用 PvPGN 默认链接兜底。
+        url = AD_DEFAULT_URL
+    if (not re.match(r"^https?://", url, re.I) or len(url) > 512 or
+            any(ord(c) < 32 or ord(c) == 127 for c in url)):
         die("广告链接必须以 http:// 或 https:// 开头，且不含控制字符（最多 512 字节）")
     client = (args.get("client") or "NULL").strip().upper()
     if client not in AD_CLIENTS:
         die("不支持的客户端类型: %s" % client)
+    # D2 客户端实际上报的 clienttag 可能是 D2DV 或 D2XP；SMK 用 NULL 才能两者都命中，
+    # 也避免点击横幅时 AdBannerList.find(clienttag, lang, id) 找不到而卡死。
+    if ext in ("smk", "avi") and client in ("D2XP", "D2DV"):
+        client = "NULL"
     if ext == "avi":
         if client in ("W3XP", "WAR3"):
             die("Warcraft III 不使用 SMK，请上传 .png 或 .mng")
         if head[:4] != b"RIFF" or head[8:12] != b"AVI ":
             die("不是有效的 AVI 文件（需要 RIFF/AVI 头）")
-        exe = "/usr/bin/avi2smk"
-        if not os.path.isfile(exe) or not os.access(exe, os.X_OK):
-            die("系统未安装 avi2smk（请安装 avi2smk 包）")
         tmpdir = tempfile.mkdtemp(prefix="pvpgn-avi-", dir="/tmp")
         try:
-            inp = os.path.join(tmpdir, "input.avi")
-            shutil.copyfile(src, inp)
             try:
-                r = subprocess.run([exe, "input.avi"], cwd=tmpdir,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   timeout=180)
-            except subprocess.TimeoutExpired:
-                die("AVI 转换 SMK 超时（文件过大或帧数太多）")
-            except Exception as e:
-                die("运行 avi2smk 失败: %s" % e)
-            outsmk = os.path.join(tmpdir, "output.smk")
-            if r.returncode != 0 or not os.path.isfile(outsmk):
-                err = (r.stderr or b"").decode("utf-8", "replace").strip()
-                if len(err) > 300:
-                    err = err[-300:]
-                die("AVI 转换 SMK 失败%s" % ((": " + err) if err else "（请确认 AVI 为 24 位未压缩 rawvideo）"))
+                outsmk = _convert_avi_to_smk(src, tmpdir)
+            except RuntimeError as e:
+                die("AVI 转换 SMK 失败: %s" % e)
             with open(outsmk, "rb") as f:
                 sh = f.read(64)
             if sh[:4] not in (b"SMK2", b"SMK4"):
                 die("转换结果不是有效的 Smacker 文件")
             width, height = struct.unpack_from("<II", sh, 4)
             if width != 468 or height != 60:
-                die("转换得到的 SMK 尺寸为 %dx%d，Diablo II 横幅必须是 468x60；"
-                    "请先把 AVI 做成 468x60（可用 ffmpeg 缩放/补边）" % (width, height))
-            target_name = "custom-ad.smk"
-            target = os.path.join(AD_FILES_DIR, target_name)
+                die("转换得到的 SMK 尺寸为 %dx%d，Diablo II 横幅必须是 468x60"
+                    % (width, height))
             os.makedirs(AD_FILES_DIR, exist_ok=True)
+            _ad_backup_smk_if_needed()
             try:
-                shutil.copyfile(outsmk, target)
-                os.chmod(target, 0o644)
+                for name in AD_CUSTOM_SMKS:
+                    target = os.path.join(AD_FILES_DIR, name)
+                    shutil.copyfile(outsmk, target)
+                    os.chmod(target, 0o644)
             except OSError as e:
                 die("保存转换后的 SMK 失败: %s" % e)
-            size = os.path.getsize(target)
-            _ad_write_json([{"filename": target_name, "url": url,
-                             "client": client, "lang": "NULL"}])
+            size = os.path.getsize(os.path.join(AD_FILES_DIR, AD_CUSTOM_SMK))
+            _ad_write_json(_ad_ads_with_w3(url, client))
             _restart_pvpgn()
-            return out({"ok": True, "filename": target_name, "size": size,
+            return out({"ok": True, "filename": AD_CUSTOM_SMK, "size": size,
                         "width": width, "height": height, "url": url,
                         "client": client, "converted_from": "avi",
                         "restarted": True})
@@ -3546,15 +3632,24 @@ def cmd_ad_set(args):
     if ext in ("png", "mng") and client not in ("NULL", "W3XP", "WAR3"):
         die("PNG/MNG 只适用于 Warcraft III；Diablo II 请上传 .smk 或 .avi")
     os.makedirs(AD_FILES_DIR, exist_ok=True)
-    target_name = "custom-ad." + ext
-    target = os.path.join(AD_FILES_DIR, target_name)
+    if ext == "smk":
+        # 同时写入 ad000001.smk 和 ad000002.smk：D2 回频道时会轮换请求两个广告
+        target_name = AD_CUSTOM_SMK
+        _ad_backup_smk_if_needed()
+        targets = [os.path.join(AD_FILES_DIR, n) for n in AD_CUSTOM_SMKS]
+        ads = _ad_ads_with_w3(url, client)
+    else:
+        target_name = "custom-ad." + ext
+        ads = [{"filename": target_name, "url": url,
+                "client": client, "lang": "NULL"}]
+        targets = [os.path.join(AD_FILES_DIR, target_name)]
     try:
-        shutil.copyfile(src, target)
-        os.chmod(target, 0o644)
+        for target in targets:
+            shutil.copyfile(src, target)
+            os.chmod(target, 0o644)
     except OSError as e:
         die("保存横幅失败: %s" % e)
-    _ad_write_json([{"filename": target_name, "url": url,
-                     "client": client, "lang": "NULL"}])
+    _ad_write_json(ads)
     _restart_pvpgn()
     return out({"ok": True, "filename": target_name, "size": size,
                 "width": width, "height": height, "url": url,
@@ -3562,6 +3657,16 @@ def cmd_ad_set(args):
 
 
 def cmd_ad_clear(_args):
+    for name in AD_CUSTOM_SMKS:
+        bp = _ad_smk_backup_path(name)
+        smk = os.path.join(AD_FILES_DIR, name)
+        if os.path.isfile(bp):
+            try:
+                shutil.copyfile(bp, smk)
+                os.chmod(smk, 0o644)
+                os.remove(bp)
+            except OSError:
+                pass
     _ad_write_json(AD_DEFAULT["ads"])
     for ext in ("smk", "pcx", "png", "mng"):
         p = os.path.join(AD_FILES_DIR, "custom-ad." + ext)
