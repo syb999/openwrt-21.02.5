@@ -85,18 +85,20 @@ fi
 # Older/smaller SoCs keep the single 128M area.
 if test $soc = 'rk3566'; then
 	setenv cma_size '512M';
-	# 视频编解码走 IOMMU（rkvdec/rkvenc/vdpu 都开了 MMU）+ libmpp 优先用
-	# video-scattered 堆，帧缓冲走散页，不再需要专用 CMA 池。
-	setenv video_cma '';
+	# 保留专用 video CMA 池：RGA2 虽然用自己的 MMU 映射散页，但视频/RGA/
+	# 显示相关缓冲仍优先从 cma/video 堆分配；NPU 改成 non-iommu 后模型和
+	# 任务缓冲也要占默认 cma=512M，去掉这个专用池会让两边抢同一块 512M，
+	# 于是继续给视频侧留 512M（rk_video_cma=512M）。
+	setenv video_cma 'rk_video_cma=512M';
 elif test $soc = 'rk3568'; then
 	# Panther X2 和 JP TV Box 3566 都是 RK3566，但 U-Boot 用的是上游
 	# generic-rk3568，环境里 soc=rk3568，所以上面的 rk3566 分支永远走不到。
-	# 这两个 RK3566 板子都用同样的参数：视频走 IOMMU，不需要专用 CMA 池。
+	# 这两个 RK3566 板子都用同样的参数，包括保留 rk_video_cma=512M。
 	# 不给 SATA 限速：JP TV 之前 SATA 不识别是接口接触不良，重新插拔后
 	# 6Gbps 正常；而且 libata 是模块，写在 cmdline 里的 libata.force 不会
 	# 被 OpenWrt kmodloader 传给模块。
 	setenv cma_size '512M';
-	setenv video_cma '';
+	setenv video_cma 'rk_video_cma=512M';
 elif test $soc = 'rk3576'; then
 	setenv cma_size '512M';
 	# 视频编解码已走 IOMMU（vdec/venc 各自 MMU），不再需要专用 CMA 池：
