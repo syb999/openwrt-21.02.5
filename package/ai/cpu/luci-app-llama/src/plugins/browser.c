@@ -699,13 +699,26 @@ static char *run(const char *json_in) {
     /* 浏览器运行时是可选的大依赖：luci-app-llama 不强制装 chromedriver /
        chrome-headless-shell / selenium，避免小 rootfs 设备被撑爆。这里做
        运行时自检，缺了就给明确提示，不要让 python import 直接报一串栈。 */
-    if (access("/opt/chrome-root/cdrv.sh", X_OK) != 0 ||
-        access("/opt/chrome/chrome-headless-shell", X_OK) != 0 ||
-        system("python3 -c 'import selenium' >/dev/null 2>&1") != 0) {
-        return strdup("{\"error\":\"browser 插件未启用：缺少 chromedriver / "
-                      "chrome-headless-shell / python3-selenium。它们不再随 "
-                      "luci-app-llama 强制安装；要抓登录态网页请在软件包页手动安装 "
-                      "luci-app-chrome（或对应三个包），不装不影响其它插件。\"}");
+    /* 注意：chrome-headless-shell 住在 glibc chroot 内，宿主路径是
+       /opt/chrome-root/opt/chrome/chrome-headless-shell；/opt/chrome/... 是
+       chroot 内部路径，在宿主上 access() 永远失败（之前就是这里误报未启用）。 */
+    int miss_cdrv = access("/opt/chrome-root/cdrv.sh", X_OK) != 0;
+    int miss_chrome = access("/opt/chrome-root/opt/chrome/chrome-headless-shell", X_OK) != 0;
+    int miss_sel = system("/usr/bin/python3 -c 'import selenium' >/dev/null 2>&1") != 0;
+    if (miss_cdrv || miss_chrome || miss_sel) {
+        char why[256] = {0};
+        size_t wp = 0;
+        if (miss_cdrv) wp += (size_t)snprintf(why + wp, sizeof(why) - wp, "%schromedriver",
+                                             wp ? "、" : "");
+        if (miss_chrome) wp += (size_t)snprintf(why + wp, sizeof(why) - wp, "%schrome-headless-shell",
+                                               wp ? "、" : "");
+        if (miss_sel) wp += (size_t)snprintf(why + wp, sizeof(why) - wp, "%spython3-selenium",
+                                            wp ? "、" : "");
+        char msg[512];
+        snprintf(msg, sizeof(msg),
+                 "{\"error\":\"browser 插件未启用：缺少 %s。请安装 luci-app-chrome（或对应三个包），"
+                 "不装不影响其它插件。\"}", why);
+        return strdup(msg);
     }
     return run_py(op, json_in);
 }
