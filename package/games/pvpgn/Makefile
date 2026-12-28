@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pvpgn
 PKG_VERSION:=1.99.8.0.1
-PKG_RELEASE:=59
+PKG_RELEASE:=61
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -91,7 +91,9 @@ define Package/pvpgn/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	/etc/init.d/pvpgn enable >/dev/null 2>&1
-	/etc/init.d/pvpgn restart >/dev/null 2>&1
+	# Avoid an extra restart here when the service is already running;
+	# default_postinst handles the normal start afterwards.
+	pidof bnetd >/dev/null 2>&1 && /etc/init.d/pvpgn restart >/dev/null 2>&1
 }
 exit 0
 endef

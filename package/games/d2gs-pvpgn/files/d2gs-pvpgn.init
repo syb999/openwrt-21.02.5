@@ -7,6 +7,14 @@ USE_PROCD=1
 LOG_FILE=/opt/pvpgn/d2gs.log
 MPQ_DIR=/opt/pvpgn/d2data
 
+trim_log() {
+	local f="$1" sz
+	[ -f "$f" ] || return 0
+	sz=$(wc -c < "$f" 2>/dev/null)
+	[ "${sz:-0}" -gt 8388608 ] || return 0
+	tail -c 1048576 "$f" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"
+}
+
 # Pull the PvPGN realm connection parameters from /etc/config/pvpgn.
 pvpgn_val() {
 	uci -q get "pvpgn.main.$1"
@@ -32,6 +40,13 @@ start_service() {
 	[ -n "$native_enabled" ] || native_enabled=${old_enabled:-1}
 	[ "$native_enabled" = "0" ] && return 0
 	[ "$(uci -q get pvpgn.main.enabled)" = "0" ] && return 0
+	# Closed-realm D2GS is useless without d2cs/d2dbs; do not start and
+	# spin on reconnect when the D2 closed realm is disabled.
+	[ "$(uci -q get pvpgn.main.d2cs_enabled)" = "0" ] && return 0
+	if ! pidof bnetd >/dev/null 2>&1; then
+		logger -t d2gs-pvpgn "PvPGN server (bnetd) is not running; not starting D2GS"
+		return 0
+	fi
 	[ -x /usr/sbin/d2gs-pvpgn ] || return 0
 
 	local mpq_dir listen_port max_games log_level log_file
@@ -63,6 +78,7 @@ start_service() {
 	realm=$(pvpgn_val realm_name); realm=${realm:-D2CS}
 
 	mkdir -p "$(dirname "$log_file")"
+	trim_log "$log_file"
 
 	procd_open_instance d2gs
 	procd_set_param command /bin/sh -c "exec /usr/sbin/d2gs-pvpgn --mpq-dir '$mpq_dir' --d2cs '$host:$d2cs_port' --d2dbs '$host:$d2dbs_port' --realm '$realm' --listen-port '$listen_port' --max-games '$max_games' --pandemonium-event '$pandemonium' --event-prefix '$event_prefix' --log-level '$log_level' >>'$log_file' 2>&1"

@@ -392,9 +392,20 @@ def resume_after_edit(was):
             pass
         for _ in range(25):
             if _pvpgn_pids():
-                return
+                break
             time.sleep(0.2)
-        time.sleep(0.3)
+        else:
+            time.sleep(0.3)
+            continue
+        break
+    if (os.path.exists("/etc/init.d/d2gs-pvpgn") and
+            uci_bool("d2gs_native_enabled", True)):
+        try:
+            subprocess.run(["/etc/init.d/d2gs-pvpgn", "start"],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=20)
+        except Exception:
+            pass
 
 
 def cmd_accounts_list(args):
@@ -3475,6 +3486,13 @@ def _restart_pvpgn():
     if os.path.exists("/etc/init.d/pvpgn"):
         try:
             subprocess.run(["/etc/init.d/pvpgn", "restart"],
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+        except Exception:
+            pass
+    if os.path.exists("/etc/init.d/d2gs-pvpgn"):
+        try:
+            subprocess.run(["/etc/init.d/d2gs-pvpgn", "restart"],
                            stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30)
         except Exception:

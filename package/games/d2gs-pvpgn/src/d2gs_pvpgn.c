@@ -250,6 +250,16 @@ static int tcp_connect(const char *host, uint16_t port) {
     return tcp_connect_ex(host, port, 5000, 5, 0);
 }
 
+static void sleep_ms(unsigned int ms) {
+    struct timespec ts = {
+        .tv_sec = (time_t)(ms / 1000u),
+        .tv_nsec = (long)(ms % 1000u) * 1000000L,
+    };
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+        /* resume remaining time after a signal */
+    }
+}
+
 /* ---------------- configuration ---------------- */
 
 static struct {
@@ -610,23 +620,29 @@ static void d2cs_send_authreply(uint32_t seq) {
 
 static void *d2cs_thread(void *arg) {
     (void)arg;
+    unsigned int backoff_ms = 1000;
+    int quiet = 0;
     while (!g_stop) {
         int fd = tcp_connect(cfg.d2cs_host, cfg.d2cs_port);
-        if (fd < 0) {
-            blog("cannot connect to d2cs %s:%u, retrying", cfg.d2cs_host, cfg.d2cs_port);
-            sleep(3);
+        if (fd < 0 || send_all(fd, (uint8_t[]){D2CS_INIT_CLASS_D2GS}, 1)) {
+            if (fd >= 0) close(fd);
+            if (!quiet) {
+                blog("cannot connect to d2cs %s:%u, retrying quietly",
+                     cfg.d2cs_host, cfg.d2cs_port);
+                quiet = 1;
+            }
+            if (!g_stop) sleep_ms(backoff_ms);
+            if (backoff_ms < 30000u) backoff_ms *= 2u;
+            if (backoff_ms > 30000u) backoff_ms = 30000u;
             continue;
         }
-        if (send_all(fd, (uint8_t[]){D2CS_INIT_CLASS_D2GS}, 1)) {
-            close(fd);
-            sleep(2);
-            continue;
-        }
+        time_t conn_at = time(NULL);
         pthread_mutex_lock(&g_cs_mu);
         g_cs_fd = fd;
         g_cs_authed = 0;
         pthread_mutex_unlock(&g_cs_mu);
-        blog("connected to d2cs %s:%u", cfg.d2cs_host, cfg.d2cs_port);
+        if (!quiet)
+            blog("connected to d2cs %s:%u", cfg.d2cs_host, cfg.d2cs_port);
         while (!g_stop) {
             uint8_t hdr[8];
             if (read_exact(fd, hdr, sizeof(hdr))) break;
@@ -700,8 +716,17 @@ static void *d2cs_thread(void *arg) {
         if (g_cs_fd == fd) g_cs_fd = -1;
         pthread_mutex_unlock(&g_cs_mu);
         close(fd);
-        blog("d2cs disconnected");
-        if (!g_stop) sleep(2);
+        if (time(NULL) - conn_at >= 5) {
+            blog("d2cs disconnected");
+            quiet = 0;
+            backoff_ms = 1000;
+        } else if (!quiet) {
+            blog("d2cs closed connection immediately, retrying quietly");
+            quiet = 1;
+        }
+        if (!g_stop) sleep_ms(backoff_ms);
+        if (backoff_ms < 30000u) backoff_ms *= 2u;
+        if (backoff_ms > 30000u) backoff_ms = 30000u;
     }
     return NULL;
 }
@@ -1086,21 +1111,32 @@ static int d2dbs_connect(void) {
         close(fd);
         return -1;
     }
-    blog("connected to d2dbs %s:%u", cfg.d2dbs_host, cfg.d2dbs_port);
     return fd;
 }
 
 static void *d2dbs_thread(void *arg) {
     (void)arg;
     int fd = -1;
+    unsigned int backoff_ms = 500;
+    int quiet = 0;
+    time_t conn_at = 0;
     while (!g_stop) {
         if (fd < 0) {
             fd = d2dbs_connect();
             if (fd < 0) {
-                struct timespec ts = {0, 500000000};
-                nanosleep(&ts, NULL);
+                if (!quiet) {
+                    blog("cannot connect to d2dbs %s:%u, retrying quietly",
+                         cfg.d2dbs_host, cfg.d2dbs_port);
+                    quiet = 1;
+                }
+                if (!g_stop) sleep_ms(backoff_ms);
+                if (backoff_ms < 30000u) backoff_ms *= 2u;
+                if (backoff_ms > 30000u) backoff_ms = 30000u;
                 continue;
             }
+            conn_at = time(NULL);
+            if (!quiet)
+                blog("connected to d2dbs %s:%u", cfg.d2dbs_host, cfg.d2dbs_port);
         }
         /* Wait for a job or an idle ECHO request on the d2dbs socket. */
         struct pollfd pfds[2];
@@ -1112,7 +1148,19 @@ static void *d2dbs_thread(void *arg) {
         pfds[1].revents = 0;
         int pr = poll(pfds, 2, 1000);
         if (pr < 0 && errno != EINTR) {
+            int err = errno;
             close(fd); fd = -1;
+            if (time(NULL) - conn_at >= 5) {
+                blog("d2dbs poll error: %s", strerror(err));
+                quiet = 0;
+                backoff_ms = 500;
+            } else if (!quiet) {
+                blog("d2dbs poll error: %s, retrying quietly", strerror(err));
+                quiet = 1;
+            }
+            if (!g_stop) sleep_ms(backoff_ms);
+            if (backoff_ms < 30000u) backoff_ms *= 2u;
+            if (backoff_ms > 30000u) backoff_ms = 30000u;
             continue;
         }
         if (pfds[1].revents & POLLIN) {
@@ -1121,8 +1169,18 @@ static void *d2dbs_thread(void *arg) {
         }
         if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
             if (d2dbs_idle_read(fd)) {
-                blog("d2dbs disconnected");
                 close(fd); fd = -1;
+                if (time(NULL) - conn_at >= 5) {
+                    blog("d2dbs disconnected");
+                    quiet = 0;
+                    backoff_ms = 500;
+                } else if (!quiet) {
+                    blog("d2dbs closed connection immediately, retrying quietly");
+                    quiet = 1;
+                }
+                if (!g_stop) sleep_ms(backoff_ms);
+                if (backoff_ms < 30000u) backoff_ms *= 2u;
+                if (backoff_ms > 30000u) backoff_ms = 30000u;
                 continue;
             }
         }

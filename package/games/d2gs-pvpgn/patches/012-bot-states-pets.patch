@@ -1,0 +1,34 @@
+--- a/Source/D2Game/Player/PlayerMsg.cpp	2026-12-28 15:48:55.348459368 +0800
++++ b/Source/D2Game/Player/PlayerMsg.cpp	2026-12-28 15:58:30.886818216 +0800
+@@ -2588,6 +2588,18 @@
+             (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_DEXTERITY, 0),
+             (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_VITALITY, 0),
+             (int)D2Common::Stats::StatsEx::StatsGetCurrentStat(pUnit, STATS_ENERGY, 0));
++          {
++            int nst = D2Common::ITEMS::Items::sgptDataTable ? D2Common::ITEMS::Items::sgptDataTable->nStates : 0;
++            int nw = (nst + 31) / 32; if (nw < 1) nw = 1; if (nw > 16) nw = 16;
++            int *sf = D2Common::DATATBLS::ItemStats::UnitGetStateListStateFlagsThunk(pUnit);
++            if (sf) {
++              fprintf(wf, "STATES");
++              for (int si = 0; si < nw; ++si)
++                for (int sb = 0; sb < 32; ++sb)
++                  if ((unsigned)sf[si] & (1u << sb)) fprintf(wf, " %d", si * 32 + sb);
++              fprintf(wf, "\n");
++            }
++          }
+           for (int t=1; t<=5; ++t) {
+             if (t!=1 && t!=4 && t!=5) continue;
+             for (uint32_t g=1; g<4096; ++g) {
+@@ -2606,8 +2618,10 @@
+                   if (ms) { npc=(ms->npc||ms->interact)?1:0; boss=(ms->boss||ms->primeevil)?1:0; memcpy(code, ms->Code, 4); code[4]=0; }
+                   if (mtype & 0x0A) boss=1;
+                 }
+-                fprintf(wf,"MON g=%d cls=%d x=%d y=%d mode=%d hp=%d maxhp=%d npc=%d boss=%d mtype=%d bossno=%d code=%s\n",
+-                  g, (int)UnitGetClass(u), (int)up.x,(int)up.y, mode, hp, mx, npc, boss, mtype, bossno, code);
++                int owner = 0;
++                { struct UNIT *own = Ai::AiGeneral::GetOwnerUnit(u); if (own && own != u && (int)own->eType == 0) owner = (int)D2Common::Units::GetGUIDInline(own); }
++                fprintf(wf,"MON g=%d cls=%d x=%d y=%d mode=%d hp=%d maxhp=%d npc=%d boss=%d mtype=%d bossno=%d owner=%d code=%s\n",
++                  g, (int)UnitGetClass(u), (int)up.x,(int)up.y, mode, hp, mx, npc, boss, mtype, bossno, owner, code);
+               } else if (t==4) {
+                 if (mode != 3) continue;
+                 D2UnitDataItemStrc* id = u->uTypeData.pUnitDataItem;

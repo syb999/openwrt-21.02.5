@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=d2gs-pvpgn
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=16
+PKG_RELEASE:=22
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -43,6 +43,7 @@ define Build/Prepare
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/008-resurrect-heal.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/010-bot-buy.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/011-corpse-level.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/012-bot-states-pets.patch
 endef
 
 define Build/Configure
@@ -98,7 +99,9 @@ define Package/d2gs-pvpgn/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	/etc/init.d/d2gs-pvpgn enable >/dev/null 2>&1
-	/etc/init.d/d2gs-pvpgn restart >/dev/null 2>&1
+	# Start only when the PvPGN server is actually running; otherwise a
+	# stopped server would be followed by an orphan D2GS reconnect loop.
+	pidof bnetd >/dev/null 2>&1 && /etc/init.d/d2gs-pvpgn restart >/dev/null 2>&1
 }
 exit 0
 endef
