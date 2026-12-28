@@ -1,0 +1,43 @@
+--- a/scheduler/printers.c
++++ b/scheduler/printers.c
+@@ -3002,6 +3002,24 @@
+ 
+ 
+ /*
++ * 'is_ipp_everywhere_path()' - Check for generic IPP Everywhere printer paths.
++ *
++ * Android's built-in print service probes ipp://host:631/ipp/print,
++ * /ipp/printer, /ipp and / when a printer is added by IP address, while CUPS
++ * only routes /printers/<name> and /classes/<name>.
++ */
++
++static int				/* O - 1 if generic IPP path, 0 otherwise */
++is_ipp_everywhere_path(const char *resource)
++{
++  return (!strcmp(resource, "/") ||
++          !strcmp(resource, "/ipp") || !strcmp(resource, "/ipp/") ||
++          !strcmp(resource, "/ipp/print") || !strcmp(resource, "/ipp/print/") ||
++          !strcmp(resource, "/ipp/printer") || !strcmp(resource, "/ipp/printer/"));
++}
++
++
++/*
+  * 'cupsdValidateDest()' - Validate a printer/class destination.
+  */
+ 
+@@ -3063,6 +3081,15 @@
+ 
+     rptr = resource + 10;
+   }
++  else if (DefaultPrinter && is_ipp_everywhere_path(resource))
++  {
++   /*
++    * Generic IPP Everywhere path (Android "add printer by IP" probes
++    * /ipp/print, /ipp/printer, /ipp and /) -> use the default printer.
++    */
++
++    rptr = DefaultPrinter->name;
++  }
+   else
+   {
+    /*
