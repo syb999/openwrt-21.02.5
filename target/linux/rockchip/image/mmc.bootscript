@@ -94,9 +94,10 @@ elif test $soc = 'rk3568'; then
 	# Panther X2 和 JP TV Box 3566 都是 RK3566，但 U-Boot 用的是上游
 	# generic-rk3568，环境里 soc=rk3568，所以上面的 rk3566 分支永远走不到。
 	# 这两个 RK3566 板子都用同样的参数，包括保留 rk_video_cma=512M。
-	# 不给 SATA 限速：JP TV 之前 SATA 不识别是接口接触不良，重新插拔后
-	# 6Gbps 正常；而且 libata 是模块，写在 cmdline 里的 libata.force 不会
-	# 被 OpenWrt kmodloader 传给模块。
+	# SATA 统一限速：libata 是模块，写在 cmdline 里的 libata.force 不会
+	# 被 OpenWrt kmodloader 传给模块；改为由 kmod-ata-ahci-dwc 安装的
+	# /etc/modules.d/40-libata 与 /etc/modules-boot.d/40-libata 在加载
+	# libata 时传入 force=1.5G,noncq，避免 6Gbps 链路不稳定。
 	setenv cma_size '512M';
 	setenv video_cma 'rk_video_cma=512M';
 elif test $soc = 'rk3576'; then

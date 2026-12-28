@@ -210,6 +210,12 @@ define KernelPackage/ata-ahci-dwc/description
  because no other selected package provides it.
 endef
 
+define KernelPackage/ata-ahci-dwc/install
+	$(INSTALL_DIR) $(1)/etc/modules.d $(1)/etc/modules-boot.d
+	echo 'libata force=1.5G,noncq' > $(1)/etc/modules.d/40-libata
+	echo 'libata force=1.5G,noncq' > $(1)/etc/modules-boot.d/40-libata
+endef
+
 $(eval $(call KernelPackage,ata-ahci-dwc))
 
 define KernelPackage/sound-soc-es8328
