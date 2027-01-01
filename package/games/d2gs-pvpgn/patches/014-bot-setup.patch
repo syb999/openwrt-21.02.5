@@ -1,0 +1,306 @@
+--- a/Source/D2Game/Player/PlayerMsg.cpp	2026-12-31 20:46:59.566934207 +0800
++++ b/Source/D2Game/Player/PlayerMsg.cpp	2027-01-01 18:34:04.205212522 +0800
+@@ -26,6 +26,7 @@
+ #include "Source/D2Common/DataTbls/ItemStats.h"
+ #include "Source/D2Common/DataTbls/MonsterTbls.h"
+ #include "Source/D2Common/DataTbls/ObjectTbls.h"
++#include "Source/D2Common/DataTbls/LvlTbls.h"
+ #include "Source/D2Common/Dungeon/Dungeon.h"
+ #include "Source/D2Common/Drlg/ACT.h"
+ #include "Source/D2Common/Drlg/DrlgRoom.h"
+@@ -2447,6 +2448,99 @@
+ // Successful whisper echoed back to sender via 0x26 packet. Source: .\PLAYER\PlrMsg.cpp
+ // @sourcefile .\PLAYER\PlrMsg.cpp
+ // 1.14d mac: 00200df5
++#define BOTCODE4(a,b,c,d) ((uint32_t)(unsigned char)(a) | ((uint32_t)(unsigned char)(b)<<8) | ((uint32_t)(unsigned char)(c)<<16) | ((uint32_t)(unsigned char)(d)<<24))
++static ::UNIT* sBotSpawnItemEx(::SGAMEDATA* pGame, ::UNIT* pUnit, uint32_t code, int prefix, int suffix, eD2ItemQuality q, int ilvl) {
++    int cid = D2Common::DATATBLS::ItemTbls::ItemsConvertItemCodeToItemClassId(code);
++    if (cid == -1) return nullptr;
++    D2ItemGenContextStrc ctx;
++    memset(&ctx, 0, sizeof(ctx));
++    ctx.hSpawner = pUnit;
++    ctx.pGame = pGame;
++    ctx.wItemFormat = pGame->wItemFormat;
++    ctx.nItemClassid = cid;
++    ctx.dwMode = 4;
++    ctx.usually_one = 1;
++    ctx.eQuality = q;
++    ctx.nItemLevel = ilvl;
++    if (prefix > 0) ctx.nForcePrefix[0] = prefix;
++    if (suffix > 0) ctx.nForceSuffix[0] = suffix;
++    return ITEMS::Items::Drop::CreateItemInstance(pGame, &ctx, 0);
++}
++static int sBotGiveItemEx(::SGAMEDATA* pGame, ::UNIT* pUnit, uint32_t code, int prefix, int suffix, eD2ItemQuality q, int ilvl, int bodyloc) {
++    ::UNIT* it = sBotSpawnItemEx(pGame, pUnit, code, prefix, suffix, q, ilvl);
++    if (!it) return -1;
++    if (q == QUALITY_MAGIC) ITEMS::ItemMode::SetItemIdentified(pGame, it, pUnit);
++    if (bodyloc == -1) {
++        BOOL bBadBelt = 0;
++        if (ITEMS::ItemMode::TryPlaceInBelt(pGame, pUnit, (DWORD)UnitGetId(it), 0, 1, &bBadBelt)) return 1;
++        bodyloc = 0;
++    }
++    if (bodyloc == 4 || bodyloc == 5) {
++        uint32_t remtok = 0;
++        ITEMS::ItemMode::TakeItemFromBodyLoc(pGame, pUnit, (EINVBODYLOC)bodyloc, 1, &remtok);
++    }
++    if (bodyloc > 0) {
++        BOOL bBad = 0;
++        BOOL ok = ITEMS::ItemMode::EquipItemToBodyLoc(pGame, pUnit, (DWORD)UnitGetId(it), (EINVBODYLOC)bodyloc, 0, &bBad);
++        if (ok) return 1;
++        D2Common::ITEMS::Items::SetItemDataPage(it, INVPAGE_INVENTORY);
++        ITEMS::ItemMode::ItemToInventory("botgear", 0x0, pGame, pUnit, (int32_t)GetGUIDInline(it), 0, 0, 1, 1, nullptr);
++        D2Common::Units::ChangeAnimMode(it, ITEM_MODE_INVGRID);
++        BOOL bBad2 = 0;
++        ok = ITEMS::ItemMode::EquipItemToBodyLoc(pGame, pUnit, (DWORD)GetGUIDInline(it), (EINVBODYLOC)bodyloc, 0, &bBad2);
++        if (ok) return 1;
++    }
++    D2Common::ITEMS::Items::SetItemDataPage(it, INVPAGE_INVENTORY);
++    ITEMS::ItemMode::ItemToInventory("botgear", 0x0, pGame, pUnit, (int32_t)GetGUIDInline(it), 0, 0, 1, 1, nullptr);
++    D2Common::Units::ChangeAnimMode(it, ITEM_MODE_INVGRID);
++    return 2;
++}
++static int sBotGiveBeltAt(::SGAMEDATA* pGame, ::UNIT* pUnit, uint32_t code, int beltSlot) {
++    ::UNIT* it = sBotSpawnItemEx(pGame, pUnit, code, 0, 0, QUALITY_NORMAL, 30);
++    if (!it) return -1;
++    BOOL bBad = 0;
++    if (ITEMS::ItemMode::TryPlaceInBelt(pGame, pUnit, (DWORD)UnitGetId(it), (uint32_t)beltSlot, 0, &bBad)) return 1;
++    D2Common::ITEMS::Items::SetItemDataPage(it, INVPAGE_INVENTORY);
++    ITEMS::ItemMode::ItemToInventory("botgear", 0x0, pGame, pUnit, (int32_t)GetGUIDInline(it), 0, 0, 1, 1, nullptr);
++    D2Common::Units::ChangeAnimMode(it, ITEM_MODE_INVGRID);
++    return 2;
++}
++static void sBotGiveBuildGear(::SGAMEDATA* pGame, ::UNIT* pUnit, int br) {
++    if (br < 0 || br > 6) br = 0;
++    int wpref = (br == 0) ? 445 : (br == 1) ? 448 : (br == 2) ? 451 : 576; // Burning(15) / Sparking(15) / Chilling(15) / Angel's(22) staff
++    int gres = (br == 0) ? 77 : (br == 1) ? 86 : (br == 2) ? 68 : (br == 3) ? 77 : (br == 4) ? 77 : (br == 5) ? 86 : 77; // Garnet/Coral/Cobalt
++    int rres1 = (br == 0) ? 80 : (br == 1) ? 89 : (br == 2) ? 71 : (br == 3) ? 80 : (br == 4) ? 80 : (br == 5) ? 89 : 80; // Ruby/Amber/Sapphire
++    int rres2 = (br == 0) ? 80 : (br == 1) ? 89 : (br == 2) ? 71 : (br == 3) ? 89 : (br == 4) ? 71 : (br == 5) ? 71 : 89;
++    int n = 0;
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('s','s','t',' '), wpref, 0, QUALITY_MAGIC, 30, 4) > 0;   // staff
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('c','a','p',' '), 4, 90, QUALITY_MAGIC, 30, 1) > 0;        // cap
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('q','u','i',' '), 4, 90, QUALITY_MAGIC, 30, 3) > 0;        // quilted armor
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('l','g','l',' '), gres, 73, QUALITY_MAGIC, 30, 10) > 0;      // leather gloves
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('l','b','l',' '), 4, 91, QUALITY_MAGIC, 30, 8) > 0;        // sash
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('l','b','t',' '), 4, 112, QUALITY_MAGIC, 30, 9) > 0;       // boots
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('a','m','u',' '), 574, 79, QUALITY_MAGIC, 30, 2) > 0;      // amulet: Angel's of Wizardry
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('r','i','n',' '), rres1, 21, QUALITY_MAGIC, 30, 6) > 0;     // ring
++    n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('r','i','n',' '), rres2, 21, QUALITY_MAGIC, 30, 7) > 0;     // ring
++    // supplies: 8 town portal scrolls, 4 identify scrolls, 4 greater healing, 4 greater mana potions
++    for (int i = 0; i < 8; ++i) n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('t','s','c',' '), 0, 0, QUALITY_NORMAL, 30, 0) > 0;
++    for (int i = 0; i < 4; ++i) n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('i','s','c',' '), 0, 0, QUALITY_NORMAL, 30, 0) > 0;
++    // 腰带整理：保留初始 2 瓶轻微治疗(槽0,1)，清掉槽2,3；固定排布 2红1(0,1) + 2蓝4(2,3) + 2红4(4,5) + 2蓝4(6,7)
++    for (int bs = 2; bs <= 3; ++bs) {
++        ::UNIT* bi = D2Common::INVENTORY::Inventory::GetItemInBeltSlot(pUnit->pInventory, (uint32_t)bs);
++        if (bi) ITEMS::ItemMode::DeleteItemFromInventory(pGame, pUnit, bi, 1);
++    }
++    n += sBotGiveBeltAt(pGame, pUnit, BOTCODE4('m','p','4',' '), 2) > 0;
++    n += sBotGiveBeltAt(pGame, pUnit, BOTCODE4('m','p','4',' '), 3) > 0;
++    n += sBotGiveBeltAt(pGame, pUnit, BOTCODE4('h','p','4',' '), 4) > 0;
++    n += sBotGiveBeltAt(pGame, pUnit, BOTCODE4('h','p','4',' '), 5) > 0;
++    n += sBotGiveBeltAt(pGame, pUnit, BOTCODE4('m','p','4',' '), 6) > 0;
++    n += sBotGiveBeltAt(pGame, pUnit, BOTCODE4('m','p','4',' '), 7) > 0;
++    for (int i = 0; i < 2; ++i) n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('h','p','4',' '), 0, 0, QUALITY_NORMAL, 30, 0) > 0;
++    for (int i = 0; i < 4; ++i) n += sBotGiveItemEx(pGame, pUnit, BOTCODE4('m','p','4',' '), 0, 0, QUALITY_NORMAL, 30, 0) > 0;
++    FILE* gf = fopen(DbgSnapPath(D2Common::Units::GetPlayerName(pUnit) ? D2Common::Units::GetPlayerName(pUnit) : "x", "gear.log").c_str(), "w");
++    if (gf) { fprintf(gf, "branch=%d items_ok=%d\n", br, n); fclose(gf); }
++}
++
+ eD2ServerIncomingStatus __fastcall ReceiveChatMessage(::SGAMEDATA * pGame, ::UNIT * pUnit, D2CCmdChatMessageStrc * pPacket, uint32_t nSize) {
+     D2ChatBroadcastCtx replyPacket;
+     D2SCmdChatStartStrc sWhisperEchoPacket;
+@@ -2777,6 +2871,20 @@
+         if (b > 0) D2Common::Stats::StatsEx::AddUnitStat(pUnit, STATS_NEWSKILLS, b, 0);
+         return SERVERSTATUS_OK;
+       }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botwp") == 0) {
++        // 调试/竞速准备：解锁第一幕全部 9 个传送点（普通难度）
++        D2WaypointStrc* pwp = PLAYER::PlayerMsg::GetWaypointsForCurrentDifficulty(pGame, pUnit);
++        for (int wi = 0; wi <= 8; ++wi) D2Common::Waypoints::EnableWaypoint(pwp, (uint16_t)wi);
++        FILE* wf = fopen(DbgSnapPath(szDbgName, "wp.log").c_str(), "w");
++        if (wf) { fprintf(wf, "act1_waypoints_unlocked=0..8 pwp=%p\n", (void*)pwp); fclose(wf); }
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botgear", 8) == 0) {
++        int br = 0;
++        if (sChatMsg.szMessage[8] == ' ') br = atoi(sChatMsg.szMessage + 9);
++        sBotGiveBuildGear(pGame, pUnit, br);
++        return SERVERSTATUS_OK;
++      }
+       if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botloadall") == 0) {
+         ::ROOM *pCurRoom = D2Common::Units::UnitGetRoom(pUnit);
+         DRLG_ROOM *pCurRoomEx = pCurRoom ? pCurRoom->pRoomEx : nullptr;
+@@ -2826,6 +2934,8 @@
+             for (D2PresetUnitStrc *pu = pre->pPresetUnit; pu; pu = pu->pPresetUnitNext) {
+               if ((int)pu->eType == 5) {
+                 fprintf(df,"WARPUNIT room=%d class=%d world=%d,%d local=%d,%d roomWP=%d,%d\n", ri, pu->nClassId, pre->sCoords.WorldPosition.x*5 + pu->nPosX, pre->sCoords.WorldPosition.y*5 + pu->nPosY, pu->nPosX, pu->nPosY, pre->sCoords.WorldPosition.x, pre->sCoords.WorldPosition.y);
++              } else if ((int)pu->eType == 2) {
++                fprintf(df,"OBJUNIT room=%d class=%d world=%d,%d local=%d,%d roomWP=%d,%d\n", ri, pu->nClassId, pre->sCoords.WorldPosition.x*5 + pu->nPosX, pre->sCoords.WorldPosition.y*5 + pu->nPosY, pu->nPosX, pu->nPosY, pre->sCoords.WorldPosition.x, pre->sCoords.WorldPosition.y);
+               }
+             }
+           }
+@@ -2853,6 +2963,35 @@
+         }
+         return SERVERSTATUS_OK;
+       }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botwarprooms") == 0) {
++        ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = curEx ? curEx->ptDrlgLevel : nullptr;
++        FILE *wf = fopen(DbgSnapPath(szDbgName, "warprooms.log").c_str(), "w");
++        if (wf && pLvl) {
++          D2DrlgLevelWarpCoordinatesStrc *pwc = &pLvl->sWarpCoordinates;
++          int n = pwc->nEntriesCount;
++          if (n > 9) n = 9;
++          fprintf(wf, "count=%d\n", n);
++          for (int i = 0; i < n; ++i)
++            fprintf(wf, "warp idx=%d dest=-1 x=%d y=%d\n", i, pwc->anX[i], pwc->anY[i]);
++          int *pvis = D2Common::Drlg::DrlgRoom::GetVisArrayFromLevelId(pLvl->ptDrlg, (eD2LevelId)pLvl->eLevelId);
++          if (pvis) { fprintf(wf, "vis="); for (int v = 0; v < 8; ++v) fprintf(wf, " %d", pvis[v]); fprintf(wf, "\n"); }
++          int ri = 0;
++          for (DRLG_ROOM *re = pLvl->ptRoomFirst; re; re = re->pRoomExNext, ++ri) {
++            fprintf(wf, "room=%d flags=0x%x wf=0x%x c=%d,%d\n", ri, (unsigned)re->dwFlags, (unsigned)((re->dwFlags >> 4) & 0xff), (int)re->sCoords.WorldPosition.x, (int)re->sCoords.WorldPosition.y);
++            for (D2DrlgRoomExRoomTileNodeStrc *tn = re->pRoomTileNodes; tn; tn = tn->pRoomTileNext) {
++              if (!tn->ptDef) continue;
++              fprintf(wf, "wnode room=%d en=%d id=%d sel=%d,%d exit=%d,%d off=%d,%d dir=%d rwp=%d,%d\n",
++                      ri, (int)tn->bEnabled, (int)tn->ptDef->Id, (int)tn->ptDef->SelectX, (int)tn->ptDef->SelectY,
++                      (int)tn->ptDef->ExitWalkX, (int)tn->ptDef->ExitWalkY, (int)tn->ptDef->OffsetX, (int)tn->ptDef->OffsetY,
++                      (int)tn->ptDef->Direction, (int)re->sCoords.WorldPosition.x, (int)re->sCoords.WorldPosition.y);
++            }
++          }
++          fclose(wf);
++        }
++        return SERVERSTATUS_OK;
++      }
+       if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botlink ", 9) == 0) {
+         int nTarget = atoi(sChatMsg.szMessage + 9);
+         ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
+@@ -2869,6 +3008,82 @@
+         } else if (lf) fclose(lf);
+         return SERVERSTATUS_OK;
+       }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strncmp(sChatMsg.szMessage, "!botwarpfix ", 12) == 0) {
++        int nTarget = atoi(sChatMsg.szMessage + 12);
++        ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
++        DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
++        DRLG_LEVEL *pLvl = curEx ? curEx->ptDrlgLevel : nullptr;
++        FILE *wf = fopen(DbgSnapPath(szDbgName, "warpfix.log").c_str(), "w");
++        if (wf && pLvl && pLvl->ptDrlg && nTarget > 0 && nTarget < 150) {
++          DRLG *pD = pLvl->ptDrlg;
++          int *pWarp = D2Common::Drlg::DrlgRoom::GetWarpsIdIfExists(pD, (eD2LevelId)pLvl->eLevelId);
++          int *pVis = D2Common::Drlg::DrlgRoom::GetVisArrayFromLevelId(pD, (eD2LevelId)pLvl->eLevelId);
++          fprintf(wf, "cur=%d target=%d\nwarp=", (int)pLvl->eLevelId, nTarget);
++          if (pWarp) for (int i=0;i<8;++i) fprintf(wf, " %d", pWarp[i]);
++          fprintf(wf, "\nvis=");
++          if (pVis) for (int i=0;i<8;++i) fprintf(wf, " %d", pVis[i]);
++          int srcSlot = -1;
++          if (pVis) for (int i=0;i<8;++i) if (pVis[i] == nTarget) { srcSlot = i; break; }
++          DRLG_LEVEL *pDst = D2Common::Drlg::GetLevelAndAlloc(pD, nTarget);
++          if (pDst && !pDst->ptRoomFirst) D2Common::Drlg::InitLevel(pDst);
++          int *pDstVis = D2Common::Drlg::DrlgRoom::GetVisArrayFromLevelId(pD, (eD2LevelId)nTarget);
++          fprintf(wf, "\nsrcSlot=%d dstRooms=%d dstVis=", srcSlot, pDst ? (int)pDst->nRoomExCount : -1);
++          if (pDstVis) for (int i=0;i<8;++i) fprintf(wf, " %d", pDstVis[i]);
++          D2LvlWarpTxt *pDef = D2Common::DATATBLS::LvlTbls::LvlWarpInit(nTarget, 0x62);
++          fprintf(wf, "\ndef=%p defId=%d defDir=%d\n", (void*)pDef, pDef ? pDef->Id : -1, pDef ? pDef->Direction : -1);
++          int added = 0, nodes = 0;
++          for (DRLG_ROOM *re = pLvl->ptRoomFirst; re; re = re->pRoomExNext) {
++            bool has = false;
++            for (D2DrlgRoomExRoomTileNodeStrc *tn = re->pRoomTileNodes; tn; tn = tn->pRoomTileNext) {
++              if (tn->ptDef && tn->ptDef->Id == nTarget) has = true;
++            }
++            if (!has && pDef) {
++              D2DrlgRoomExRoomTileNodeStrc *nn = (D2DrlgRoomExRoomTileNodeStrc*)malloc(sizeof(D2DrlgRoomExRoomTileNodeStrc));
++              memset(nn, 0, sizeof(*nn));
++              nn->ptDef = pDef;
++              nn->bEnabled = 1;
++              nn->pRoomEx = pDst ? pDst->ptRoomFirst : nullptr;
++              nn->pRoomTileNext = re->pRoomTileNodes;
++              re->pRoomTileNodes = nn;
++              ++added;
++            }
++            D2Common::Drlg::DrlgRoom::UpdateWarpRoomExSelect(re, (eD2LevelId)nTarget);
++            ::ROOM *pr = D2Common::DUNGEON::Dungeon::InitRoomEx(re);
++            if (pr) D2Common::Drlg::DrlgRoom::FindWarpPresetUnit(re);
++            for (D2DrlgRoomExRoomTileNodeStrc *tn = re->pRoomTileNodes; tn; tn = tn->pRoomTileNext) {
++              ++nodes;
++              if (nodes <= 40) fprintf(wf, "node room=%d en=%d id=%d set=%p clr=%p\n", (int)(re->sCoords.WorldPosition.x), (int)tn->bEnabled, tn->ptDef ? tn->ptDef->Id : -1, (void*)tn->pTileListSetOnSelect, (void*)tn->pTileListClearedOnSelect);
++            }
++          }
++          int nw = 0; for (::UNIT *pw = pGame->pWarpTileList; pw; pw = pw->pListNext) ++nw;
++          fprintf(wf, "added=%d nodes=%d warptiles=%d\n", added, nodes, nw);
++          fclose(wf);
++        } else if (wf) fclose(wf);
++        return SERVERSTATUS_OK;
++      }
++      if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botstair") == 0) {
++        FILE *sf = fopen(DbgSnapPath(szDbgName, "stair.log").c_str(), "w");
++        if (sf) {
++          int px = D2Common::Units::UnitGetGameX(pUnit), py = D2Common::Units::UnitGetGameY(pUnit);
++          ::UNIT *best = nullptr; int bestd = 1 << 30, bestg = -1, bestx = 0, besty = 0;
++          for (int g = 1; g < 4096; ++g) {
++            ::UNIT *o = UNIT::SUnit::FindUnitFromTable(pGame, UNIT_OBJECT, (uint32_t)g);
++            if (!o) continue;
++            if ((int)UnitGetClass(o) != 24) continue;
++            POINT pp; D2Common::Units::GetCoords(o, &pp);
++            int d = std::abs((int)pp.x - px) + std::abs((int)pp.y - py);
++            if (d < bestd) { bestd = d; best = o; bestg = g; bestx = pp.x; besty = pp.y; }
++          }
++          fprintf(sf, "player=%d,%d bestg=%d at=%d,%d dist=%d\n", px, py, bestg, bestx, besty, bestd);
++          if (best) {
++            D2Game::UNIT::SUnit::TakeStairs(pGame, pUnit, best);
++            ::ROOM *nr = D2Common::Units::UnitGetRoom(pUnit);
++            fprintf(sf, "after stair level=%d pos=%d,%d\n", nr && nr->pRoomEx && nr->pRoomEx->ptDrlgLevel ? (int)nr->pRoomEx->ptDrlgLevel->eLevelId : -1, D2Common::Units::UnitGetGameX(pUnit), D2Common::Units::UnitGetGameY(pUnit));
++          }
++          fclose(sf);
++        }
++        return SERVERSTATUS_OK;
++      }
+       if (szDbgName && strncmp(szDbgName, "Hq", 2) == 0 && strcmp(sChatMsg.szMessage, "!botexits") == 0) {
+         ::ROOM *cur = D2Common::Units::UnitGetRoom(pUnit);
+         DRLG_ROOM *curEx = cur ? cur->pRoomEx : nullptr;
+@@ -3154,7 +3369,12 @@
+               ::UNIT *pu = UNIT::SUnit::FindUnitFromTable(pGame, (UNIT_TYPE)t, (uint32_t)g);
+               if (!pu) continue;
+               POINT pp; D2Common::Units::GetCoords(pu, &pp);
+-              fprintf(sf, "unit t=%d g=%d c=%d x=%d y=%d mode=%u\n", t, g, (int)UnitGetClass(pu), (int)pp.x, (int)pp.y, (unsigned)UnitGetMode(pu));
++              if (t == 2) {
++                D2ObjectsTxt* ot = D2Common::DATATBLS::ObjectTbls::ObjectsGetLine((int)UnitGetClass(pu));
++                fprintf(sf, "unit t=%d g=%d c=%d x=%d y=%d mode=%u sub=%d op=%d\n", t, g, (int)UnitGetClass(pu), (int)pp.x, (int)pp.y, (unsigned)UnitGetMode(pu), ot ? (int)ot->SubClass : -1, ot ? (int)ot->bOperateFunction : -1);
++              } else {
++                fprintf(sf, "unit t=%d g=%d c=%d x=%d y=%d mode=%u\n", t, g, (int)UnitGetClass(pu), (int)pp.x, (int)pp.y, (unsigned)UnitGetMode(pu));
++              }
+             }
+           }
+           fclose(sf);
+@@ -5523,19 +5743,28 @@
+ 
+     ::UNIT* pItem = UNIT::SUnit::FindUnitFromTable(pGame, UNIT_ITEM, dwItemGUID);
+     if (!pItem) {
++      { FILE* bf=fopen("/tmp/belt.log","a"); if(bf){fprintf(bf,"guid=%u noitem\n",(unsigned)dwItemGUID);fclose(bf);} }
+       return SERVERSTATUS_BAD_DATA;
+     }
+-
+-    if (!D2Common::ITEMS::Items::ITEMSIsBeltable(pItem)) {
++    int bBeltable = D2Common::ITEMS::Items::ITEMSIsBeltable(pItem);
++    int bPage = D2Common::ITEMS::Items::GetContainingInventoryPage(pItem);
++    int bMode = (int)UnitGetMode(pItem);
++    if (!bBeltable) {
++      { FILE* bf=fopen("/tmp/belt.log","a"); if(bf){fprintf(bf,"guid=%u notbeltable mode=%d page=%d\n",(unsigned)dwItemGUID,bMode,bPage);fclose(bf);} }
+       return SERVERSTATUS_BAD_DATA;
+     }
+ 
+-    if (D2Common::ITEMS::Items::GetContainingInventoryPage(pItem) != INVPAGE_INVENTORY) {
++    if (bPage != INVPAGE_INVENTORY) {
++      { FILE* bf=fopen("/tmp/belt.log","a"); if(bf){fprintf(bf,"guid=%u badpage mode=%d page=%d\n",(unsigned)dwItemGUID,bMode,bPage);fclose(bf);} }
+       return SERVERSTATUS_BAD_PARAMS;
+     }
+ 
+     int nBeltSlot = 0;
+-    if (D2Common::INVENTORY::Inventory::FindBeltSlotForPotion(pUnit->pInventory, pItem, &nBeltSlot) && nBeltSlot >= 0 && Player::CheckItemMovePermission(pGame, pUnit, pItem)) {
++    int bFound = D2Common::INVENTORY::Inventory::FindBeltSlotForPotion(pUnit->pInventory, pItem, &nBeltSlot);
++    if (!(bFound && nBeltSlot >= 0 && Player::CheckItemMovePermission(pGame, pUnit, pItem))) {
++      { FILE* bf=fopen("/tmp/belt.log","a"); if(bf){fprintf(bf,"guid=%u fail mode=%d page=%d found=%d slot=%d perm=%d\n",(unsigned)dwItemGUID,bMode,bPage,bFound,nBeltSlot,(int)Player::CheckItemMovePermission(pGame,pUnit,pItem));fclose(bf);} }
++    }
++    if (bFound && nBeltSlot >= 0 && Player::CheckItemMovePermission(pGame, pUnit, pItem)) {
+       D2InventoryStrc* pInventory = pUnit->pInventory;
+       if (!pInventory) {
+         Fog::Src::ErrorManager::UnrecoverableInternalErrorHalt("", Fog::Src::ErrorManager::GetInstructionPointer(), 0x1821);

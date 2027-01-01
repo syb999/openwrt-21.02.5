@@ -250,7 +250,7 @@ CALL_PATCHES = [
     (0x4fe852, "e8897f0200", 0x9ba0a0),
     (0x4ff6f2, "e8e9700200", 0x9ba0a0),
     (0x50009c, "e83f670200", 0x9ba0a0),
-    (0x4fff5e, "e82d680200", 0x9ba1a0),
+    (0x4fff5e, "e82d680200", 0x9ba150),
 ]
 NOP_AT = (0x442864, "e887590000")
 # wide_copy (FUN_005267e0, ECX dst, EDX src) is used by list/label/button controls
@@ -260,7 +260,7 @@ WIDE_COPY_PATCH = (0x5267e0, "8bc1568bf0", 0x9ba2c0)
 # Bounded wide copy (FUN_00526790, ECX dst, EDX src, stack max units, ret 4)
 # builds the NPC dialog box lines, including Akara's respec confirmation heading.
 BOUNDED_COPY_PATCH = (0x526790, "558bec8b45", 0x9ba150)
-PATCH_MARKER = b"PVG3"
+PATCH_MARKER = b"PVG4"
 CANDIDATES = [
     "/opt/diablo2/Game.exe",
     os.path.expanduser("~/.wine-d2/drive_c/Program Files/Diablo II/Game.exe"),
@@ -412,6 +412,8 @@ def patched_version(d):
                 raw = struct.unpack_from("<I", d, o + 20)[0]
                 if raw + 0x3f4 <= len(d):
                     marker = bytes(d[raw + 0x3f0:raw + 0x3f4])
+                    if marker == b"PVG4":
+                        return 4
                     if marker == b"PVG3":
                         return 3
                     if marker == b"PVG2":
@@ -430,10 +432,10 @@ def patch(path):
     backup = path + ".pvpgn.bak"
     cur = open(path, "rb").read()
     ver = patched_version(cur)
-    if ver == 3:
+    if ver == 4:
         print("Game.exe 已经是最新版 PvPGN 聊天补丁，跳过。")
         return 0
-    if ver in (1, 2):
+    if ver in (1, 2, 3):
         if not os.path.isfile(backup):
             print("错误：Game.exe 已打过旧版聊天补丁，但找不到备份文件 %s，无法升级。" % backup)
             print("请先恢复原版 Game.exe 再运行本脚本。")
@@ -442,7 +444,7 @@ def patch(path):
         if len(data) != ORIG_SIZE or hashlib.sha256(data).hexdigest() != ORIG_SHA256:
             print("错误：备份文件不是受支持的 Diablo II 1.14d 原版文件，拒绝升级。")
             return 1
-        print("检测到旧版 PvPGN 聊天补丁，使用原版备份升级到新版（继续修复 NPC 对话框简体字显示 ?）...")
+        print("检测到旧版 PvPGN 聊天补丁，使用原版备份升级到新版（修复有界文本复制入口偏移 0x50 导致的崩溃）...")
     else:
         data = bytearray(cur)
         digest = hashlib.sha256(data).hexdigest()
@@ -511,6 +513,7 @@ def patch(path):
         data += b"\0" * (raw_off - len(data))
     data += b"\0" * rsz
     data[raw_off:raw_off + len(SECTION_DATA)] = SECTION_DATA
+    data[raw_off + 0x3f0:raw_off + 0x3f4] = PATCH_MARKER
     struct.pack_into("<H", data, e + 6, nsec + 1)
     new_sizeimg = (new_rva + len(SECTION_DATA) + secalign - 1) & ~(secalign - 1)
     struct.pack_into("<I", data, opt + 56, new_sizeimg)

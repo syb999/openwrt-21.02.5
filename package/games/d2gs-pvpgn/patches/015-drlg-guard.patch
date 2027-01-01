@@ -1,0 +1,36 @@
+--- a/Source/D2Common/Drlg/Drlg.cpp	2026-12-31 23:53:57.618098528 +0800
++++ b/Source/D2Common/Drlg/Drlg.cpp	2027-01-01 00:13:55.854794808 +0800
+@@ -1008,6 +1008,15 @@
+     }
+     if (!pLevel) {
+       eLevel = GetRoomByCoordsByLevel(pDrlg, nX, nY);
++      if (eLevel == 0) {
++        { FILE* bf = fopen("/tmp/drlg_bad.log", "a"); if (bf) { fprintf(bf, "bad coords x=%d y=%d\n", nX, nY); fclose(bf); } }
++        // 兜底：坐标越界时用任一已初始化楼层的第一间房，避免越界坐标导致服务端崩溃
++        for (DRLG_LEVEL* pFallback = pDrlg->pLevel; pFallback; pFallback = pFallback->pLevelNext) {
++          if (!pFallback->ptRoomFirst) D2Common::Drlg::InitLevel(pFallback);
++          if (pFallback->ptRoomFirst) return GetRoomOfCoord(pFallback, nX, nY) ? GetRoomOfCoord(pFallback, nX, nY) : pFallback->ptRoomFirst;
++        }
++        return pRoom;
++      }
+       for (DRLG_LEVEL* pCandidate = pDrlg->pLevel; pCandidate; pCandidate = pCandidate->pLevelNext) {
+         if (pCandidate->eLevelId == eLevel) {
+           pLevel = pCandidate;
+@@ -1018,10 +1027,16 @@
+         pLevel = AllocDrlgLevel(pDrlg, eLevel);
+       }
+     }
+-
++    if (!pLevel) return pRoom;
+     if (!pLevel->ptRoomFirst) {
+       D2Common::Drlg::InitLevel(pLevel);
+     }
++    if (!pLevel->ptRoomFirst) {
++      for (DRLG_LEVEL* pFallback = pDrlg->pLevel; pFallback; pFallback = pFallback->pLevelNext) {
++        if (pFallback->ptRoomFirst) return GetRoomOfCoord(pFallback, nX, nY) ? GetRoomOfCoord(pFallback, nX, nY) : pFallback->ptRoomFirst;
++      }
++      return pRoom;
++    }
+     pNearRoom = GetRoomOfCoord(pLevel, nX, nY);
+     return pNearRoom;
+ }

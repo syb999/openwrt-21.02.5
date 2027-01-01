@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=d2gs-pvpgn
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=22
+PKG_RELEASE:=23
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=local
 
@@ -44,6 +44,10 @@ define Build/Prepare
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/010-bot-buy.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/011-corpse-level.patch
 	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/012-bot-states-pets.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/014-bot-setup.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/015-drlg-guard.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/016-vis-guard.patch
+	patch -d $(PKG_BUILD_DIR) -p1 < $(CURDIR)/patches/017-drlg-link-order.patch
 endef
 
 define Build/Configure

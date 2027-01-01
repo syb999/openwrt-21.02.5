@@ -1,0 +1,70 @@
+--- a/Source/D2Common/Drlg/Drlg.cpp	2027-01-01 19:39:25.974491040 +0800
++++ b/Source/D2Common/Drlg/Drlg.cpp	2027-01-01 19:39:25.974491040 +0800
+@@ -570,6 +570,8 @@
+ // Initializes a level's seed and dispatches generation based on eDrlgType (maze / preset / outdoor). Always runs InitRelated and initializes warp coordinates after generation.
+ // 1.14d mac: 0014c664 D2Common::Drlg::Drlg::InitLevel
+ void __stdcall InitLevel(DRLG_LEVEL * pLevel) {
++    if (pLevel->dwFlags & 0x40000000) return;
++    pLevel->dwFlags |= 0x40000000;
+     Seed::InitSeedParam666(&pLevel->sSeed, pLevel->ptDrlg->dwStartSeed + pLevel->eLevelId);
+     int drlgType = pLevel->eDrlgType;
+     switch (drlgType) {
+@@ -583,6 +585,7 @@
+           Preset::InitRoomEx(pLevel);
+           sApplyRoomExStateFlags(pLevel);
+           sInitLevelWarpCoordinates(pLevel);
++          pLevel->dwFlags &= ~0x40000000;
+           return;
+         }
+       case DRLG_TYPE_OUTDOOR:
+@@ -590,12 +593,14 @@
+           Outdoors::GenerateLevel(pLevel);
+           sApplyRoomExStateFlags(pLevel);
+           sInitLevelWarpCoordinates(pLevel);
++          pLevel->dwFlags &= ~0x40000000;
+           return;
+         }
+     }
+ 
+     sApplyRoomExStateFlags(pLevel);
+     sInitLevelWarpCoordinates(pLevel);
++    pLevel->dwFlags &= ~0x40000000;
+ }
+ 
+ // Gets the bounding rectangle (min/max X/Y) of all rooms in a level by iterating pRoomExFirst linked list and comparing each room's sCoords.
+@@ -927,6 +932,9 @@
+     }
+ 
+     Seed::InitSeedParam666(&pLevel->sSeed, pLevel->ptDrlg->dwStartSeed + pLevel->eLevelId);
++    pLevel->pLevelNext = pDrlg->pLevel;
++    pDrlg->pLevel = pLevel;
++    pLevel->dwFlags |= 0x40000000;
+     eD2DrlgType nDrlgType = pLevel->eDrlgType;
+     switch (nDrlgType) {
+       case DRLG_TYPE_MAZE:
+@@ -946,8 +954,7 @@
+         }
+     }
+ 
+-    pLevel->pLevelNext = pDrlg->pLevel;
+-    pDrlg->pLevel = pLevel;
++    pLevel->dwFlags &= ~0x40000000;
+     return pLevel;
+ }
+ 
+--- a/Source/D2Common/Drlg/DrlgRoom.cpp	2027-01-01 19:39:25.974491040 +0800
++++ b/Source/D2Common/Drlg/DrlgRoom.cpp	2027-01-01 19:39:25.974491040 +0800
+@@ -1217,10 +1217,12 @@
+     if ((int)dstLevelId <= 0 || (int)dstLevelId >= 137) return;
+     DRLG_LEVEL* pDstLevel = GetLevelAndAlloc(pSrcLevel->ptDrlg, dstLevelId);
+     int* pDstVisArray = GetVisArrayFromLevelId(pSrcLevel->ptDrlg, dstLevelId);
++    if (!pDstVisArray) return;
+     int warpDestLevel = DrlgWarp::GetWarpDestinationFromArray(pSrcLevel, bExit1);
+-    if (!pDstLevel->ptRoomFirst) {
++    if (!pDstLevel->ptRoomFirst && !(pDstLevel->dwFlags & 0x40000000)) {
+       D2Common::Drlg::InitLevel(pDstLevel);
+     }
++    if (!pDstLevel->ptRoomFirst) return;
+ 
+     if (warpDestLevel != -1) {
+       int nSrcOccurrences = 0;
